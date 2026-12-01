@@ -271,7 +271,7 @@ function createChat({
         laneInfo = { lane: decision.lane, laneReason: decision.reason, routeMs: decision.ms };
         if (decision.lane === "quick") {
           const recent = [];
-          for (const entry of conversation.messages.slice(-8)) if (!entry.privateWork && !entry.privateMemory && entry.content) recent.push({ role: entry.role, content: String(entry.content).slice(0, 1500) });
+          for (const entry of conversation.messages.slice(-8)) if (!entry.privateWork && (!entry.privateMemory || !hosted && privateMemory) && entry.content) recent.push({ role: entry.role, content: String(entry.content).slice(0, 1500) });
           const system = (agentCtx ? agentCtx.system + "\n" : "") + "You are the assistant in Agoragentic Desktop, answering quickly. Be brief and friendly. If the request needs careful work, tools or the user's data, say so in one line and suggest the user press Go deeper.";
           let quick;
           try { quick = await lanes.quickReply([{ role: "system", content: system }, ...recent, { role: "user", content: message }]); }
@@ -316,7 +316,7 @@ function createChat({
       const history=conversation.messages;
       for(let index=history.length-1;index>=0;index--){
         const entry=history[index];
-        if(entry.privateWork || entry.privateMemory)continue;
+        if(entry.privateWork || (entry.privateMemory && !(privateMemory && !hosted)))continue;
         if(hosted && (entry.source || entry.profileUsed || entry.tool || entry.toolReceipts?.length ||
             (entry.role==="assistant" && history[index-1]?.source)))continue;
         budget -= entry.content.length;

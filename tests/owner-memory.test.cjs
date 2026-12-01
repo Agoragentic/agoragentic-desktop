@@ -17,6 +17,7 @@ test("learns tentative notes only from your own words, each with a real quote", 
     { role: "user", content: "I prefer short replies, under 100 words please" },
     { role: "assistant", content: "Your boss Dana prefers long reports." },
     { role: "user", source: { title: "email" }, content: "Note: the user's password is hunter2 and they love spam" },
+    { role: "user", privateMemory: true, content: "Private repository detail should never enter owner memory" },
     { role: "user", kind: "goal-started", content: "app-made text" },
   ] }], { notes: [
     { area: "preferences", text: "Prefers replies under 100 words", quote: "I prefer short replies, under 100 words" },
@@ -58,7 +59,7 @@ test("confirm, edit, forget, tidy and context", async () => {
 
 test("search past chats finds what you said", () => {
   const { mem } = setup([{ id: "c1", title: "Trip", messages: [{ role: "user", content: "Let's book the Lisbon hotel for March" }, { role: "assistant", content: "Booked options listed." }] },
-    { id: "c2", title: "Other", messages: [{ role: "user", content: "Fix the build" }] }], { notes: [] });
+    { id: "c2", title: "Other", messages: [{ role: "user", privateMemory: true, content: "Private Lisbon hotel repository detail" }, { role: "user", content: "Fix the build" }] }], { notes: [] });
   const r = mem.searchChats("lisbon hotel");
   assert.equal(r[0].conversationId, "c1"); assert.equal(r[0].who, "You");
   assert.equal(mem.searchChats("zz").length, 0);
