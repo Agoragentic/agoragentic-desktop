@@ -66,7 +66,7 @@ function verifyPackage(appDir,source,{signed=false}={}) {
     if(hash(packaged)!==hash(fs.readFileSync(path.join(source,"vendor",dir,executable))))throw Error("Unexpected runtime: "+executable);
   }
   const notice="licenses/OpenIntelligentUI-LICENSE.txt";
-  if(!fs.readFileSync(path.join(appDir,notice)).equals(fs.readFileSync(path.join(source,notice))))throw Error("OpenIntelligentUI license differs from source.");
+  if(!fs.readFileSync(path.join(mac ? resources : appDir,notice)).equals(fs.readFileSync(path.join(source,notice))))throw Error("OpenIntelligentUI license differs from source.");
   return {files,sourceFiles,version:expectedVersion,platform:mac?"darwin":"win32",asarSha256:hash(archive)};
 }
 // node scripts/verify-package.cjs <win-unpacked | Name.app/Contents> [source] [--signed]

@@ -4,8 +4,9 @@ const fs = require("node:fs"), path = require("node:path"), os = require("node:o
 const {execFileSync} = require("node:child_process");
 const io = require("../src/repo-code-edit.cjs");
 const git = (dir,args,opt={}) => execFileSync("git",["-C",dir,"-c","core.autocrlf=false",...args],{windowsHide:true,...opt});
+const tempRoot = () => fs.realpathSync.native(os.tmpdir());
 function fixture(t) {
-  const dir = fs.mkdtempSync(path.join(os.tmpdir(),"desk-repo-"));
+  const dir = fs.mkdtempSync(path.join(tempRoot(),"desk-repo-"));
   t.after(()=>fs.rmSync(dir,{recursive:true,force:true}));
   fs.mkdirSync(path.join(dir,"app folder"));
   git(dir,["init","--quiet"]);

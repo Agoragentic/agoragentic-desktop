@@ -9,9 +9,10 @@ const { randomUUID } = require("node:crypto");
 const io = require("../src/repo-code-edit.cjs");
 const { openStore } = require("../src/store.cjs");
 const { createRoomCodeEdits } = require("../src/room-code-edit.cjs");
+const tempRoot = () => fs.realpathSync.native(os.tmpdir());
 
 function fixture(t, options = {}) {
-  const root = fs.mkdtempSync(path.join(os.tmpdir(), "desk-room-edit-"));
+  const root = fs.mkdtempSync(path.join(tempRoot(), "desk-room-edit-"));
   t.after(() => fs.rmSync(root, { recursive:true, force:true }));
   const repo = path.join(root,"repo"), profile = path.join(root,"profile");
   fs.mkdirSync(repo);

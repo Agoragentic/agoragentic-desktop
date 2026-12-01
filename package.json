@@ -37,27 +37,6 @@
       "README.md",
       "THIRD-PARTY-NOTICES.txt"
     ],
-    "extraFiles": [
-      {
-        "from": "THIRD-PARTY-NOTICES.txt",
-        "to": "THIRD-PARTY-NOTICES.txt"
-      },
-      {
-        "from": "ui",
-        "to": "licenses/fonts",
-        "filter": [
-          "*-OFL.txt"
-        ]
-      },
-      {
-        "from": "licenses/OpenIntelligentUI-LICENSE.txt",
-        "to": "licenses/OpenIntelligentUI-LICENSE.txt"
-      },
-      {
-        "from": "licenses/Pi-LICENSE.txt",
-        "to": "licenses/Pi-LICENSE.txt"
-      }
-    ],
     "extraResources": [
       {
         "from": "vendor/starter",
@@ -109,6 +88,27 @@
             "recognize.ps1",
             "README.md"
           ]
+        }
+      ],
+      "extraFiles": [
+        {
+          "from": "THIRD-PARTY-NOTICES.txt",
+          "to": "THIRD-PARTY-NOTICES.txt"
+        },
+        {
+          "from": "ui",
+          "to": "licenses/fonts",
+          "filter": [
+            "*-OFL.txt"
+          ]
+        },
+        {
+          "from": "licenses/OpenIntelligentUI-LICENSE.txt",
+          "to": "licenses/OpenIntelligentUI-LICENSE.txt"
+        },
+        {
+          "from": "licenses/Pi-LICENSE.txt",
+          "to": "licenses/Pi-LICENSE.txt"
         }
       ]
     },
@@ -168,6 +168,25 @@
             "gh",
             "LICENSE"
           ]
+        },
+        {
+          "from": "THIRD-PARTY-NOTICES.txt",
+          "to": "THIRD-PARTY-NOTICES.txt"
+        },
+        {
+          "from": "ui",
+          "to": "licenses/fonts",
+          "filter": [
+            "*-OFL.txt"
+          ]
+        },
+        {
+          "from": "licenses/OpenIntelligentUI-LICENSE.txt",
+          "to": "licenses/OpenIntelligentUI-LICENSE.txt"
+        },
+        {
+          "from": "licenses/Pi-LICENSE.txt",
+          "to": "licenses/Pi-LICENSE.txt"
         }
       ],
       "artifactName": "Agoragentic-Desktop-${version}-macos-${arch}.app.${ext}"

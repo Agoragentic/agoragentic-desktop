@@ -5,9 +5,10 @@ const {openStore}=require("../src/store.cjs");
 const {createProjectNotes}=require("../src/project-note-tasks.cjs");
 const {checkWorkspaceRequest}=require("../src/workspace-ipc.cjs");
 const files=require("../src/project-note-files.cjs");
+const tempRoot=()=>fs.realpathSync.native(os.tmpdir());
 const tick=()=>new Promise(resolve=>setImmediate(resolve));
 function setup(t,more={}) {
-  const dir=fs.mkdtempSync(path.join(os.tmpdir(),"note-test-"));
+  const dir=fs.mkdtempSync(path.join(tempRoot(),"note-test-"));
   t.after(()=>fs.rmSync(dir,{recursive:true,force:true}));
   const project=path.join(dir,"project");fs.mkdirSync(project);
   const source=path.join(project,"README.md");fs.writeFileSync(source,"# Field guide\nUse two labels.");
@@ -23,7 +24,7 @@ function setup(t,more={}) {
   return {dir,store,project,source,cfg,service,input,task,rpc,start};
 }
 test("migrates legacy workspace once with byte-exact backup and stable profile identity",t=>{
-  const dir=fs.mkdtempSync(path.join(os.tmpdir(),"migrate-"));t.after(()=>fs.rmSync(dir,{recursive:true,force:true}));
+  const dir=fs.mkdtempSync(path.join(tempRoot(),"migrate-"));t.after(()=>fs.rmSync(dir,{recursive:true,force:true}));
   const before=JSON.stringify({version:1,settings:{provider:"server"},conversations:[],existing:{important:true}},null,2);
   fs.writeFileSync(path.join(dir,"workspace.json"),before);
   const state=openStore(dir).getState();assert.deepEqual(state.existing,{important:true});
