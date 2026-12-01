@@ -133,6 +133,7 @@ jobs:
         env:
           CSC_LINK: ${{ needs.prepare.outputs.channel == 'stable' && secrets.MACOS_CSC_LINK || '' }}
           CSC_KEY_PASSWORD: ${{ needs.prepare.outputs.channel == 'stable' && secrets.MACOS_CSC_KEY_PASSWORD || '' }}
+          CSC_NAME: ${{ needs.prepare.outputs.channel == 'stable' && vars.DESKTOP_APPLE_SIGNING_IDENTITY || '' }}
           APPLE_ID: ${{ needs.prepare.outputs.channel == 'stable' && secrets.APPLE_ID || '' }}
           APPLE_APP_SPECIFIC_PASSWORD: ${{ needs.prepare.outputs.channel == 'stable' && secrets.APPLE_APP_SPECIFIC_PASSWORD || '' }}
           APPLE_TEAM_ID: ${{ vars.DESKTOP_APPLE_TEAM }}

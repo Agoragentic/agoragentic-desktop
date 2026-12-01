@@ -91,6 +91,10 @@ notarize_dmg() {
 # Signing and notarization come only from the environment.
 SIGNED=0; NOTARIZE=0
 if [ -n "${CSC_LINK:-}" ] || [ -n "${CSC_NAME:-}" ]; then SIGNED=1; fi
+if [ "${PUBLISH:-false}" = true ] && [ -n "${CSC_LINK:-}" ] && [ -z "${CSC_NAME:-}" ]; then
+  echo "Stable macOS packaging requires CSC_NAME (the exact Developer ID Application identity) so pre-signed native addons use the same team; refusing an ad-hoc child signature." >&2
+  exit 1
+fi
 if [ "$SIGNED" = 1 ] && { { [ -n "${APPLE_ID:-}" ] && [ -n "${APPLE_APP_SPECIFIC_PASSWORD:-}" ] && [ -n "${APPLE_TEAM_ID:-}" ]; } || \
    { [ -n "${APPLE_API_KEY:-}" ] && [ -n "${APPLE_API_KEY_ID:-}" ] && [ -n "${APPLE_API_ISSUER:-}" ]; }; }; then NOTARIZE=1; fi
 if [ "$SIGNED" = 1 ]; then echo "Signing with your Developer ID certificate."; else echo "No CSC_LINK or CSC_NAME: ad-hoc signing (no Developer ID, no notarization)."; export CSC_IDENTITY_AUTO_DISCOVERY=false; fi
