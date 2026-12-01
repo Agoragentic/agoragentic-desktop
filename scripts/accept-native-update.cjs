@@ -53,8 +53,17 @@ async function accept(exe, expected, receipt) {
     const from = await desktop.evaluate(({app}) => ({version:app.getVersion(), profile:app.getPath("userData")}));
     if (from.version !== "0.19.1" || path.resolve(from.profile) !== path.resolve(profile)) throw Error("Unexpected source version or profile.");
     const conversation = await page.evaluate(() => window.workspace.chat("new"));
-    const source = await page.evaluate(() => window.workspace.settings("updates"));
-    if (source.feedUrl !== site || !source.signed || !source.canInstall) throw Error("The installed preview did not select its signed default feed.");
+    let source = await page.evaluate(() => window.workspace.settings("updates"));
+    // 0.19.1 shipped before the first-party website feed was embedded and may
+    // still point at the legacy GitHub Releases feed. Exercise the supported
+    // migration path instead of treating that durable user setting as a bad
+    // install; newer builds already report the canonical feed here.
+    const migratedFeed = source.feedUrl !== site;
+    if (migratedFeed) {
+      await page.evaluate((feed) => window.workspace.settings("setUpdates", { feedUrl: feed, auto: true }), site);
+      source = await page.evaluate(() => window.workspace.settings("updates"));
+    }
+    if (source.feedUrl !== site || !source.signed || !source.canInstall) throw Error("The installed preview could not select the signed first-party feed.");
     const checked = await page.evaluate(() => window.workspace.settings("checkUpdates"));
     if (checked.kind !== "ready" || checked.version !== expected) throw Error("Updater returned " + checked.kind + ": " + (checked.error || checked.version));
     const pid = desktop.process().pid;
@@ -86,7 +95,7 @@ async function accept(exe, expected, receipt) {
     const version = await desktop.evaluate(({app})=>app.getVersion());
     const persisted = await newPage.evaluate(id=>window.workspace.chat("get",{id}), conversation.id);
     if (!persisted?.id || persisted.id !== conversation.id || version !== expected) throw Error("Updated installation lost the original chat or has the wrong version.");
-    const result = {id:marker, from:from.version, version, platform:process.platform, autoRelaunched:true, chatPreserved:true, feed:site, testedAt:new Date().toISOString()};
+    const result = {id:marker, from:from.version, version, platform:process.platform, autoRelaunched:true, chatPreserved:true, feed:site, migratedFeed, testedAt:new Date().toISOString()};
     fs.writeFileSync(receipt, JSON.stringify(result,null,2));
     console.log(JSON.stringify(result));
   } finally { await desktop?.close().catch(()=>{}); }

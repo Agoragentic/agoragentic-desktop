@@ -9,6 +9,8 @@ const workflow = fs.readFileSync(path.join(root, ".github", "workflows", "deskto
 
 test("native update acceptance uses signed feed IPC and isolated profile", () => {
   assert.match(script, /window\.workspace\.settings\("checkUpdates"\)/);
+  assert.match(script, /window\.workspace\.settings\("setUpdates"/);
+  assert.match(script, /migratedFeed/);
   assert.match(script, /window\.workspace\.settings\("restartToUpdate"\)/);
   assert.match(script, /AGORAGENTIC_DESKTOP_DATA/);
   assert.match(script, /codesign/);
