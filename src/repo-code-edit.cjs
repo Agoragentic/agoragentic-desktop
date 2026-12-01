@@ -170,7 +170,7 @@ function testArgs(file, text) {
   if (allowed(file) && pythonTest.test(file))
     return ["-E","-s","-B","-m","unittest","discover","-s",path.posix.dirname(file),"-p",path.posix.basename(file)];
   if (!allowed(file) || !testType.test(file)) throw Error("Choose one tracked Node test file.");
-  return ["--test-isolation=none","--test","--","./"+file];
+  return ["--experimental-test-isolation=none","--test","--","./"+file];
 }
 function testCommand(file, text) {
   const tool = file === "package.json" ? "npm" : pythonTest.test(file) ? "python" : "node";

@@ -75,6 +75,19 @@ fetch() {
   mv "$2.partial" "$2"
 }
 
+# electron-builder notarizes the app during its signed directory pass, but its
+# prepackaged DMG target does not submit the DMG itself. Submit and staple the
+# installer image explicitly so Gatekeeper can validate the artifact users
+# download (credentials are read only from the standard environment variables).
+notarize_dmg() {
+  if [ -n "${APPLE_API_KEY:-}" ] && [ -n "${APPLE_API_KEY_ID:-}" ] && [ -n "${APPLE_API_ISSUER:-}" ]; then
+    xcrun notarytool submit "$1" --key "$APPLE_API_KEY" --key-id "$APPLE_API_KEY_ID" --issuer "$APPLE_API_ISSUER" --wait
+  else
+    xcrun notarytool submit "$1" --apple-id "$APPLE_ID" --password "$APPLE_APP_SPECIFIC_PASSWORD" --team-id "$APPLE_TEAM_ID" --wait
+  fi
+  xcrun stapler staple "$1"
+}
+
 # Signing and notarization come only from the environment.
 SIGNED=0; NOTARIZE=0
 if [ -n "${CSC_LINK:-}" ] || [ -n "${CSC_NAME:-}" ]; then SIGNED=1; fi
@@ -214,6 +227,7 @@ for ARCH in "${ARCHES[@]}"; do
     echo "Signed by team $signer_team."
     if [ -n "$TEAM_ID" ] && [ "$signer_team" != "$TEAM_ID" ]; then echo "package.json agoragentic.updateTeamId is $TEAM_ID, but the app is signed by $signer_team." >&2; exit 1; fi
     if [ "$NOTARIZE" = 1 ]; then
+      notarize_dmg "$DMG"
       spctl --assess --type execute --verbose "$CHECK/$PRODUCT.app"
       xcrun stapler validate "$CHECK/$PRODUCT.app"
       xcrun stapler validate "$DMG"

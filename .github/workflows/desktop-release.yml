@@ -22,6 +22,7 @@ jobs:
       version: ${{ steps.version.outputs.version }}
       project: ${{ steps.version.outputs.project }}
       publish: ${{ steps.version.outputs.publish }}
+      channel: ${{ steps.version.outputs.channel }}
     steps:
       - uses: actions/checkout@v4
         with: {fetch-depth: 0, persist-credentials: false}
@@ -36,14 +37,20 @@ jobs:
           [[ "$(node -p 'require("./package.json").name')" == agoragentic-desktop ]]
           [[ "$version" =~ ^(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)$ ]]
           publish=false
+          channel=build
           if [[ "$GITHUB_EVENT_NAME" == push && "$GITHUB_REF" == refs/tags/* ]]; then
             [[ "$GITHUB_REF_NAME" == "desktop-v$version" ]]
             git merge-base --is-ancestor HEAD refs/remotes/origin/main
             publish=true
+            channel=stable
+            if [[ "$(git cat-file -t "$GITHUB_REF")" == tag && "$(git for-each-ref --format='%(contents:subject)' "$GITHUB_REF")" == "[preview] "* ]]; then
+              channel=preview
+            fi
           fi
           echo "project=$project" >> "$GITHUB_OUTPUT"
           echo "version=$version" >> "$GITHUB_OUTPUT"
           echo "publish=$publish" >> "$GITHUB_OUTPUT"
+          echo "channel=$channel" >> "$GITHUB_OUTPUT"
 
   windows:
     needs: prepare
@@ -74,11 +81,11 @@ jobs:
       - name: Package and launch the Windows app
         shell: pwsh
         env:
-          CSC_LINK: ${{ needs.prepare.outputs.publish == 'true' && secrets.WINDOWS_CSC_LINK || '' }}
-          CSC_KEY_PASSWORD: ${{ needs.prepare.outputs.publish == 'true' && secrets.WINDOWS_CSC_KEY_PASSWORD || '' }}
+          CSC_LINK: ${{ needs.prepare.outputs.channel == 'stable' && secrets.WINDOWS_CSC_LINK || '' }}
+          CSC_KEY_PASSWORD: ${{ needs.prepare.outputs.channel == 'stable' && secrets.WINDOWS_CSC_KEY_PASSWORD || '' }}
           DESKTOP_WINDOWS_PUBLISHER: ${{ vars.DESKTOP_WINDOWS_PUBLISHER }}
           DESKTOP_APPLE_TEAM: ${{ vars.DESKTOP_APPLE_TEAM }}
-          PUBLISH: ${{ needs.prepare.outputs.publish }}
+          PUBLISH: ${{ needs.prepare.outputs.channel == 'stable' }}
         run: |
           if ($env:PUBLISH -eq 'true') {
             if ([bool]$env:CSC_LINK -ne [bool]$env:DESKTOP_WINDOWS_PUBLISHER) { throw 'Configure the Windows certificate and publisher together.' }
@@ -124,14 +131,14 @@ jobs:
       - run: node --test tests/mac-platform.test.cjs tests/updater.test.cjs tests/updates-from-releases.test.cjs
       - name: Package and launch the Apple Silicon disk image
         env:
-          CSC_LINK: ${{ needs.prepare.outputs.publish == 'true' && secrets.MACOS_CSC_LINK || '' }}
-          CSC_KEY_PASSWORD: ${{ needs.prepare.outputs.publish == 'true' && secrets.MACOS_CSC_KEY_PASSWORD || '' }}
-          APPLE_ID: ${{ needs.prepare.outputs.publish == 'true' && secrets.APPLE_ID || '' }}
-          APPLE_APP_SPECIFIC_PASSWORD: ${{ needs.prepare.outputs.publish == 'true' && secrets.APPLE_APP_SPECIFIC_PASSWORD || '' }}
+          CSC_LINK: ${{ needs.prepare.outputs.channel == 'stable' && secrets.MACOS_CSC_LINK || '' }}
+          CSC_KEY_PASSWORD: ${{ needs.prepare.outputs.channel == 'stable' && secrets.MACOS_CSC_KEY_PASSWORD || '' }}
+          APPLE_ID: ${{ needs.prepare.outputs.channel == 'stable' && secrets.APPLE_ID || '' }}
+          APPLE_APP_SPECIFIC_PASSWORD: ${{ needs.prepare.outputs.channel == 'stable' && secrets.APPLE_APP_SPECIFIC_PASSWORD || '' }}
           APPLE_TEAM_ID: ${{ vars.DESKTOP_APPLE_TEAM }}
           DESKTOP_APPLE_TEAM: ${{ vars.DESKTOP_APPLE_TEAM }}
           DESKTOP_WINDOWS_PUBLISHER: ${{ vars.DESKTOP_WINDOWS_PUBLISHER }}
-          PUBLISH: ${{ needs.prepare.outputs.publish }}
+          PUBLISH: ${{ needs.prepare.outputs.channel == 'stable' }}
         run: |
           set -euo pipefail
           [[ "$(uname -m)" == arm64 ]]
@@ -173,6 +180,7 @@ jobs:
           merge-multiple: true
       - name: Publish the verified set to the website download store
         env:
+          CHANNEL: ${{ needs.prepare.outputs.channel }}
           DESKTOP_UPDATE_KEY_PEM: ${{ secrets.DESKTOP_UPDATE_KEY_PEM }}
           GH_TOKEN: ${{ github.token }}
           DESKTOP_WINDOWS_PUBLISHER: ${{ vars.DESKTOP_WINDOWS_PUBLISHER }}
@@ -180,9 +188,13 @@ jobs:
         run: |
           set -euo pipefail
           : "${DESKTOP_UPDATE_KEY_PEM:?Update signing key required}"
-          node scripts/configure-release.cjs
+          if [[ "$CHANNEL" == stable ]]; then node scripts/configure-release.cjs; fi
           umask 077
           key="$RUNNER_TEMP/desktop-update.pem"
           trap 'rm -f "$key"' EXIT
           printf '%s\n' "$DESKTOP_UPDATE_KEY_PEM" > "$key"
-          node scripts/publish-site-release.cjs --key "$key" --publish
+          if [[ "$CHANNEL" == preview ]]; then
+            node scripts/publish-site-release.cjs --key "$key" --publish --prerelease --notes-file docs/PREVIEW.md
+          else
+            node scripts/publish-site-release.cjs --key "$key" --publish
+          fi

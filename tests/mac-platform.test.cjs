@@ -435,6 +435,9 @@ test("macOS packaging runs a real mounted-DMG renderer smoke", () => {
   assert.match(packager, /smoke-mac\.sh/);
   assert.match(packager, /SKIP_SMOKE.*SKIP_DMG_SMOKE/, "headless CI can skip the mounted GUI smoke");
   assert.match(packager, /smoke-mac\.sh.*\$DMG.*\$ARCH/, "the mounted smoke checks the artifact architecture");
+  assert.match(packager, /notarytool submit.*--wait/, "notarized builds submit the DMG itself");
+  assert.match(packager, /stapler staple.*\$1/, "notarized DMGs are stapled before validation");
+  assert.match(packager, /stapler validate \"\$DMG\"/, "the stapled DMG ticket is validated");
   assert.doesNotMatch(packager, /\|\s*sort -V/, "BSD macOS sort does not implement GNU version sorting");
   assert.doesNotMatch(packager, /find[^\n]*-maxdepth/, "BSD macOS find does not implement GNU maxdepth");
   assert.match(script, /EXPECTED_ARCH/, "DMG smoke accepts the requested architecture");
