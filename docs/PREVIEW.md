@@ -1,4 +1,4 @@
-## Desktop preview
+## Agoragentic Desktop 0.19.1 preview
 
 Download the Windows x64 installer or the Apple Silicon disk image from the assets below. The native build checks launch the packaged application with an isolated profile on each platform.
 

@@ -37,6 +37,8 @@ test("site release validates exact signed bytes, hashes, complete platforms and 
     fs.writeFileSync(path.join(dir, "manifest.json.sig"), crypto.sign(null, bytes, key.privateKey).toString("base64") + "\n");
     const good = validateSiteSet({ version, folder: dir, publicKeyPem: key.publicKey.export({ type: "spki", format: "pem" }) });
     assert.equal(good.files.length, 5);
+    const unrelatedKey = crypto.generateKeyPairSync("ed25519").publicKey.export({ type: "spki", format: "pem" });
+    assert.throws(() => validateSiteSet({ version, folder: dir, publicKeyPem: unrelatedKey }), /manifest.json.sig/);
     fs.writeFileSync(path.join(dir, "stray.txt"), "not allowed");
     assert.throws(() => validateSiteSet({ version, folder: dir, publicKeyPem: key.publicKey.export({ type: "spki", format: "pem" }) }), /unlisted/);
   } finally { fs.rmSync(dir, { recursive: true, force: true }); }
