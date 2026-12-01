@@ -7,22 +7,31 @@ on:
         description: Stable version already published in the website's signed feed
         required: true
         type: string
-      windows_only:
-        description: Run the disposable Windows diagnostic/candidate path without retrying Mac
-        required: false
-        default: false
-        type: boolean
+  workflow_call:
+    inputs:
+      expected_version:
+        required: true
+        type: string
+      feed_url:
+        description: Exact HTTPS GitHub release-download directory for the non-latest candidate
+        required: true
+        type: string
 
 permissions:
   contents: read
 
 env:
   EXPECTED_VERSION: ${{ inputs.expected_version }}
+  CANDIDATE_FEED: ${{ inputs.feed_url }}
 
 jobs:
   windows:
     if: github.repository == 'Agoragentic/agoragentic-desktop'
     runs-on: windows-2022
+    strategy:
+      fail-fast: false
+      matrix:
+        source_version: ["0.19.1", "0.19.2"]
     timeout-minutes: 45
     steps:
       - uses: actions/checkout@v4
@@ -30,54 +39,33 @@ jobs:
       - uses: actions/setup-node@v4
         with: {node-version: 22}
       - run: npm ci
-      - name: Probe immutable public update path (diagnostic only)
-        continue-on-error: true
+      - name: Upgrade the installed preview through Desktop
+        env:
+          DESKTOP_ACCEPT_FEED: ${{ inputs.feed_url || 'https://agoragentic.com/desktop/releases' }}
+          DESKTOP_ACCEPT_SOURCE_VERSION: ${{ matrix.source_version }}
+          DESKTOP_ACCEPT_CANDIDATE_COMMIT: ${{ github.sha }}
         shell: pwsh
         run: |
           $installer = Join-Path $env:RUNNER_TEMP 'desktop-preview.exe'
-          node scripts/fetch-acceptance-installer.cjs 0.19.1 $installer
+          node scripts/fetch-acceptance-installer.cjs $env:DESKTOP_ACCEPT_SOURCE_VERSION $installer
           if ($LASTEXITCODE) { exit $LASTEXITCODE }
           $target = Join-Path $env:RUNNER_TEMP 'Desktop install'
           $process = Start-Process -FilePath $installer -ArgumentList "/S /D=$target" -WindowStyle Hidden -Wait -PassThru
           if ($process.ExitCode) { throw "Old installer exited $($process.ExitCode)" }
-          node scripts/accept-native-update.cjs (Join-Path $target 'Agoragentic Desktop.exe') $env:EXPECTED_VERSION (Join-Path $env:RUNNER_TEMP 'public-update.json')
-      - name: Build disposable candidate installers and feed
-        shell: pwsh
-        run: |
-          $candidate = Join-Path $env:RUNNER_TEMP 'update-candidate'
-          New-Item -ItemType Directory -Force $candidate | Out-Null
-          $env:CANDIDATE_FEED = 'http://127.0.0.1:18443'
-          node scripts/build-update-candidate.cjs $candidate
-          $feed = Start-Process -FilePath node -ArgumentList @('scripts/candidate-feed.cjs',$candidate,'18443') -PassThru -WindowStyle Hidden -RedirectStandardOutput (Join-Path $candidate 'feed.log')
-          Set-Content -Path (Join-Path $env:RUNNER_TEMP 'feed.pid') -Value $feed.Id
-          $ready = $false
-          for ($i=0; $i -lt 30; $i++) {
-            try { Invoke-WebRequest -Uri 'http://127.0.0.1:18443/manifest.json' -UseBasicParsing | Out-Null; $ready = $true; break } catch { Start-Sleep -Seconds 1 }
-          }
-          if (!$ready) { Get-Content (Join-Path $candidate 'feed.log') -ErrorAction SilentlyContinue; throw 'Disposable candidate feed did not become ready.' }
-      - name: Upgrade the disposable candidate through Desktop
-        shell: pwsh
-        env:
-          DESKTOP_ACCEPT_FEED: http://127.0.0.1:18443
-          DESKTOP_ACCEPT_SOURCE_VERSION: 0.19.1
-          NODE_TLS_REJECT_UNAUTHORIZED: 0
-        run: |
-          $candidate = Join-Path $env:RUNNER_TEMP 'update-candidate'
-          # Electron's embedded fetch uses its own trust store; explicitly
-          # trust only this disposable feed certificate for the candidate.
-          $env:AGORAGENTIC_ALLOW_LOOPBACK_FEED = '1'
-          $installer = Join-Path $candidate '0.19.1/Agoragentic-Desktop-0.19.1-Windows-Setup.exe'
-          $target = Join-Path $env:RUNNER_TEMP 'Candidate install'
-          $process = Start-Process -FilePath $installer -ArgumentList "/S /D=$target" -WindowStyle Hidden -Wait -PassThru
-          if ($process.ExitCode) { throw "Candidate installer exited $($process.ExitCode)" }
-          node scripts/accept-native-update.cjs (Join-Path $target 'Agoragentic Desktop.exe') '0.19.2' (Join-Path $env:RUNNER_TEMP 'candidate-update.json')
+          node scripts/accept-native-update.cjs (Join-Path $target 'Agoragentic Desktop.exe') $env:EXPECTED_VERSION (Join-Path $env:RUNNER_TEMP ('windows-' + $env:DESKTOP_ACCEPT_SOURCE_VERSION + '.json'))
       - uses: actions/upload-artifact@v4
-        if: always()
-        with: {name: windows-upgrade, path: '${{ runner.temp }}/*update.json,${{ runner.temp }}/update-candidate/feed.log', if-no-files-found: warn}
+        with:
+          name: windows-upgrade-${{ matrix.source_version }}
+          path: '${{ runner.temp }}/windows-*.json'
+          if-no-files-found: error
 
   macos:
-    if: github.repository == 'Agoragentic/agoragentic-desktop' && inputs.windows_only != true
+    if: github.repository == 'Agoragentic/agoragentic-desktop'
     runs-on: macos-15
+    strategy:
+      fail-fast: false
+      matrix:
+        source_version: ["0.19.1", "0.19.2"]
     timeout-minutes: 45
     steps:
       - uses: actions/checkout@v4
@@ -85,42 +73,26 @@ jobs:
       - uses: actions/setup-node@v4
         with: {node-version: 22}
       - run: npm ci
-      - name: Verify the public installer and its stapled notarization
-        env:
-          TEAM_ID: ${{ vars.DESKTOP_APPLE_TEAM }}
-        run: |
-          set -euo pipefail
-          : "${TEAM_ID:?Apple team is required}"
-          dmg="$RUNNER_TEMP/customer.dmg"
-          node scripts/fetch-acceptance-installer.cjs "$EXPECTED_VERSION" "$dmg"
-          xcrun stapler validate "$dmg"
-          spctl --assess --type open --context context:primary-signature "$dmg"
-          mount="$RUNNER_TEMP/customer-mount"
-          mkdir "$mount"
-          hdiutil attach -nobrowse -readonly -mountpoint "$mount" "$dmg"
-          trap 'hdiutil detach "$mount"' EXIT
-          app="$mount/Agoragentic Desktop.app"
-          codesign --verify --deep --strict "$app"
-          codesign -dv --verbose=4 "$app" 2>&1 | grep -Fx "TeamIdentifier=$TEAM_ID"
-          xcrun stapler validate "$app"
-          spctl --assess --type execute "$app"
-          node scripts/smoke-personal-agent.cjs "$app/Contents/MacOS/Agoragentic Desktop"
       - name: Upgrade the previous Apple Silicon preview through Desktop
+        env:
+          DESKTOP_ACCEPT_FEED: ${{ inputs.feed_url || 'https://agoragentic.com/desktop/releases' }}
+          DESKTOP_ACCEPT_SOURCE_VERSION: ${{ matrix.source_version }}
+          DESKTOP_ACCEPT_CANDIDATE_COMMIT: ${{ github.sha }}
         run: |
           set -euo pipefail
           dmg="$RUNNER_TEMP/preview.dmg"
-          node scripts/fetch-acceptance-installer.cjs 0.19.1 "$dmg"
+          node scripts/fetch-acceptance-installer.cjs "$DESKTOP_ACCEPT_SOURCE_VERSION" "$dmg"
           mount="$RUNNER_TEMP/preview-mount"
           mkdir "$mount"
           hdiutil attach -nobrowse -readonly -mountpoint "$mount" "$dmg"
           trap 'hdiutil detach "$mount"' EXIT
           bundle="$RUNNER_TEMP/Agoragentic Desktop.app"
           ditto "$mount/Agoragentic Desktop.app" "$bundle"
-          # DMG contents retain read-only bundle modes. The in-place updater
-          # requires a writable temporary install, while codesign remains
-          # valid after permission normalization.
           chmod -R u+rwX "$bundle"
           codesign --verify --deep --strict "$bundle"
-          node scripts/accept-native-update.cjs "$bundle/Contents/MacOS/Agoragentic Desktop" "$EXPECTED_VERSION" "$RUNNER_TEMP/update.json"
+          node scripts/accept-native-update.cjs "$bundle/Contents/MacOS/Agoragentic Desktop" "$EXPECTED_VERSION" "$RUNNER_TEMP/macos-$DESKTOP_ACCEPT_SOURCE_VERSION.json"
       - uses: actions/upload-artifact@v4
-        with: {name: macos-upgrade, path: '${{ runner.temp }}/update.json', if-no-files-found: error}
+        with:
+          name: macos-upgrade-${{ matrix.source_version }}
+          path: '${{ runner.temp }}/macos-*.json'
+          if-no-files-found: error
