@@ -1,7 +1,7 @@
 "use strict";
-// HTTPS-only disposable feed for the native updater candidate. The certificate
-// is intentionally self-signed and is used only with NODE_TLS_REJECT_UNAUTHORIZED=0
-// inside the isolated runner job.
+// HTTP disposable feed bound to loopback for the native updater candidate.
+// The candidate overlay permits this exact address only when its explicit lab
+// flag is set; production updater source remains HTTPS-only.
 const fs = require("node:fs");
 const path = require("node:path");
 const http = require("node:http");

@@ -6,10 +6,11 @@ const fs = require("node:fs");
 const path = require("node:path");
 const { spawnSync } = require("node:child_process");
 const { generateKeyPairSync } = require("node:crypto");
+const { patchUpdaterForLoopback } = require("./candidate-update-policy.cjs");
 
 const root = path.resolve(__dirname, "..");
 const out = path.resolve(process.argv[2] || path.join(process.env.RUNNER_TEMP || root, "update-candidate"));
-const feed = process.env.CANDIDATE_FEED || "https://127.0.0.1:18443";
+const feed = process.env.CANDIDATE_FEED || "http://127.0.0.1:18443";
 const pkgPath = path.join(root, "package.json");
 const pubPath = path.join(root, "src", "update-public-key.pem");
 const originalPkg = fs.readFileSync(pkgPath, "utf8");
@@ -35,10 +36,7 @@ function run(version) {
   pkg.agoragentic = { ...(pkg.agoragentic || {}), updateFeed: feed };
   fs.writeFileSync(pkgPath, JSON.stringify(pkg, null, 2) + "\n");
   fs.writeFileSync(pubPath, publicPem);
-  const anchor = String.raw`if (!/^https:\/\//.test(url)) throw Error("Update feeds must use https.");`;
-  const replacement = String.raw`if (!/^https:\/\//.test(url) && !(process.env.AGORAGENTIC_ALLOW_LOOPBACK_FEED === "1" && /^http:\/\/127\.0\.0\.1:18443\//.test(url))) throw Error("Update feeds must use https.");`;
-  if (originalUpdater.split(anchor).length !== 2) throw Error("Updater HTTPS guard anchor changed; refusing candidate overlay.");
-  fs.writeFileSync(updaterPath, originalUpdater.replace(anchor, replacement));
+  fs.writeFileSync(updaterPath, patchUpdaterForLoopback(originalUpdater));
   const dest = path.join(out, version);
   fs.mkdirSync(dest, { recursive: true });
   const builder = path.join(root, "node_modules", "electron-builder", "cli.js");
