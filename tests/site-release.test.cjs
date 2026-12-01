@@ -5,7 +5,7 @@ const fs = require("node:fs");
 const os = require("node:os");
 const path = require("node:path");
 const crypto = require("node:crypto");
-const { SITE, REPO, compareVersions, candidateFeedUrl, validateAcceptanceReceipts, promotionCommand, validateCandidatePromotion, validateSiteSet } = require("../scripts/publish-site-release.cjs");
+const { SITE, REPO, compareVersions, candidateFeedUrl, validateAcceptanceReceipts, promotionCommand, validateCandidatePromotion, validateSiteSet, promoteCandidate } = require("../scripts/publish-site-release.cjs");
 const { releaseCommand } = require("../scripts/publish-release.cjs");
 
 test("site release uses canonical repository and refuses version downgrades", () => {
@@ -85,6 +85,48 @@ test("candidate promotion rejects tag, commit, signature, asset and receipt muta
     const receiptPath = path.join(receipts, "win32-0.19.1.json"), receipt = JSON.parse(fs.readFileSync(receiptPath)); receipt.manifestSha256 = "0".repeat(64); fs.writeFileSync(receiptPath, JSON.stringify(receipt));
     assert.throws(() => validateCandidatePromotion(input), /candidate-bound/);
   } finally { fs.rmSync(dir, { recursive: true, force: true }); fs.rmSync(receipts, { recursive: true, force: true }); }
+});
+
+test("promotion route reads remote metadata, downloads bytes, rechecks latest, then edits", () => {
+  const source = fs.mkdtempSync(path.join(os.tmpdir(), "agora-gh-source-"));
+  const receipts = fs.mkdtempSync(path.join(os.tmpdir(), "agora-gh-receipts-"));
+  const shim = fs.mkdtempSync(path.join(os.tmpdir(), "agora-gh-shim-"));
+  const version = "0.20.0", commit = "c".repeat(40), key = crypto.generateKeyPairSync("ed25519");
+  try {
+    const files = [
+      ["win32", "x64", "nsis", "Agoragentic-Desktop-0.20.0-Windows-Setup.exe", Buffer.from("win")],
+      ["darwin", "arm64", "app-bundle", "Agoragentic-Desktop-0.20.0-macos-arm64.app.tar.gz", Buffer.from("mac")],
+      ["darwin", "arm64", "dmg", "Agoragentic-Desktop-0.20.0-macos-arm64.dmg", Buffer.from("dmg")],
+    ];
+    const packages = files.map(([platform, arch, kind, name, data]) => {
+      fs.writeFileSync(path.join(source, name), data);
+      return { platform, arch, kind, url: SITE + "/" + version + "/" + name, size: data.length, sha256: crypto.createHash("sha256").update(data).digest("hex") };
+    });
+    const manifest = { schema: "agoragentic.update.v1", version, packages };
+    const body = Buffer.from(JSON.stringify(manifest, null, 2) + "\n");
+    fs.writeFileSync(path.join(source, "manifest.json"), body);
+    fs.writeFileSync(path.join(source, "manifest.json.sig"), crypto.sign(null, body, key.privateKey).toString("base64"));
+    const feed = candidateFeedUrl(REPO, version), manifestSha256 = crypto.createHash("sha256").update(body).digest("hex");
+    for (const platform of ["win32", "darwin"])
+      for (const from of ["0.19.1", "0.19.2"])
+        fs.writeFileSync(path.join(receipts, platform + "-" + from + ".json"), JSON.stringify({ platform, from, version, feed, candidateCommit: commit, manifestSha256, packageSha256: packages.find((p) => p.platform === platform && ["nsis", "app-bundle"].includes(p.kind)).sha256, autoRelaunched: true, chatPreserved: true }));
+    const release = { tagName: "desktop-v" + version, isDraft: false, isPrerelease: true, assets: ["manifest.json", "manifest.json.sig", ...files.map(([, , , name]) => name)].map((name) => ({ name, size: fs.statSync(path.join(source, name)).size })) };
+    const log = path.join(shim, "calls.log"), keyPem = key.publicKey.export({ type: "spki", format: "pem" });
+    const fake = path.join(shim, "fake-gh.cjs");
+    fs.writeFileSync(fake, `const fs=require("node:fs"),path=require("node:path"); const a=process.argv.slice(2); fs.appendFileSync(process.env.LOG,a.join(" ")+"\\n"); if(a[0]==="api"&&a.some(x=>x.includes("git/ref/tags/desktop-v0.20.0"))){console.log(JSON.stringify({object:{type:"commit",sha:process.env.COMMIT}}));} else if(a[0]==="api"&&a.some(x=>x.includes("contents/src/update-public-key.pem?ref=desktop-v0.20.0"))){process.stdout.write(process.env.KEY);} else if(a[0]==="api"&&a.some(x=>x.includes("releases/latest"))){console.log("desktop-v0.19.9");} else if(a[0]==="release"&&a[1]==="view"){console.log(process.env.RELEASE);} else if(a[0]==="release"&&a[1]==="download"){const d=a[a.indexOf("--dir")+1]; fs.mkdirSync(d,{recursive:true}); for(const n of fs.readdirSync(process.env.SOURCE)) fs.copyFileSync(path.join(process.env.SOURCE,n),path.join(d,n));} else if(a[0]==="release"&&a[1]==="edit"){fs.writeFileSync(process.env.EDITED,"yes");}`);
+    const cmd = [process.execPath, fake];
+    const edited = path.join(shim, "edited");
+    Object.assign(process.env, { LOG: log, COMMIT: commit, KEY: keyPem, RELEASE: JSON.stringify(release), SOURCE: source, EDITED: edited });
+    promoteCandidate({ gh: cmd, repo: REPO, version, commit, receiptsFolder: receipts, folder: path.join(shim, "downloaded") });
+    const calls = fs.readFileSync(log, "utf8").trim().split(/\r?\n/);
+    assert.ok(calls.some((line) => line.startsWith("release view")));
+    assert.ok(calls.some((line) => line.includes("git/ref/tags/desktop-v0.20.0")));
+    assert.ok(calls.some((line) => line.startsWith("release download")));
+    assert.ok(calls.some((line) => line.includes("contents/src/update-public-key.pem")));
+    assert.ok(calls.some((line) => line.includes("releases/latest")));
+    assert.ok(calls.at(-1).startsWith("release edit"));
+    assert.equal(fs.readFileSync(edited, "utf8"), "yes");
+  } finally { fs.rmSync(source, { recursive: true, force: true }); fs.rmSync(receipts, { recursive: true, force: true }); fs.rmSync(shim, { recursive: true, force: true }); }
 });
 
 test("site release validates exact signed bytes, hashes, complete platforms and no stray files", () => {

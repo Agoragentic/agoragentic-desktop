@@ -78,21 +78,39 @@ function validateCandidatePromotion({ repo = REPO, version, commit, release, man
 }
 
 function ghJson(gh, args) {
-  try { return JSON.parse(execFileSync(gh, args, { encoding: "utf8" })); }
+  try { return JSON.parse(ghRun(gh, args, { encoding: "utf8" })); }
   catch (error) { fail("GitHub metadata read failed: " + String(error.message || error)); }
+}
+
+function ghRun(gh, args, options = {}) {
+  return execFileSync(Array.isArray(gh) ? gh[0] : gh, Array.isArray(gh) ? [...gh.slice(1), ...args] : args, options);
 }
 
 function peeledTagCommit(gh, repo, tag) {
   const ref = ghJson(gh, ["api", "repos/" + repo + "/git/ref/tags/" + tag]);
   if (ref?.object?.type === "commit") return ref.object.sha;
-  if (ref?.object?.type === "tag") return String(execFileSync(gh, ["api", "repos/" + repo + "/git/tags/" + ref.object.sha, "--jq", ".object.sha"], { encoding: "utf8" })).trim();
+  if (ref?.object?.type === "tag") return String(ghRun(gh, ["api", "repos/" + repo + "/git/tags/" + ref.object.sha, "--jq", ".object.sha"], { encoding: "utf8" })).trim();
   fail("The candidate tag did not resolve to a commit.");
 }
 
 function downloadCandidateSet(gh, repo, version, folder) {
   fs.mkdirSync(folder, { recursive: true });
   const tag = "desktop-v" + version;
-  execFileSync(gh, ["release", "download", tag, "--repo", repo, "--dir", folder, "--pattern", "manifest.json", "--pattern", "manifest.json.sig", "--pattern", "Agoragentic-Desktop-*", "--clobber"], { stdio: "inherit" });
+  ghRun(gh, ["release", "download", tag, "--repo", repo, "--dir", folder, "--pattern", "manifest.json", "--pattern", "manifest.json.sig", "--pattern", "Agoragentic-Desktop-*", "--clobber"], { stdio: "inherit" });
+}
+
+function verifyLatestBeforePromotion(gh, repo, version) {
+  let latest;
+  try { latest = String(ghRun(gh, ["api", "repos/" + repo + "/releases/latest", "--jq", ".tag_name"], { encoding: "utf8" })).trim().replace(/^desktop-v/, ""); }
+  catch (error) {
+    const detail = String(error.stderr || error.message || error);
+    if (/404|not found/i.test(detail)) return;
+    fail("Could not verify the current latest release; refusing to promote: " + detail.trim());
+  }
+  if (!latest) fail("The current latest release did not return a version.");
+  const ordering = compareVersions(version, latest);
+  if (ordering === null || ordering <= 0)
+    fail("Refusing to promote " + version + " over current latest " + latest + ".");
 }
 
 function promoteCandidate({ gh, repo = REPO, version, commit, receiptsFolder, folder }) {
@@ -102,10 +120,15 @@ function promoteCandidate({ gh, repo = REPO, version, commit, receiptsFolder, fo
   if (release.commit !== commit) fail("Candidate tag resolves to " + release.commit + ", not the accepted commit " + commit + ".");
   const downloadFolder = folder || fs.mkdtempSync(path.join(require("node:os").tmpdir(), "agora-candidate-"));
   downloadCandidateSet(gh, repo, version, downloadFolder);
-  const publicKeyPem = readTagVerificationKey(gh, repo, version);
+  const publicKeyPem = Array.isArray(gh)
+    ? String(ghRun(gh, ["api", "-H", "Accept: application/vnd.github.raw+json", "repos/" + repo + "/contents/src/update-public-key.pem?ref=" + tag], { encoding: "utf8" }))
+    : readTagVerificationKey(gh, repo, version);
   const manifest = JSON.parse(fs.readFileSync(path.join(downloadFolder, "manifest.json"), "utf8"));
   const result = validateCandidatePromotion({ repo, version, commit, release, manifest, publicKeyPem, folder: downloadFolder, receiptsFolder });
-  execFileSync(gh, promotionCommand({ repo, version }), { stdio: "inherit" });
+  // Re-read latest immediately before the state-changing edit. A different
+  // candidate may have completed its matrix while this candidate was running.
+  verifyLatestBeforePromotion(gh, repo, version);
+  ghRun(gh, promotionCommand({ repo, version }), { stdio: "inherit" });
   return result;
 }
 function compareVersions(a, b) {
@@ -181,4 +204,4 @@ function main() {
   console.log("Published immutable site-feed release " + version + " to " + REPO + ".");
 }
 if (require.main === module) { try { main(); } catch (e) { console.error(e.message); process.exit(1); } }
-module.exports = { SITE, REPO, compareVersions, candidateFeedUrl, validateAcceptanceReceipts, promotionCommand, validateCandidatePromotion, validateSiteSet, promoteCandidate, peeledTagCommit, downloadCandidateSet };
+module.exports = { SITE, REPO, compareVersions, candidateFeedUrl, validateAcceptanceReceipts, promotionCommand, validateCandidatePromotion, validateSiteSet, promoteCandidate, peeledTagCommit, downloadCandidateSet, verifyLatestBeforePromotion };

@@ -195,7 +195,9 @@ jobs:
           key="$RUNNER_TEMP/desktop-update.pem"
           trap 'rm -f "$key"' EXIT
           printf '%s\n' "$DESKTOP_UPDATE_KEY_PEM" > "$key"
-          node scripts/publish-site-release.cjs --key "$key" --publish --prerelease --notes-file docs/PREVIEW.md
+          notes=docs/CANDIDATE.md
+          if [[ "$CHANNEL" == preview ]]; then notes=docs/PREVIEW.md; fi
+          node scripts/publish-site-release.cjs --key "$key" --publish --prerelease --notes-file "$notes"
           echo "candidate_feed=https://github.com/Agoragentic/agoragentic-desktop/releases/download/desktop-v${{ needs.prepare.outputs.version }}" >> "$GITHUB_OUTPUT"
 
   native-upgrade:
@@ -229,9 +231,7 @@ jobs:
           merge-multiple: true
       - name: Promote the exact accepted candidate assets
         env:
-          DESKTOP_UPDATE_KEY_PEM: ${{ secrets.DESKTOP_UPDATE_KEY_PEM }}
           GH_TOKEN: ${{ github.token }}
         run: |
           set -euo pipefail
-          : "${DESKTOP_UPDATE_KEY_PEM:?Update signing key required}"
           node scripts/publish-site-release.cjs --publish --promote --candidate-commit "$GITHUB_SHA" --receipts "$RUNNER_TEMP/upgrade-receipts"

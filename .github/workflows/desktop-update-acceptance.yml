@@ -86,6 +86,7 @@ jobs:
           trap 'hdiutil detach "$mount"' EXIT
           bundle="$RUNNER_TEMP/Agoragentic Desktop.app"
           ditto "$mount/Agoragentic Desktop.app" "$bundle"
+          chmod -R u+rwX "$bundle"
           codesign --verify --deep --strict "$bundle"
           node scripts/accept-native-update.cjs "$bundle/Contents/MacOS/Agoragentic Desktop" "$EXPECTED_VERSION" "$RUNNER_TEMP/macos-$DESKTOP_ACCEPT_SOURCE_VERSION.json"
       - uses: actions/upload-artifact@v4
