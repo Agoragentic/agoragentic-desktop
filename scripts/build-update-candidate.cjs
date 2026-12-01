@@ -7,6 +7,7 @@ const path = require("node:path");
 const { spawnSync } = require("node:child_process");
 const { generateKeyPairSync } = require("node:crypto");
 const { patchUpdaterForLoopback } = require("./candidate-update-policy.cjs");
+const { labPackageConfig } = require("./lab-build-config.cjs");
 
 const root = path.resolve(__dirname, "..");
 const out = path.resolve(process.argv[2] || path.join(process.env.RUNNER_TEMP || root, "update-candidate"));
@@ -32,9 +33,9 @@ function prepare(script, args = []) {
 function run(version) {
   const pkg = JSON.parse(originalPkg);
   pkg.version = version;
-  pkg.build = { ...(pkg.build || {}), appId: "com.agoragentic.desktop.updater-lab" };
-  pkg.agoragentic = { ...(pkg.agoragentic || {}), updateFeed: feed };
-  fs.writeFileSync(pkgPath, JSON.stringify(pkg, null, 2) + "\n");
+  const configured = labPackageConfig(pkg);
+  configured.agoragentic = { ...(configured.agoragentic || {}), updateFeed: feed };
+  fs.writeFileSync(pkgPath, JSON.stringify(configured, null, 2) + "\n");
   fs.writeFileSync(pubPath, publicPem);
   fs.writeFileSync(updaterPath, patchUpdaterForLoopback(originalUpdater));
   const dest = path.join(out, version);
