@@ -89,7 +89,9 @@ Var AGA_DefaultDInstall
     ; /S suppresses the finish page (and therefore its callback).  Relaunch here
     ; after the files are in place so a headless updater cannot strand the user
     ; on the old process.
-    ${StdUtils.ExecShellAsUser} $0 "$launchLink" "open" "--updated"
+    ; Use the installed executable directly: the runner may not have an
+    ; Explorer shell for StdUtils.ExecShellAsUser to hand off to.
+    Exec '"$INSTDIR\${APP_EXECUTABLE_FILENAME}" --updated'
   ${endif}
   FileOpen $0 "$INSTDIR\installed.flag" w
   FileWrite $0 "Agoragentic Desktop installed"
