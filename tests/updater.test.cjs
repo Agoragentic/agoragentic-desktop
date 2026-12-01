@@ -95,7 +95,7 @@ test("a newer signed release downloads, verifies and waits for agent work before
   h.setWork(0);
   await h.u.tick();
   // Not silent: the setup shows its "Updating Agoragentic Desktop to …" window, then relaunches the new version.
-  assert.deepEqual(h.calls.spawned, [["Setup.exe", ["--updated", "--force-run"]]]);
+  assert.deepEqual(h.calls.spawned, [["Setup.exe", ["/S", "--updated", "--force-run"]]]);
   assert.equal(h.calls.quit, 1);
 });
 

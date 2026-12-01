@@ -73,8 +73,7 @@ test("an installed copy picks up a pushed release, stays ready, and installs wit
   assert.equal(next.version, "0.19.1");
   await u.restartToUpdate();
   assert.deepEqual(calls.spawned, [["Setup.exe", updater.SETUP_ARGS]]);
-  assert.ok(!updater.SETUP_ARGS.includes("/S"), "not silent: the setup shows 'Updating Agoragentic Desktop to …'");
-  assert.deepEqual(updater.SETUP_ARGS, ["--updated", "--force-run"]);
+  assert.deepEqual(updater.SETUP_ARGS, ["/S", "--updated", "--force-run"]);
   assert.equal(calls.quit, 1);
 });
 

@@ -1883,7 +1883,7 @@ async function start() {
       installPackage: macInstaller ? async (file) => { await macInstaller.install(file); app.relaunch(); } : null,
       publicKeyPem,
       downloadDirectory: path.join(directory, "updates"),
-      spawnSetup: (file, args) => require("node:child_process").spawn(file, args, { detached: true, stdio: "ignore", windowsHide: false }).unref(),
+      spawnSetup: (file, args) => require("node:child_process").spawn(file, args, { detached: true, stdio: "ignore", windowsHide: true }).unref(),
       quit: async () => { exiting = true; app.quit(); },
       activeWork: () => presence?.status().active || 0,
       // As Linger: clicking "… is ready" restarts to update (after running agent work finishes).
