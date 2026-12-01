@@ -1471,7 +1471,7 @@ async function start() {
   function settings(action, input) {
     if (action === "get") return publicSettings();
     if (action === "theme") {
-      const t = ["light", "dark", "system"].includes(input?.theme) ? input.theme : "dark";
+      const t = ["light", "dark", "system"].includes(input?.theme) ? input.theme : "light";
       store.updateState((s) => { s.uiTheme = t; });
       nativeTheme.themeSource = t; // window frame, scroll bars and native menus follow
       return { theme: t };
@@ -1864,7 +1864,7 @@ async function start() {
     return { x: a.x + Math.round((a.width - width) / 2), y: a.y + Math.round((a.height - height) / 2), width, height };
   };
   const startBounds = onScreen(savedWindow?.bounds) ? savedWindow.bounds : firstBounds();
-  try { nativeTheme.themeSource = ["light", "dark", "system"].includes(store.getState().uiTheme) ? store.getState().uiTheme : "dark"; } catch {}
+  try { nativeTheme.themeSource = ["light", "dark", "system"].includes(store.getState().uiTheme) ? store.getState().uiTheme : "light"; } catch {}
   mainWindow = new BrowserWindow({
     ...startBounds,
     minWidth: 850,
@@ -1873,7 +1873,7 @@ async function start() {
     // Windows: no menu bar. macOS: hidden title bar with the traffic lights inset over the sidebar.
     ...platform.windowChrome(),
     // The window's first colour matches the chosen theme (Settings → Desktop → Appearance), so light mode doesn't flash dark.
-    backgroundColor: (() => { const t = store.getState().uiTheme || "dark"; const light = t === "light" || (t === "system" && !nativeTheme.shouldUseDarkColors); return light ? "#f5f7fb" : "#0c1222"; })(),
+    backgroundColor: (() => { const t = store.getState().uiTheme || "light"; const light = t === "light" || (t === "system" && !nativeTheme.shouldUseDarkColors); return light ? "#f5f7fb" : "#0c1222"; })(),
     title: "Agoragentic Desktop",
     icon: path.join(ui, "brand.png"),
     webPreferences: {
