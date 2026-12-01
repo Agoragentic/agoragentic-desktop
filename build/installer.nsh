@@ -110,7 +110,15 @@ Var AGA_DefaultDInstall
   !insertmacro IS_POWERSHELL_AVAILABLE
   StrCpy $R1 0
   aga_wait_for_app:
-    !insertmacro FIND_PROCESS "${APP_EXECUTABLE_FILENAME}" $R0
+    ; Match the normalized executable path, not only the image name. A user
+    ; may have another isolated Desktop install open at the same time.
+    ${if} $IsPowerShellAvailable == 0
+      nsExec::Exec `"$PowerShellPath" -NoProfile -NonInteractive -C "$R2=[IO.Path]::GetFullPath('$INSTDIR\${APP_EXECUTABLE_FILENAME}'); if (@(Get-CimInstance -ClassName Win32_Process | ? {$$_.ExecutablePath -and [IO.Path]::GetFullPath($$_.ExecutablePath) -ieq $R2 }).Count -gt 0) { exit 0 } else { exit 1 }"`
+      Pop $R0
+    ${else}
+      DetailPrint "Cannot safely identify the target installation without PowerShell; stopping."
+      Abort
+    ${endif}
     ${if} $R0 == 0
       ${if} $R1 == 0
         DetailPrint "Waiting for Agoragentic Desktop to close…"
@@ -122,11 +130,12 @@ Var AGA_DefaultDInstall
       ${endif}
       DetailPrint "Ending Agoragentic Desktop and its local engines…"
       ${if} $IsPowerShellAvailable == 0
-        nsExec::Exec `"$PowerShellPath" -NoProfile -NonInteractive -C "Get-CimInstance -ClassName Win32_Process | ? {$$_.Path -and $$_.Path.StartsWith('$INSTDIR', 'CurrentCultureIgnoreCase')} | % { Stop-Process -Id $$_.ProcessId -Force -ErrorAction SilentlyContinue }"`
+        nsExec::Exec `"$PowerShellPath" -NoProfile -NonInteractive -C "$R2=[IO.Path]::GetFullPath('$INSTDIR\${APP_EXECUTABLE_FILENAME}'); Get-CimInstance -ClassName Win32_Process | ? {$$_.ExecutablePath -and [IO.Path]::GetFullPath($$_.ExecutablePath) -ieq $R2} | % { Stop-Process -Id $$_.ProcessId -Force -ErrorAction SilentlyContinue }; Get-CimInstance -ClassName Win32_Process | ? {$$_.ExecutablePath -and [IO.Path]::GetFullPath($$_.ExecutablePath).StartsWith([IO.Path]::GetDirectoryName($R2), [StringComparison]::OrdinalIgnoreCase)} | % { Stop-Process -Id $$_.ProcessId -Force -ErrorAction SilentlyContinue }"`
+        Pop $0
       ${else}
-        nsExec::Exec `"$CmdPath" /C taskkill /F /T /IM "${APP_EXECUTABLE_FILENAME}" /FI "USERNAME eq %USERNAME%"`
+        DetailPrint "Cannot safely identify the target installation without PowerShell; stopping."
+        Abort
       ${endif}
-      Pop $0
       Sleep 1500
     ${endif}
 !macroend
