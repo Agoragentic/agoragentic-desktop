@@ -32,7 +32,7 @@ function validateAcceptanceReceipts({ folder, version, feed, candidateCommit = "
     if (!required.has(key)) continue;
     if (seen.has(key)) fail("Duplicate native upgrade receipt for " + key + ".");
     const expectedPackageSha = packageShaByPlatform[receipt.platform];
-    if (receipt.version !== version || receipt.feed !== feed || receipt.autoRelaunched !== true || receipt.chatPreserved !== true ||
+    if (receipt.version !== version || receipt.feed !== feed || receipt.autoRelaunched !== true || receipt.chatPreserved !== true || receipt.lab === true || receipt.mainProcessCount !== 1 ||
       (candidateCommit && receipt.candidateCommit !== candidateCommit) || (manifestSha256 && receipt.manifestSha256 !== manifestSha256) ||
       (expectedPackageSha && receipt.packageSha256 !== expectedPackageSha))
       fail("Native upgrade receipt is not a successful candidate-bound result for " + key + ".");

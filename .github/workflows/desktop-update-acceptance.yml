@@ -43,6 +43,7 @@ jobs:
         env:
           DESKTOP_ACCEPT_FEED: ${{ inputs.feed_url || 'https://agoragentic.com/desktop/releases' }}
           DESKTOP_ACCEPT_SOURCE_VERSION: ${{ matrix.source_version }}
+          DESKTOP_ACCEPT_CANDIDATE_COMMIT: ${{ github.sha }}
         shell: pwsh
         run: |
           $installer = Join-Path $env:RUNNER_TEMP 'desktop-preview.exe'
@@ -76,6 +77,7 @@ jobs:
         env:
           DESKTOP_ACCEPT_FEED: ${{ inputs.feed_url || 'https://agoragentic.com/desktop/releases' }}
           DESKTOP_ACCEPT_SOURCE_VERSION: ${{ matrix.source_version }}
+          DESKTOP_ACCEPT_CANDIDATE_COMMIT: ${{ github.sha }}
         run: |
           set -euo pipefail
           dmg="$RUNNER_TEMP/preview.dmg"

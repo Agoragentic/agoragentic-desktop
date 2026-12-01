@@ -36,7 +36,7 @@ test("promotion receipts require both old baselines on both native platforms", (
   try {
     for (const platform of ["win32", "darwin"])
       for (const from of ["0.19.1", "0.19.2"])
-        fs.writeFileSync(path.join(dir, platform + "-" + from + ".json"), JSON.stringify({ platform, from, version: "0.20.0", feed, autoRelaunched: true, chatPreserved: true }));
+        fs.writeFileSync(path.join(dir, platform + "-" + from + ".json"), JSON.stringify({ platform, from, version: "0.20.0", feed, autoRelaunched: true, chatPreserved: true, mainProcessCount: 1 }));
     assert.equal(validateAcceptanceReceipts({ folder: dir, version: "0.20.0", feed }).length, 4);
     fs.rmSync(path.join(dir, "darwin-0.19.2.json"));
     assert.throws(() => validateAcceptanceReceipts({ folder: dir, version: "0.20.0", feed }), /darwin:0\.19\.2/);
@@ -59,7 +59,7 @@ test("candidate promotion rejects tag, commit, signature, asset and receipt muta
     const feed = candidateFeedUrl(REPO, version), manifestSha256 = crypto.createHash("sha256").update(body).digest("hex");
     for (const platform of ["win32", "darwin"])
       for (const from of ["0.19.1", "0.19.2"])
-        fs.writeFileSync(path.join(receipts, platform + "-" + from + ".json"), JSON.stringify({ platform, from, version, feed, candidateCommit: commit, manifestSha256, packageSha256: packages.find((p) => p.platform === platform && ["nsis", "app-bundle"].includes(p.kind)).sha256, autoRelaunched: true, chatPreserved: true }));
+        fs.writeFileSync(path.join(receipts, platform + "-" + from + ".json"), JSON.stringify({ platform, from, version, feed, candidateCommit: commit, manifestSha256, packageSha256: packages.find((p) => p.platform === platform && ["nsis", "app-bundle"].includes(p.kind)).sha256, autoRelaunched: true, chatPreserved: true, mainProcessCount: 1 }));
     const release = { tagName: "desktop-v" + version, commit, isDraft: false, isPrerelease: true, assets: [
       { name: "manifest.json", size: body.length },
       { name: "manifest.json.sig", size: fs.statSync(path.join(dir, "manifest.json.sig")).size },
@@ -83,6 +83,10 @@ test("candidate promotion rejects tag, commit, signature, asset and receipt muta
     assert.throws(() => validateCandidatePromotion(input), /unlisted/);
     release.assets.pop();
     const receiptPath = path.join(receipts, "win32-0.19.1.json"), receipt = JSON.parse(fs.readFileSync(receiptPath)); receipt.manifestSha256 = "0".repeat(64); fs.writeFileSync(receiptPath, JSON.stringify(receipt));
+    assert.throws(() => validateCandidatePromotion(input), /candidate-bound/);
+    receipt.manifestSha256 = manifestSha256; receipt.mainProcessCount = 2; fs.writeFileSync(receiptPath, JSON.stringify(receipt));
+    assert.throws(() => validateCandidatePromotion(input), /candidate-bound/);
+    receipt.mainProcessCount = 1; receipt.lab = true; fs.writeFileSync(receiptPath, JSON.stringify(receipt));
     assert.throws(() => validateCandidatePromotion(input), /candidate-bound/);
   } finally { fs.rmSync(dir, { recursive: true, force: true }); fs.rmSync(receipts, { recursive: true, force: true }); }
 });
@@ -109,7 +113,7 @@ test("promotion route reads remote metadata, downloads bytes, rechecks latest, t
     const feed = candidateFeedUrl(REPO, version), manifestSha256 = crypto.createHash("sha256").update(body).digest("hex");
     for (const platform of ["win32", "darwin"])
       for (const from of ["0.19.1", "0.19.2"])
-        fs.writeFileSync(path.join(receipts, platform + "-" + from + ".json"), JSON.stringify({ platform, from, version, feed, candidateCommit: commit, manifestSha256, packageSha256: packages.find((p) => p.platform === platform && ["nsis", "app-bundle"].includes(p.kind)).sha256, autoRelaunched: true, chatPreserved: true }));
+        fs.writeFileSync(path.join(receipts, platform + "-" + from + ".json"), JSON.stringify({ platform, from, version, feed, candidateCommit: commit, manifestSha256, packageSha256: packages.find((p) => p.platform === platform && ["nsis", "app-bundle"].includes(p.kind)).sha256, autoRelaunched: true, chatPreserved: true, mainProcessCount: 1 }));
     const release = { tagName: "desktop-v" + version, isDraft: false, isPrerelease: true, assets: ["manifest.json", "manifest.json.sig", ...files.map(([, , , name]) => name)].map((name) => ({ name, size: fs.statSync(path.join(source, name)).size })) };
     const log = path.join(shim, "calls.log"), keyPem = key.publicKey.export({ type: "spki", format: "pem" });
     const fake = path.join(shim, "fake-gh.cjs");

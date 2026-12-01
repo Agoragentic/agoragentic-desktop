@@ -30,6 +30,7 @@ test("candidate acceptance can be called with an exact GitHub release-download f
   assert.match(workflow, /workflow_call:/);
   assert.match(workflow, /feed_url:/);
   assert.match(workflow, /DESKTOP_ACCEPT_FEED:/);
+  assert.match(workflow, /DESKTOP_ACCEPT_CANDIDATE_COMMIT: \$\{\{ github\.sha \}\}/);
   assert.match(workflow, /inputs\.feed_url/);
 });
 
