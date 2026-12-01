@@ -65,6 +65,7 @@
       "output": "release",
       "buildResources": "build"
     },
+    "beforePack": "scripts/mac-before-pack.cjs",
     "win": {
       "target": [
         "nsis",

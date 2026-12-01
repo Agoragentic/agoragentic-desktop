@@ -442,6 +442,15 @@ test("mac packaging signs the speech addon before ASAR and excludes only its kno
   assert.ok(packageJson.build.mac.signIgnore.every(pattern => pattern.includes("sherpa-onnx-darwin")));
 });
 
+test("stable Mac child signing uses electron-builder's temporary keychain", () => {
+  const hook = fs.readFileSync(path.join(__dirname, "..", "scripts", "mac-before-pack.cjs"), "utf8");
+  assert.match(hook, /codeSigningInfo\.value/);
+  assert.match(hook, /findIdentity\(\"Developer ID Application\"/);
+  assert.match(hook, /--keychain/);
+  assert.match(hook, /--timestamp/);
+  assert.match(hook, /no Developer ID Application identity/);
+});
+
 test("macOS packaging runs a real mounted-DMG renderer smoke", () => {
   const root = path.join(__dirname, "..");
   const script = fs.readFileSync(path.join(root, "scripts", "smoke-mac.sh"), "utf8");
