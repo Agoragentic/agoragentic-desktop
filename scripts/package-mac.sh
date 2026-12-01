@@ -152,6 +152,15 @@ for ARCH in "${ARCHES[@]}"; do
   (cd "$BUILD" && npm pack --silent "sherpa-onnx-darwin-$ARCH@$SHERPA_VERSION" >/dev/null)
   mkdir -p "$STAGE/node_modules/sherpa-onnx-darwin-$ARCH"
   tar -xzf "$BUILD/sherpa-onnx-darwin-$ARCH-$SHERPA_VERSION.tgz" -C "$STAGE/node_modules/sherpa-onnx-darwin-$ARCH" --strip-components 1
+  # Electron Builder signs unpacked Mach-O children during the enclosing app
+  # pass, which changes their bytes after ASAR recorded its integrity hash.
+  # Sign this native addon in the fixed snapshot first, then exclude only this
+  # known addon from the enclosing pass. Developer-ID builds can provide
+  # CSC_NAME; CI/local ad-hoc builds use '-'.
+  SHERPA_SIGN_IDENTITY="${CSC_NAME:--}"
+  while IFS= read -r -d '' native; do
+    codesign --force --sign "$SHERPA_SIGN_IDENTITY" --timestamp=none "$native"
+  done < <(find "$STAGE/node_modules/sherpa-onnx-darwin-$ARCH" -type f \( -name '*.dylib' -o -perm -u+x \) -print0)
   [ -f "$STAGE/build/agoragentic.icns" ] || node scripts/make-icns.cjs "$STAGE/build/agoragentic.ico" "$STAGE/build/agoragentic.icns"
   [ -f "$STAGE/build/agoragentic.icon/icon.json" ] || { echo "Missing build/agoragentic.icon (node scripts/make-icns.cjs --icon-composer)." >&2; exit 1; }
 

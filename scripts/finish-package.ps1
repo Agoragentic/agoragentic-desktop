@@ -21,10 +21,25 @@ function Copy-Tree($from,$to) {
   & robocopy.exe $from $to /E /XJ /NFL /NDL /NJH /NJS /NP /R:2 /W:1 /MT:16 | Out-Null
   if($LASTEXITCODE -ge 8){throw "Could not copy $from"}
 }
-# Whitelist the Windows distribution; never enumerate a portable user's writable profile into a release.
-$dist=(Join-Path $root 'node_modules/electron/dist')
-$files=@(Get-ChildItem -LiteralPath $dist -File | Where-Object {$_.Name -notin @('electron.exe','version','LICENSE')} | ForEach-Object Name)
-$files+=@('Agoragentic Desktop.exe','THIRD-PARTY-NOTICES.txt','LICENSE.electron.txt','LICENSES.chromium.html')
+# Whitelist the Windows distribution from the verified builder output. The
+# Electron npm package's dist directory is not authoritative on CI: electron-
+# builder downloads the exact runtime into win-unpacked, while root and staged
+# node_modules may intentionally omit it. Keep this list locked and fail closed
+# if Electron adds or removes a top-level runtime file unexpectedly.
+$electronFiles=@(
+  'chrome_100_percent.pak','chrome_200_percent.pak','d3dcompiler_47.dll',
+  'dxcompiler.dll','electron_wer.dll','ffmpeg.dll','icudtl.dat','resources.pak',
+  'snapshot_blob.bin','v8_context_snapshot.bin','vk_swiftshader_icd.json',
+  'vk_swiftshader.dll','vulkan-1.dll'
+)
+$fixedFiles=@('Agoragentic Desktop.exe','THIRD-PARTY-NOTICES.txt','LICENSE.electron.txt','LICENSES.chromium.html')
+$basisFiles=@(Get-ChildItem -LiteralPath $basis -File | ForEach-Object Name)
+$allowedFiles=@($electronFiles+$fixedFiles)
+$unexpected=@($basisFiles | Where-Object {$_ -notin $allowedFiles})
+if($unexpected.Count){throw "Unexpected Windows runtime files: $($unexpected -join ', ')"}
+$missing=@($electronFiles | Where-Object {$_ -notin $basisFiles})
+if($missing.Count){throw "Missing required Windows runtime files: $($missing -join ', ')"}
+$files=$allowedFiles
 foreach($name in $files | Select-Object -Unique) {
   $source=Join-Path $basis $name
   if(Test-Path -LiteralPath $source){Copy-Item -LiteralPath $source -Destination $unpacked}

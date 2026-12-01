@@ -148,6 +148,10 @@
       "minimumSystemVersion": "13.0",
       "darkModeSupport": true,
       "hardenedRuntime": true,
+      "signIgnore": [
+        "node_modules/sherpa-onnx-darwin-arm64/.*",
+        "node_modules/sherpa-onnx-darwin-x64/.*"
+      ],
       "gatekeeperAssess": false,
       "entitlements": "build/entitlements.mac.plist",
       "entitlementsInherit": "build/entitlements.mac.inherit.plist",

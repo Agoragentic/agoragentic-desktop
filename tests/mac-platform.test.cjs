@@ -434,6 +434,14 @@ test("signed unpacked Mach-O modules compare against unsigned staged code", () =
   assert.match(script, /Signed macOS native module differs from executable source/);
 });
 
+test("mac packaging signs the speech addon before ASAR and excludes only its known children", () => {
+  const script = fs.readFileSync(path.join(__dirname, "..", "scripts", "package-mac.sh"), "utf8");
+  const packageJson = JSON.parse(fs.readFileSync(path.join(__dirname, "..", "package.json"), "utf8"));
+  assert.match(script, /codesign --force --sign \"\$SHERPA_SIGN_IDENTITY\"/);
+  assert.ok(packageJson.build.mac.signIgnore.some(pattern => pattern.includes("sherpa-onnx-darwin-arm64")));
+  assert.ok(packageJson.build.mac.signIgnore.every(pattern => pattern.includes("sherpa-onnx-darwin")));
+});
+
 test("macOS packaging runs a real mounted-DMG renderer smoke", () => {
   const root = path.join(__dirname, "..");
   const script = fs.readFileSync(path.join(root, "scripts", "smoke-mac.sh"), "utf8");
