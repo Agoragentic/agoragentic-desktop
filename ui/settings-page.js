@@ -336,7 +336,7 @@ export async function mountSettingsPage(root, settings, { app, navigate, notify,
     const card = el("div", "settings-card");
     const select = el("select"); select.setAttribute("aria-label", "Appearance");
     for (const [v, t] of [["system", "Match system"], ["light", "Light"], ["dark", "Dark"]]) select.append(new Option(t, v));
-    select.value = window.agoragenticTheme?.get() || "dark";
+    select.value = window.agoragenticTheme?.get() || "light";
     select.onchange = async () => { window.agoragenticTheme?.set(select.value); try { await app.settings("theme", { theme: select.value }); } catch {} };
     const row = el("label", "settings-kv"); row.append(el("span", "", "Appearance"), select);
     card.append(row, el("p", "muted", "Match system follows your computer's light and dark setting."));

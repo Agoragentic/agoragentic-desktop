@@ -157,9 +157,11 @@ jobs:
           if-no-files-found: error
           retention-days: 7
 
-  release:
+  candidate:
     needs: [prepare, windows, macos]
     if: needs.prepare.outputs.publish == 'true'
+    outputs:
+      candidate_feed: ${{ steps.publish.outputs.candidate_feed }}
     runs-on: ubuntu-24.04
     environment: desktop-production
     permissions:
@@ -177,7 +179,8 @@ jobs:
           pattern: desktop-*
           path: ${{ needs.prepare.outputs.project }}/release
           merge-multiple: true
-      - name: Publish the verified set to the website download store
+      - name: Publish the verified set as a non-latest candidate
+        id: publish
         env:
           CHANNEL: ${{ needs.prepare.outputs.channel }}
           DESKTOP_UPDATE_KEY_PEM: ${{ secrets.DESKTOP_UPDATE_KEY_PEM }}
@@ -192,8 +195,46 @@ jobs:
           key="$RUNNER_TEMP/desktop-update.pem"
           trap 'rm -f "$key"' EXIT
           printf '%s\n' "$DESKTOP_UPDATE_KEY_PEM" > "$key"
-          if [[ "$CHANNEL" == preview ]]; then
-            node scripts/publish-site-release.cjs --key "$key" --publish --prerelease --notes-file docs/PREVIEW.md
-          else
-            node scripts/publish-site-release.cjs --key "$key" --publish
-          fi
+          notes=docs/CANDIDATE.md
+          if [[ "$CHANNEL" == preview ]]; then notes=docs/PREVIEW.md; fi
+          node scripts/publish-site-release.cjs --key "$key" --publish --prerelease --notes-file "$notes"
+          echo "candidate_feed=https://github.com/Agoragentic/agoragentic-desktop/releases/download/desktop-v${{ needs.prepare.outputs.version }}" >> "$GITHUB_OUTPUT"
+
+  native-upgrade:
+    needs: [prepare, candidate]
+    if: needs.prepare.outputs.channel == 'stable'
+    uses: ./.github/workflows/desktop-update-acceptance.yml
+    with:
+      expected_version: ${{ needs.prepare.outputs.version }}
+      feed_url: ${{ needs.candidate.outputs.candidate_feed }}
+    secrets: inherit
+
+  release:
+    needs: [prepare, candidate, native-upgrade]
+    if: needs.prepare.outputs.channel == 'stable'
+    concurrency:
+      group: desktop-stable-promotion
+      cancel-in-progress: false
+    runs-on: ubuntu-24.04
+    environment: desktop-production
+    permissions:
+      contents: write
+    defaults:
+      run:
+        working-directory: ${{ needs.prepare.outputs.project }}
+    steps:
+      - uses: actions/checkout@v4
+        with: {fetch-depth: 0, persist-credentials: false}
+      - uses: actions/setup-node@v4
+        with: {node-version: 22}
+      - uses: actions/download-artifact@v4
+        with:
+          pattern: "*-upgrade-*"
+          path: ${{ runner.temp }}/upgrade-receipts
+          merge-multiple: true
+      - name: Promote the exact accepted candidate assets
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          node scripts/publish-site-release.cjs --publish --promote --candidate-commit "$GITHUB_SHA" --receipts "$RUNNER_TEMP/upgrade-receipts" --notes-file docs/RELEASE.md

@@ -76,7 +76,10 @@ function releasePageUrl(feed, version) {
 // electron-builder's NSIS setup in update mode, as Linger's /update /relaunch: --updated skips every question and
 // shows only its progress window ("Updating Agoragentic Desktop to …", build/installer.nsh), closes Desktop, then
 // relaunches it; --force-run also relaunches when the setup runs silently.
-const SETUP_ARGS = ["--updated", "--force-run"];
+// NSIS must be explicitly silent when launched by the running Desktop
+// process. Without /S the installer can wait on an interactive wizard on a
+// headless runner and never relaunch the updated app.
+const SETUP_ARGS = ["/S", "--updated", "--force-run"];
 
 function packageFor(manifest, platform, arch) {
   const kind = platform === "darwin" ? "app-bundle" : "nsis";

@@ -3,7 +3,7 @@
 (function () {
   const root = document.documentElement;
   const media = window.matchMedia("(prefers-color-scheme: light)");
-  const choice = () => { try { return localStorage.getItem("agoragentic.theme") || "dark"; } catch { return "dark"; } };
+  const choice = () => { try { return localStorage.getItem("agoragentic.theme") || "light"; } catch { return "light"; } };
   const apply = () => { const c = choice(); root.dataset.theme = c === "system" ? (media.matches ? "light" : "dark") : c; };
   apply();
   media.addEventListener("change", apply);
