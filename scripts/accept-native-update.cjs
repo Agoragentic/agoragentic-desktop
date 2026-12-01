@@ -19,7 +19,7 @@ function failureEvidence(exe, expected, receipt, error) {
   try {
     if (process.platform === "win32") {
       const raw = execFileSync("powershell.exe", ["-NoProfile", "-NonInteractive", "-Command",
-        "Get-CimInstance Win32_Process -Filter \\\"Name='Agoragentic Desktop.exe'\\\" | Select-Object ProcessId,ExecutablePath,CommandLine | ConvertTo-Json -Compress"], { encoding: "utf8" });
+        "Get-CimInstance Win32_Process -Filter \"Name='Agoragentic Desktop.exe'\" | Select-Object ProcessId,ExecutablePath,CommandLine | ConvertTo-Json -Compress"], { encoding: "utf8" });
       processes = raw.trim() ? JSON.parse(raw) : [];
       if (!Array.isArray(processes)) processes = [processes];
       processes = processes.map(({ ProcessId, ExecutablePath }) => ({ pid: ProcessId, path: ExecutablePath }));

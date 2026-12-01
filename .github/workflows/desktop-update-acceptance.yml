@@ -50,7 +50,11 @@ jobs:
           node scripts/build-update-candidate.cjs $candidate
           $feed = Start-Process -FilePath node -ArgumentList @('scripts/candidate-feed.cjs',$candidate,'18443') -PassThru -WindowStyle Hidden -RedirectStandardOutput (Join-Path $candidate 'feed.log')
           Set-Content -Path (Join-Path $env:RUNNER_TEMP 'feed.pid') -Value $feed.Id
-          Start-Sleep -Seconds 3
+          $ready = $false
+          for ($i=0; $i -lt 30; $i++) {
+            try { Invoke-WebRequest -Uri 'https://127.0.0.1:18443/manifest.json' -SkipCertificateCheck -UseBasicParsing | Out-Null; $ready = $true; break } catch { Start-Sleep -Seconds 1 }
+          }
+          if (!$ready) { Get-Content (Join-Path $candidate 'feed.log') -ErrorAction SilentlyContinue; throw 'Disposable candidate feed did not become ready.' }
       - name: Upgrade the disposable candidate through Desktop
         shell: pwsh
         env:
@@ -66,7 +70,7 @@ jobs:
           node scripts/accept-native-update.cjs (Join-Path $target 'Agoragentic Desktop.exe') '0.19.2' (Join-Path $env:RUNNER_TEMP 'candidate-update.json')
       - uses: actions/upload-artifact@v4
         if: always()
-        with: {name: windows-upgrade, path: '${{ runner.temp }}/*update.json', if-no-files-found: warn}
+        with: {name: windows-upgrade, path: '${{ runner.temp }}/*update.json,${{ runner.temp }}/update-candidate/feed.log', if-no-files-found: warn}
 
   macos:
     if: github.repository == 'Agoragentic/agoragentic-desktop' && inputs.windows_only != true
