@@ -14,6 +14,8 @@ const pkgPath = path.join(root, "package.json");
 const pubPath = path.join(root, "src", "update-public-key.pem");
 const originalPkg = fs.readFileSync(pkgPath, "utf8");
 const originalPub = fs.existsSync(pubPath) ? fs.readFileSync(pubPath, "utf8") : null;
+const updaterPath = path.join(root, "src", "updater.cjs");
+const originalUpdater = fs.readFileSync(updaterPath, "utf8");
 const key = generateKeyPairSync("ed25519");
 const privatePem = key.privateKey.export({ type: "pkcs8", format: "pem" });
 const publicPem = key.publicKey.export({ type: "spki", format: "pem" });
@@ -32,6 +34,10 @@ function run(version) {
   pkg.agoragentic = { ...(pkg.agoragentic || {}), updateFeed: feed };
   fs.writeFileSync(pkgPath, JSON.stringify(pkg, null, 2) + "\n");
   fs.writeFileSync(pubPath, publicPem);
+  const anchor = String.raw`if (!/^https:\/\//.test(url)) throw Error("Update feeds must use https.");`;
+  const replacement = String.raw`if (!/^https:\/\//.test(url) && !(process.env.AGORAGENTIC_ALLOW_LOOPBACK_FEED === "1" && /^http:\/\/127\.0\.0\.1:18443\//.test(url))) throw Error("Update feeds must use https.");`;
+  if (originalUpdater.split(anchor).length !== 2) throw Error("Updater HTTPS guard anchor changed; refusing candidate overlay.");
+  fs.writeFileSync(updaterPath, originalUpdater.replace(anchor, replacement));
   const dest = path.join(out, version);
   fs.mkdirSync(dest, { recursive: true });
   const builder = path.join(root, "node_modules", "electron-builder", "cli.js");
@@ -55,4 +61,5 @@ try {
 } finally {
   fs.writeFileSync(pkgPath, originalPkg);
   if (originalPub === null) fs.rmSync(pubPath, { force: true }); else fs.writeFileSync(pubPath, originalPub);
+  fs.writeFileSync(updaterPath, originalUpdater);
 }
