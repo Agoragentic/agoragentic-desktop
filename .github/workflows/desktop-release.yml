@@ -212,6 +212,9 @@ jobs:
   release:
     needs: [prepare, candidate, native-upgrade]
     if: needs.prepare.outputs.channel == 'stable'
+    concurrency:
+      group: desktop-stable-promotion
+      cancel-in-progress: false
     runs-on: ubuntu-24.04
     environment: desktop-production
     permissions:
