@@ -273,7 +273,7 @@ function markdown(run) {
   ].join("\n");
 }
 
-function createEcosystem({ getState, updateState, pickFolder, saveMarkdown }) {
+function createEcosystem({ getState, updateState, pickFolder, saveMarkdown, openExternal }) {
   if (
     typeof getState !== "function" ||
     typeof updateState !== "function" ||
@@ -284,6 +284,12 @@ function createEcosystem({ getState, updateState, pickFolder, saveMarkdown }) {
     const state = getState();
     const store = ensure(state);
     if (action === "searchIntegrations") return require("./integration-discovery.cjs").searchIntegrations(payload);
+    if (action === "openIntegrationGuide") {
+      const guide = require("./integration-discovery.cjs").integrationGuide(payload?.id);
+      if (typeof openExternal !== "function") throw Error("Opening integration guides is unavailable.");
+      await openExternal(guide.url);
+      return guide;
+    }
     if (action === "snapshot") return clone(store);
     if (action === "validatePacket") return validatePacket(payload.packet);
     if (

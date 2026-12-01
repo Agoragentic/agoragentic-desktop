@@ -51,6 +51,61 @@ test("conversation history survives restart and is sent on the next turn", async
   assert.equal((await chat("get", { id })).messages.length, 4);
 });
 
+test("hosted chat excludes locally injected GitHub Memory Agent briefings", async (t) => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), "agora-chat-memory-boundary-"));
+  t.after(() => fs.rmSync(dir, { recursive: true, force: true }));
+  const store = openStore(dir);
+  store.updateState((s) => { s.settings.provider = "openai"; s.settings.model = "fixture"; });
+  store.updateState((s) => s.conversations.push({ id: "agent-chat", title: "GitHub Memory Agent", agentId: "memory-agent", messages: [
+    { role: "assistant", kind: "memory-agent-briefing", privateMemory: true, content: "Private issue · https://github.com/private/repo/issues/7", created: "2026-12-01T12:00:00Z" },
+  ] }));
+  let sent;
+  const chat = createChat({ ...store, providers: { complete: async ({ messages }) => { sent = messages; return "Hosted reply"; } }, confirmTransfer: async () => true, agentContext: (_conversation, { hosted }) => hosted ? null : ({ agent: { id: "memory-agent" }, system: "Scoped private memory", builtin: [], extra: [] }) });
+  await chat("send", { id: "agent-chat", text: "Summarize the current work." });
+  assert.equal(sent.some((message) => /private\/repo|Scoped private memory/.test(message.content)), false);
+});
+
+test("local replies using scoped GitHub memory are marked private", async (t) => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), "agora-chat-private-reply-"));
+  t.after(() => fs.rmSync(dir, { recursive: true, force: true }));
+  const store = openStore(dir);
+  store.updateState((s) => s.conversations.push({ id: "agent-chat", title: "GitHub Memory Agent", agentId: "memory-agent", messages: [] }));
+  const engine = { connect: async () => ({ endpoint: "http://127.0.0.1:12800/v1", model: "fixture" }) };
+  const bodies = [];
+  const chat = createChat({ ...store, engine, fetchImpl: async (_url, options) => { bodies.push(JSON.parse(options.body)); return Response.json({ choices: [{ message: { content: "Private sourced answer" } }] }); }, agentContext: () => ({ agent: { id: "memory-agent", name: "GitHub Memory Agent" }, system: "Scoped private memory", privateMemory: true, builtin: [], extra: [] }) });
+  await chat("send", { id: "agent-chat", text: "What changed?" });
+  await chat("send", { id: "agent-chat", text: "Tell me again." });
+  const reply = openStore(dir).getState().conversations[0].messages.at(-1);
+  assert.equal(reply.role, "assistant");
+  assert.equal(reply.privateMemory, true);
+  assert.equal(openStore(dir).getState().conversations[0].messages.at(-2).privateMemory, true);
+  assert.equal(bodies[1].messages.some((message) => message.content === "Private sourced answer"), true);
+});
+
+test("quick replies carry the private-memory boundary through persisted history", async (t) => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), "agora-chat-private-quick-"));
+  t.after(() => fs.rmSync(dir, { recursive: true, force: true }));
+  const store = openStore(dir);
+  store.updateState((s) => s.conversations.push({ id: "agent-chat", title: "GitHub Memory Agent", agentId: "memory-agent", messages: [] }));
+  const seen = [];
+  const chat = createChat({
+    ...store,
+    lanes: {
+      enabled: () => true,
+      route: async () => ({ lane: "quick", reason: "fixture", by: "test", ms: 0 }),
+      quickReply: async (messages) => { seen.push(messages); return { text: "Private quick answer", model: "fixture", ms: 1 }; },
+      log: () => {},
+    },
+    agentContext: () => ({ agent: { id: "memory-agent", name: "GitHub Memory Agent" }, system: "Scoped private memory", privateMemory: true, builtin: [], extra: [] }),
+  });
+  await chat("send", { id: "agent-chat", text: "What changed?" });
+  await chat("send", { id: "agent-chat", text: "Tell me again." });
+  const messages = openStore(dir).getState().conversations[0].messages;
+  assert.equal(messages[0].privateMemory, true);
+  assert.equal(messages[1].privateMemory, true);
+  assert.equal(seen[1].some((message) => message.content === "Private quick answer"), true);
+});
+
 test("direct local chat stores the generated view with its answer and keeps a reply when formatting fails", async t => {
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), "agora-chat-view-"));
   t.after(() => fs.rmSync(dir, { recursive: true, force: true }));

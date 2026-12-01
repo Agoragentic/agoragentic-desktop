@@ -29,6 +29,17 @@ export function codeEditPrompt({ head, app, conversationId, roomId, showDialog }
     const form = el("form", "code-edit-form stack");
     const project = el("select"), agent = el("select"), source = el("select"), test = el("select");
     const objective = el("textarea"), status = el("p", "status");
+    const runtime = el("select");
+    const runtimeField = field("Draft with", runtime);
+    function selectRuntime() {
+      const cli = agent.selectedOptions[0]?.dataset.runtime;
+      runtime.replaceChildren(new Option("Local model", ""));
+      if (cli) {
+        const name = cli === "claude" ? "Claude Code" : "Codex";
+        runtime.add(new Option(name + " · send the objective and selected source excerpt", cli));
+      }
+      runtimeField.hidden = !cli;
+    }
     const submit = el("button", "btn primary", "Draft exact diff");
     const choose = button("Choose folder…", importFolder);
     const requestId = crypto.randomUUID();
@@ -43,17 +54,22 @@ export function codeEditPrompt({ head, app, conversationId, roomId, showDialog }
     const controls = el("div","row");
     controls.append(button("Cancel", () => modal.close()), submit);
     form.append(field("Repository", project), choose, field("Room agent", agent), field("Source file", source),
-      field("Test file", test), field("Objective", objective), status, controls);
+      field("Test file", test), field("Objective", objective), runtimeField, status, controls);
     modal.append(form);
     async function loadFiles() {
       const current = ++epoch;
-      loading = true; source.replaceChildren(); test.replaceChildren(); agent.replaceChildren();
+      loading = true; source.replaceChildren(); test.replaceChildren(); agent.replaceChildren(); selectRuntime();
       status.textContent = ""; sync();
       try {
         if (!project.value) { status.textContent = "Choose a local Git repository."; return; }
         const list = await app.codeEdits("files", {conversationId, projectId:project.value});
         if (current !== epoch) return;
-        for (const member of list.members) agent.add(new Option(member.name,member.id));
+        for (const member of list.members) {
+          const option = new Option(member.name,member.id);
+          if (member.codingRuntime) option.dataset.runtime = member.codingRuntime;
+          agent.add(option);
+        }
+        selectRuntime();
         for (const file of list.sources) source.add(new Option(file,file));
         for (const file of list.tests) test.add(new Option(file === "package.json" ? "npm test · package.json" : file,file));
         if (!agent.value) status.textContent = "Add a member to this room to propose an edit.";
@@ -76,6 +92,7 @@ export function codeEditPrompt({ head, app, conversationId, roomId, showDialog }
       finally { choose.disabled = false; }
     }
     project.onchange = loadFiles;
+    agent.onchange = selectRuntime;
     source.onchange = sync;
     form.oninput = sync;
     form.onsubmit = async event => {
@@ -83,7 +100,8 @@ export function codeEditPrompt({ head, app, conversationId, roomId, showDialog }
       busy = true; sync();
       try {
         const result = await app.codeEdits("start", {conversationId,projectId:project.value,agentId:agent.value,
-          source:source.value,test:test.value,objective:objective.value.trim(),requestId});
+          source:source.value,test:test.value,objective:objective.value.trim(),requestId,
+          ...(runtime.value ? {subscriptionRuntime:runtime.value} : {})});
         modal.close(); app.openChat(result.conversationId);
       } catch (e) { status.textContent = e.message; busy = false; sync(); }
     };

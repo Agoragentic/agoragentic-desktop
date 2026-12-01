@@ -44,6 +44,7 @@ for (const name of [
   "trust",
   "usage",
   "ownerMemory",
+  "memoryAgent",
   "guides",
   "schedules",
   "agentBrowser",

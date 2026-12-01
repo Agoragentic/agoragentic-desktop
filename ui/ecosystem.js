@@ -4,7 +4,7 @@ import {mountProjectContext} from "./project-context.js";
 const modeLabel = (m) => ({ "harness-core-official": "Harness evidence", "micro-ecf-official": "Micro ECF preview", "micro-ecf-preview": "Micro ECF preview", "risk-report": "Risk scan", "supplemental-local-risk-inspection": "Risk scan" })[m] || String(m || "Check").replace(/[-_]+/g, " ");
 const when = (iso) => { const d = new Date(iso); return isNaN(d) ? String(iso || "") : d.toLocaleString(undefined, { dateStyle: "medium", timeStyle: "short" }); };
 const statusLabel = (st) => ({ passed: "Passed", failed: "Failed", blocked: "Blocked" })[st] || String(st || "");
-export function mountEcosystem(root, app) {
+export function mountEcosystem(root, app, integrationId) {
   let state = { runs: [], evidence: [], activity: [] };
   let busy = false;
   const esc = (value) =>
@@ -38,6 +38,7 @@ export function mountEcosystem(root, app) {
       select.append(new Option(title, key));
     label.append(select);
     const check = document.createElement("button");
+    check.dataset.integration = "risk-fork";
     check.className = "btn";
     check.textContent = "Classify proposed operation";
     const out = document.createElement("p");
@@ -86,6 +87,16 @@ export function mountEcosystem(root, app) {
     state = await app.ecosystem("snapshot");
     render();
     drawRisk();
+    const selector = new Map([
+      ["risk-fork", '[data-integration="risk-fork"]'],
+      ["micro-ecf", '[data-run="runPreview"]'],
+      ["harness-core", '[data-run="runHarness"]'],
+      ["premortem-golden-loop", '[data-run="runReleaseAudit"]'],
+    ]).get(integrationId);
+    if (selector) {
+      root.querySelector(selector)?.focus();
+      integrationId = null;
+    }
   }
   async function call(action, payload) {
     busy = true;

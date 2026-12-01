@@ -66,7 +66,7 @@ const root = path.resolve(__dirname, ".."),
             d = { items: [] };
           else if (p.endsWith("/auth_configs") && method === "POST")
             d = {
-              toolkit: { slug: "github" },
+              toolkit: { slug: "slack" },
               auth_config: {
                 id: "ac_packaged",
                 auth_scheme: "OAUTH2",
@@ -88,19 +88,19 @@ const root = path.resolve(__dirname, ".."),
               user_id: test.user,
               id: "ca_packaged",
               auth_config: { id: "ac_packaged" },
-              toolkit: { slug: "github" },
+              toolkit: { slug: "slack" },
               status: test.approved ? "ACTIVE" : "INITIATED",
             };
           else if (p.endsWith("/tools/execute/proxy")) {
             if (
               b.connected_account_id !== "ca_packaged" ||
               b.method !== "GET" ||
-              !b.endpoint.startsWith("https://api.github.com/user/repos?")
+              b.endpoint !== "https://slack.com/api/conversations.list?limit=8&exclude_archived=true"
             )
               throw Error("Wrong typed read.");
             d = {
               status: 200,
-              data: [{ id: 73, full_name: "sample/verified-workspace" }],
+              data: { ok: true, channels: [{ id: "C0193", name: "release-room", is_member: true }] },
             };
           } else if (p.endsWith("/revoke")) d = { success: true };
           else throw Error("Unexpected fixture route.");
@@ -121,7 +121,7 @@ const root = path.resolve(__dirname, ".."),
     const card = panel
       .locator(".managed-provider-card")
       .filter({
-        has: page.getByRole("heading", { name: "GitHub", exact: true }),
+        has: page.getByRole("heading", { name: "Slack", exact: true }),
       });
     await page.screenshot({ path: path.join(profile, "quick-setup.png") });
     await card.getByRole("button", { name: "Connect", exact: true }).click();
@@ -144,15 +144,15 @@ const root = path.resolve(__dirname, ".."),
       globalThis.managedQA.approved = true;
     });
     assert.equal((await fetch(callback.callback)).status, 200);
-    await card.getByRole("button", { name: "Manage GitHub" }).click();
+    await card.getByRole("button", { name: "Manage Slack" }).click();
     await card
       .getByRole("button", { name: "Refresh data", exact: true })
       .click();
     await panel
-      .getByText("GitHub refreshed. Open collected records to view the result.")
+      .getByText("Slack refreshed. Open collected records to view the result.")
       .waitFor();
     await page.screenshot({ path: path.join(profile, "connected.png") });
-    if (!((await card.getByRole("button", { name: "Manage GitHub" }).getAttribute("aria-expanded")) === "true")) await card.getByRole("button", { name: "Manage GitHub" }).click();
+    if (!((await card.getByRole("button", { name: "Manage Slack" }).getAttribute("aria-expanded")) === "true")) await card.getByRole("button", { name: "Manage Slack" }).click();
     await card.getByRole("button", { name: "Disconnect", exact: true }).click();
     await card.getByRole("button", { name: "Connect", exact: true }).waitFor();
     const storeText = fs.readFileSync(
@@ -162,8 +162,8 @@ const root = path.resolve(__dirname, ".."),
     assert.ok(!storeText.includes("fixture-private-project-key"));
     const state = JSON.parse(storeText);
     assert.equal(
-      state.connections.records[0].data.repositories[0].full_name,
-      "sample/verified-workspace",
+      state.connections.records[0].data.channels[0].name,
+      "release-room",
     );
     assert.equal(state.composio.connections.length, 0);
     const routes = await app.evaluate(() => globalThis.managedQA.routes);

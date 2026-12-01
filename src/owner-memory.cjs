@@ -75,7 +75,7 @@ function createOwnerMemory({ getState, updateState, runner, now = () => Date.now
       for (const c of getState().conversations || []) {
         const msgs = c.messages || [];
         const from = seen[c.id] || 0;
-        for (let i = from; i < msgs.length; i++) if (isOwner(msgs[i]) && !/^\s*(?:remember|forget)\b/i.test(msgs[i].content) && msgs[i].content.length >= 12) batch.push({ c: c.id, text: msgs[i].content.slice(0, 1200) });
+        for (let i = from; i < msgs.length; i++) if (isOwner(msgs[i]) && !msgs[i].privateMemory && !/^\s*(?:remember|forget)\b/i.test(msgs[i].content) && msgs[i].content.length >= 12) batch.push({ c: c.id, text: msgs[i].content.slice(0, 1200) });
         seen[c.id] = msgs.length;
       }
       if (!batch.length) { write((m) => { m.seen = seen; }); return 0; }
@@ -132,7 +132,7 @@ function createOwnerMemory({ getState, updateState, runner, now = () => Date.now
     const hits = [];
     for (const c of getState().conversations || []) {
       (c.messages || []).forEach((m, i) => {
-        if (typeof m.content !== "string" || m.privateWork) return;
+        if (typeof m.content !== "string" || m.privateWork || m.privateMemory) return;
         const t = norm(m.content);
         const score = terms.reduce((n, w) => n + (t.includes(w) ? 1 : 0), 0);
         if (score) hits.push({ conversationId: c.id, title: c.title || "Chat", index: i, who: m.role === "user" ? "You" : m.agentName || "Assistant", at: m.created || c.updated || null, score, excerpt: clean(m.content, 280) });
