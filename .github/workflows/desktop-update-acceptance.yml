@@ -63,6 +63,9 @@ jobs:
           NODE_TLS_REJECT_UNAUTHORIZED: 0
         run: |
           $candidate = Join-Path $env:RUNNER_TEMP 'update-candidate'
+          # Electron's embedded fetch uses its own trust store; explicitly
+          # trust only this disposable feed certificate for the candidate.
+          $env:NODE_EXTRA_CA_CERTS = Join-Path $candidate 'server-cert.pem'
           $installer = Join-Path $candidate '0.19.1/Agoragentic-Desktop-0.19.1-Windows-Setup.exe'
           $target = Join-Path $env:RUNNER_TEMP 'Candidate install'
           $process = Start-Process -FilePath $installer -ArgumentList "/S /D=$target" -WindowStyle Hidden -Wait -PassThru
