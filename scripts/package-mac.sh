@@ -159,8 +159,9 @@ for ARCH in "${ARCHES[@]}"; do
   # CSC_NAME; CI/local ad-hoc builds use '-'.
   SHERPA_SIGN_IDENTITY="${CSC_NAME:--}"
   while IFS= read -r -d '' native; do
+    file -b "$native" | grep -q 'Mach-O' || continue
     codesign --force --sign "$SHERPA_SIGN_IDENTITY" --timestamp=none "$native"
-  done < <(find "$STAGE/node_modules/sherpa-onnx-darwin-$ARCH" -type f \( -name '*.dylib' -o -perm -u+x \) -print0)
+  done < <(find "$STAGE/node_modules/sherpa-onnx-darwin-$ARCH" -type f -print0)
   [ -f "$STAGE/build/agoragentic.icns" ] || node scripts/make-icns.cjs "$STAGE/build/agoragentic.ico" "$STAGE/build/agoragentic.icns"
   [ -f "$STAGE/build/agoragentic.icon/icon.json" ] || { echo "Missing build/agoragentic.icon (node scripts/make-icns.cjs --icon-composer)." >&2; exit 1; }
 

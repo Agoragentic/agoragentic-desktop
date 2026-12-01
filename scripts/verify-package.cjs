@@ -73,6 +73,7 @@ function verifyPackage(appDir,source,{signed=false}={}) {
       if(signedNative){
         const staged=fs.readFileSync(path.join(source,relative));
         if(!entry.integrity?.hash || hash(staged)!==entry.integrity.hash)throw Error("Staged native input differs from ASAR integrity: "+relative);
+        if(bytes.length!==entry.size || hash(bytes)!==entry.integrity.hash)throw Error("Archive content failed verification: "+relative);
         verifySignedNative(relative,bytes,staged,source);
       }else if(bytes.length!==entry.size || !entry.integrity?.hash || hash(bytes)!==entry.integrity.hash)
         throw Error("Archive content failed verification: "+relative);
