@@ -865,6 +865,29 @@ async function start() {
       pickPath("Choose a folder for Knowledge", ["openDirectory"]),
     pickFile: () => pickPath("Choose a document for Knowledge", ["openFile"]),
   });
+  // Memory is local private state. Cleanup must complete even if the remote
+  // connector or memory service reports an error.
+  const scrubGithubMemory = async (bound = store.getState().memoryAgent || {}) => {
+    const previous = { ...bound };
+    store.updateState((s) => {
+      const memory = (s.memoryAgent ||= {});
+      delete memory.account;
+      delete memory.repositories;
+      delete memory.snapshots;
+      delete memory.changes;
+      delete memory.lastError;
+      delete memory.agentId;
+      delete memory.conversationId;
+      memory.enabled = false;
+      memory.status = "empty";
+    });
+    if (previous.conversationId)
+      store.updateState((s) => {
+        const chat = s.conversations.find((c) => c.id === previous.conversationId);
+        if (chat) chat.messages = chat.messages.filter((m) => m.kind !== "memory-agent-briefing" && !m.privateMemory);
+      });
+    if (previous.agentId) await personalAgents?.rpc("remove", { id: previous.agentId }).catch(() => {});
+  };
   const connections = async (action, p = {}) => {
     if (
       action === "accountStatus" &&
@@ -878,14 +901,16 @@ async function start() {
       if (action === "searchNotion" || action === "readNotionPage")
         return notion.query(action, p);
     }
-    const result = await basicConnections(action, p);
-    if ((action === "disconnect" || action === "disconnectAccount" || action === "clearCredential") && p.provider === "github" && agentMemory) {
-      const previous = store.getState().memoryAgent || {};
-      await agentMemory.memoryRpc("forget").catch(() => {});
-      if (previous.conversationId) store.updateState((s) => { const chat = s.conversations.find((c) => c.id === previous.conversationId); if (chat) chat.messages = chat.messages.filter((m) => m.kind !== "memory-agent-briefing" && !m.privateMemory); });
-      if (previous.agentId) await personalAgents?.rpc("remove", { id: previous.agentId }).catch(() => {});
+    const scrub = (action === "disconnect" || action === "disconnectAccount" || action === "clearCredential") && p.provider === "github" && agentMemory;
+    try {
+      return await basicConnections(action, p);
+    } finally {
+      if (scrub) {
+        const previous = store.getState().memoryAgent || {};
+        await agentMemory.memoryRpc("forget").catch(() => {});
+        await scrubGithubMemory(previous);
+      }
     }
-    return result;
   };
   let memoryPublishQueue = Promise.resolve();
   agentMemory = createAgentMemory(directory, { ...store, githubSource, onRefresh: (briefing) => {
@@ -1726,13 +1751,15 @@ async function start() {
     usage:(a,p)=>usage.rpc(a,p),
     ownerMemory:(a,p)=>ownerMemory.rpc(a,p),
     memoryAgent:async(a,p)=>{
-      const previous=store.getState().memoryAgent||{};
-      const result=await agentMemory.memoryRpc(a,p);
       if(a==="forget"){
-        if(previous.conversationId)store.updateState(s=>{const chat=s.conversations.find(c=>c.id===previous.conversationId);if(chat)chat.messages=chat.messages.filter(m=>m.kind!=="memory-agent-briefing"&&!m.privateMemory);});
-        if(previous.agentId)await personalAgents?.rpc("remove",{id:previous.agentId}).catch(()=>{});
-        return result;
+        const previous = store.getState().memoryAgent || {};
+        try {
+          return await agentMemory.memoryRpc(a,p);
+        } finally {
+          await scrubGithubMemory(previous);
+        }
       }
+      const result=await agentMemory.memoryRpc(a,p);
       if(result.status==="revoked"&&result.conversationId)store.updateState(s=>{const chat=s.conversations.find(c=>c.id===result.conversationId);if(chat)chat.messages=chat.messages.filter(m=>m.kind!=="memory-agent-briefing"&&!m.privateMemory);});
       const enriched={...result,...(store.getState().memoryAgent?.agentId?{agentId:store.getState().memoryAgent.agentId,conversationId:store.getState().memoryAgent.conversationId}: {})};
       if(a==="configureGithub")return publishMemoryBriefing(enriched,true);
