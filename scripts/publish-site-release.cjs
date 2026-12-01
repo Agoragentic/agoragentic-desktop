@@ -43,8 +43,16 @@ function validateAcceptanceReceipts({ folder, version, feed, candidateCommit = "
   return receipts;
 }
 
-function promotionCommand({ repo = REPO, version }) {
-  return ["release", "edit", "desktop-v" + version, "--repo", repo, "--prerelease=false", "--latest"];
+function validatePromotionNotes({ notesFile, version }) {
+  if (!notesFile || !fs.existsSync(notesFile) || !fs.statSync(notesFile).isFile()) fail("Promotion requires a readable reviewed notes file.");
+  const notes = fs.readFileSync(notesFile, "utf8");
+  if (!new RegExp("^#\\s+Agoragentic Desktop\\s+" + String(version).replace(/[.*+?^${}()|[\\]\\]/g, "\\$&") + "(?:\\s|$)", "m").test(notes))
+    fail("Promotion notes must name Agoragentic Desktop " + version + ".");
+  return notesFile;
+}
+
+function promotionCommand({ repo = REPO, version, notesFile }) {
+  return ["release", "edit", "desktop-v" + version, "--repo", repo, "--prerelease=false", "--latest", "--notes-file", notesFile];
 }
 
 function validateCandidatePromotion({ repo = REPO, version, commit, release, manifest, publicKeyPem, folder, receiptsFolder }) {
@@ -113,7 +121,7 @@ function verifyLatestBeforePromotion(gh, repo, version) {
     fail("Refusing to promote " + version + " over current latest " + latest + ".");
 }
 
-function promoteCandidate({ gh, repo = REPO, version, commit, receiptsFolder, folder }) {
+function promoteCandidate({ gh, repo = REPO, version, commit, receiptsFolder, folder, notesFile }) {
   const tag = "desktop-v" + version;
   const release = ghJson(gh, ["release", "view", tag, "--repo", repo, "--json", "tagName,isDraft,isPrerelease,assets"]);
   release.commit = peeledTagCommit(gh, repo, tag);
@@ -128,7 +136,8 @@ function promoteCandidate({ gh, repo = REPO, version, commit, receiptsFolder, fo
   // Re-read latest immediately before the state-changing edit. A different
   // candidate may have completed its matrix while this candidate was running.
   verifyLatestBeforePromotion(gh, repo, version);
-  ghRun(gh, promotionCommand({ repo, version }), { stdio: "inherit" });
+  validatePromotionNotes({ notesFile, version });
+  ghRun(gh, promotionCommand({ repo, version, notesFile }), { stdio: "inherit" });
   return result;
 }
 function compareVersions(a, b) {
@@ -171,7 +180,8 @@ function main() {
     if (!commit || !/^[0-9a-f]{40}$/.test(commit) || !receipts) fail("Promotion requires --candidate-commit <40-char-sha> and --receipts <folder>.");
     const gh = fs.existsSync(path.join(root, "vendor", "github-cli", process.platform === "win32" ? "gh.exe" : "gh")) ? path.join(root, "vendor", "github-cli", process.platform === "win32" ? "gh.exe" : "gh") : "gh";
     if (spawnSync(gh, ["auth", "status", "--hostname", "github.com"], { stdio: "ignore" }).status !== 0) fail("Sign in to GitHub first: gh auth login");
-    promoteCandidate({ gh, version: pkg.version, commit, receiptsFolder: receipts });
+    const notesFile = argv[argv.indexOf("--notes-file") + 1];
+    promoteCandidate({ gh, version: pkg.version, commit, receiptsFolder: receipts, notesFile });
     console.log("Promoted the already-qualified candidate " + pkg.version + " to latest without changing its assets.");
     return;
   }
@@ -204,4 +214,4 @@ function main() {
   console.log("Published immutable site-feed release " + version + " to " + REPO + ".");
 }
 if (require.main === module) { try { main(); } catch (e) { console.error(e.message); process.exit(1); } }
-module.exports = { SITE, REPO, compareVersions, candidateFeedUrl, validateAcceptanceReceipts, promotionCommand, validateCandidatePromotion, validateSiteSet, promoteCandidate, peeledTagCommit, downloadCandidateSet, verifyLatestBeforePromotion };
+module.exports = { SITE, REPO, compareVersions, candidateFeedUrl, validateAcceptanceReceipts, promotionCommand, validatePromotionNotes, validateCandidatePromotion, validateSiteSet, promoteCandidate, peeledTagCommit, downloadCandidateSet, verifyLatestBeforePromotion };

@@ -5,7 +5,7 @@ const fs = require("node:fs");
 const os = require("node:os");
 const path = require("node:path");
 const crypto = require("node:crypto");
-const { SITE, REPO, compareVersions, candidateFeedUrl, validateAcceptanceReceipts, promotionCommand, validateCandidatePromotion, validateSiteSet, promoteCandidate } = require("../scripts/publish-site-release.cjs");
+const { SITE, REPO, compareVersions, candidateFeedUrl, validateAcceptanceReceipts, promotionCommand, validatePromotionNotes, validateCandidatePromotion, validateSiteSet, promoteCandidate } = require("../scripts/publish-site-release.cjs");
 const { releaseCommand } = require("../scripts/publish-release.cjs");
 
 test("site release uses canonical repository and refuses version downgrades", () => {
@@ -26,7 +26,7 @@ test("preview release command is explicit and can target a branch with a notes f
 
 test("candidate feed and promotion command are pinned to the immutable release tag", () => {
   assert.equal(candidateFeedUrl(REPO, "0.20.0"), "https://github.com/Agoragentic/agoragentic-desktop/releases/download/desktop-v0.20.0");
-  assert.deepEqual(promotionCommand({ repo: REPO, version: "0.20.0" }), ["release", "edit", "desktop-v0.20.0", "--repo", REPO, "--prerelease=false", "--latest"]);
+  assert.deepEqual(promotionCommand({ repo: REPO, version: "0.20.0", notesFile: "docs/RELEASE.md" }), ["release", "edit", "desktop-v0.20.0", "--repo", REPO, "--prerelease=false", "--latest", "--notes-file", "docs/RELEASE.md"]);
   assert.throws(() => candidateFeedUrl(REPO, "latest"), /version is invalid/);
 });
 
@@ -116,13 +116,15 @@ test("promotion route reads remote metadata, downloads bytes, rechecks latest, t
         fs.writeFileSync(path.join(receipts, platform + "-" + from + ".json"), JSON.stringify({ platform, from, version, feed, candidateCommit: commit, manifestSha256, packageSha256: packages.find((p) => p.platform === platform && ["nsis", "app-bundle"].includes(p.kind)).sha256, autoRelaunched: true, chatPreserved: true, mainProcessCount: 1 }));
     const release = { tagName: "desktop-v" + version, isDraft: false, isPrerelease: true, assets: ["manifest.json", "manifest.json.sig", ...files.map(([, , , name]) => name)].map((name) => ({ name, size: fs.statSync(path.join(source, name)).size })) };
     const log = path.join(shim, "calls.log"), keyPem = key.publicKey.export({ type: "spki", format: "pem" });
+    const notesFile = path.join(shim, "RELEASE.md");
+    fs.writeFileSync(notesFile, "# Agoragentic Desktop " + version + "\n\nQualified native upgrade release.\n");
     const fake = path.join(shim, "fake-gh.cjs");
     fs.writeFileSync(fake, `const fs=require("node:fs"),path=require("node:path"); const a=process.argv.slice(2); fs.appendFileSync(process.env.LOG,a.join(" ")+"\\n"); if(a[0]==="api"&&a.some(x=>x.includes("git/ref/tags/desktop-v0.20.0"))){console.log(JSON.stringify({object:{type:"commit",sha:process.env.COMMIT}}));} else if(a[0]==="api"&&a.some(x=>x.includes("contents/src/update-public-key.pem?ref=desktop-v0.20.0"))){process.stdout.write(process.env.KEY);} else if(a[0]==="api"&&a.some(x=>x.includes("releases/latest"))){if(process.env.LATEST_ERROR){process.exit(1);} console.log(process.env.LATEST||"desktop-v0.19.9");} else if(a[0]==="release"&&a[1]==="view"){console.log(process.env.RELEASE);} else if(a[0]==="release"&&a[1]==="download"){const d=a[a.indexOf("--dir")+1]; fs.mkdirSync(d,{recursive:true}); for(const n of fs.readdirSync(process.env.SOURCE)) fs.copyFileSync(path.join(process.env.SOURCE,n),path.join(d,n));} else if(a[0]==="release"&&a[1]==="edit"){fs.writeFileSync(process.env.EDITED,"yes");}`);
     const cmd = [process.execPath, fake];
     const edited = path.join(shim, "edited");
     const savedEnv = Object.fromEntries(["LOG", "COMMIT", "KEY", "RELEASE", "SOURCE", "EDITED", "LATEST", "LATEST_ERROR"].map((name) => [name, process.env[name]]));
     Object.assign(process.env, { LOG: log, COMMIT: commit, KEY: keyPem, RELEASE: JSON.stringify(release), SOURCE: source, EDITED: edited, LATEST: "desktop-v0.19.9" });
-    promoteCandidate({ gh: cmd, repo: REPO, version, commit, receiptsFolder: receipts, folder: path.join(shim, "downloaded") });
+    promoteCandidate({ gh: cmd, repo: REPO, version, commit, receiptsFolder: receipts, folder: path.join(shim, "downloaded"), notesFile });
     const calls = fs.readFileSync(log, "utf8").trim().split(/\r?\n/);
     assert.ok(calls.some((line) => line.startsWith("release view")));
     assert.ok(calls.some((line) => line.includes("git/ref/tags/desktop-v0.20.0")));
@@ -130,13 +132,14 @@ test("promotion route reads remote metadata, downloads bytes, rechecks latest, t
     assert.ok(calls.some((line) => line.includes("contents/src/update-public-key.pem")));
     assert.ok(calls.some((line) => line.includes("releases/latest")));
     assert.ok(calls.at(-1).startsWith("release edit"));
+    assert.ok(calls.at(-1).includes("--notes-file " + notesFile));
     assert.equal(fs.readFileSync(edited, "utf8"), "yes");
     process.env.LATEST = "desktop-v0.20.1";
-    assert.throws(() => promoteCandidate({ gh: cmd, repo: REPO, version, commit, receiptsFolder: receipts, folder: path.join(shim, "downloaded") }), /current latest/);
+    assert.throws(() => promoteCandidate({ gh: cmd, repo: REPO, version, commit, receiptsFolder: receipts, folder: path.join(shim, "downloaded"), notesFile }), /current latest/);
     assert.equal(fs.readFileSync(edited, "utf8"), "yes", "newer latest must prevent a second edit");
     delete process.env.LATEST;
     process.env.LATEST_ERROR = "1";
-    assert.throws(() => promoteCandidate({ gh: cmd, repo: REPO, version, commit, receiptsFolder: receipts, folder: path.join(shim, "downloaded") }), /Could not verify/);
+    assert.throws(() => promoteCandidate({ gh: cmd, repo: REPO, version, commit, receiptsFolder: receipts, folder: path.join(shim, "downloaded"), notesFile }), /Could not verify/);
     assert.equal(fs.readFileSync(edited, "utf8"), "yes", "latest API errors must prevent promotion");
     for (const [name, value] of Object.entries(savedEnv)) { if (value === undefined) delete process.env[name]; else process.env[name] = value; }
   } finally { fs.rmSync(source, { recursive: true, force: true }); fs.rmSync(receipts, { recursive: true, force: true }); fs.rmSync(shim, { recursive: true, force: true }); }
