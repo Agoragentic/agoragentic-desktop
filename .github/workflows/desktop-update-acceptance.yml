@@ -7,6 +7,11 @@ on:
         description: Stable version already published in the website's signed feed
         required: true
         type: string
+      windows_only:
+        description: Run the disposable Windows diagnostic/candidate path without retrying Mac
+        required: false
+        default: false
+        type: boolean
 
 permissions:
   contents: read
@@ -64,7 +69,7 @@ jobs:
         with: {name: windows-upgrade, path: '${{ runner.temp }}/*update.json', if-no-files-found: warn}
 
   macos:
-    if: github.repository == 'Agoragentic/agoragentic-desktop'
+    if: github.repository == 'Agoragentic/agoragentic-desktop' && inputs.windows_only != true
     runs-on: macos-15
     timeout-minutes: 45
     steps:
