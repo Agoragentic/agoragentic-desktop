@@ -135,9 +135,11 @@ async function accept(exe, expected, receipt) {
     const conversationMarker = "native-update-acceptance:" + marker;
     // Use the deterministic owner-memory command rather than asking a fresh
     // lab profile to invoke an unconfigured inference provider.
-    const markerPrompt = "Remember that this installation has acceptance marker " + marker;
+    const markerPrompt = "Remember that this installation has acceptance marker " + conversationMarker;
     const sent = await page.evaluate(({id, text}) => window.workspace.chat("send", { id, text }), { id: conversation.id, text: markerPrompt });
     if (!sent) throw Error("The acceptance marker could not be written to the source chat.");
+    const memoryReceipt = sent.messages?.find(message => message.role === "assistant" && message.kind === "owner-memory");
+    if (!memoryReceipt) throw Error("The source chat did not produce its local memory receipt.");
     const checked = await page.evaluate(() => window.workspace.settings("checkUpdates"));
     if (checked.kind !== "ready" || checked.version !== expected) throw Error("Updater returned " + checked.kind + ": " + (checked.error || checked.version));
     // Capture the actual downloaded installer before restart. This must be the
@@ -174,7 +176,9 @@ async function accept(exe, expected, receipt) {
     const newPage = await desktop.firstWindow();
     const version = await desktop.evaluate(({app})=>app.getVersion());
     const persisted = await newPage.evaluate(id=>window.workspace.chat("get",{id}), conversation.id);
-    if (!persisted?.id || persisted.id !== conversation.id || !persisted.messages?.some(message => String(message.content || "").includes(conversationMarker)) || version !== expected) throw Error("Updated installation lost the acceptance receipt or has the wrong version.");
+    if (!persisted?.id || persisted.id !== conversation.id || !persisted.messages?.some(message => message.role === "user" && message.content === markerPrompt) ||
+      !persisted.messages.some(message => message.role === "assistant" && message.kind === "owner-memory" && message.content === memoryReceipt.content && message.created === memoryReceipt.created) ||
+      version !== expected) throw Error("Updated installation lost the acceptance chat or receipt, or has the wrong version.");
     const appAsar = path.join(resources, "app.asar");
     const result = {id:marker, from:from.version, version, platform:process.platform, autoRelaunched:true, mainProcessCount:1, chatPreserved:true, receiptMarker:conversationMarker, feed:activeFeed, manifestSha256, packageSha256:downloaded.sha256, packageSize:downloaded.size, manifestPackage: { platform: downloaded.manifestPackage.platform, arch: downloaded.manifestPackage.arch, kind: downloaded.manifestPackage.kind, size: downloaded.manifestPackage.size, sha256: downloaded.manifestPackage.sha256, file: path.basename(downloaded.file) }, appAsarSha256: sha256File(appAsar), candidateCommit:process.env.DESKTOP_ACCEPT_CANDIDATE_COMMIT || null, lab: process.env.DESKTOP_ACCEPT_LAB === "true", testedAt:new Date().toISOString()};
     fs.writeFileSync(receipt, JSON.stringify(result,null,2));
