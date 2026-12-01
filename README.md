@@ -74,7 +74,7 @@ Examples from this version’s bundled model recommender, with 16 GiB of RAM ava
 
 </details>
 
-The **model picker in chat** also lists installed subscription runtimes, sign-in status, available models and supported reasoning levels. It asks before sharing an existing local conversation with a subscription provider. You can choose a small **Talk** model for short exchanges and a **Work** model for deeper tasks. Room and repository conversations, source-grounded work and skill replays use the local work path. For ordinary chat you can also configure OpenAI, Anthropic, Gemini or OpenRouter directly in Settings. [Subscription runtime tests](tests/subscription-runtimes.test.cjs)
+The **model picker in chat** also lists installed subscription runtimes, sign-in status, available models and supported reasoning levels. It asks before sharing an existing local conversation with a subscription provider. You can choose a small **Talk** model for short exchanges and a **Work** model for deeper tasks. Room agents use the shared local model by default. You can assign a particular agent its own local, subscription or hosted model. A hosted assignment sends the prompt and relevant context for that agent to the selected provider. For ordinary chat you can also configure OpenAI, Anthropic, Gemini or OpenRouter directly in Settings. [Subscription runtime tests](tests/subscription-runtimes.test.cjs)
 
 ## Give a room a goal
 
