@@ -3,11 +3,12 @@
 const fs = require("node:fs");
 const path = require("node:path");
 const { randomUUID } = require("node:crypto");
+const crypto = require("node:crypto");
 const { execFileSync } = require("node:child_process");
 const { setTimeout: sleep } = require("node:timers/promises");
 const { _electron } = require("playwright-core");
 const asar = require("@electron/asar");
-const site = process.env.DESKTOP_ACCEPT_FEED || "https://agoragentic.com/desktop/releases";
+const defaultSite = "https://agoragentic.com/desktop/releases";
 const sourceVersion = process.env.DESKTOP_ACCEPT_SOURCE_VERSION || "0.19.1";
 
 function failureEvidence(exe, expected, receipt, error) {
@@ -51,6 +52,16 @@ function mainProcesses(exe) {
   });
 }
 
+function sha256File(file) {
+  return crypto.createHash("sha256").update(fs.readFileSync(file)).digest("hex");
+}
+
+async function sha256Manifest(feed) {
+  const response = await fetch(feed.replace(/\/$/, "") + "/manifest.json");
+  if (!response.ok) throw Error("Manifest request failed: " + response.status);
+  return crypto.createHash("sha256").update(Buffer.from(await response.arrayBuffer())).digest("hex");
+}
+
 async function waitFor(read, message) {
   const deadline = Date.now() + 5 * 60_000;
   while (Date.now() < deadline) {
@@ -88,8 +99,22 @@ async function accept(exe, expected, receipt) {
       const status = await page.evaluate(() => window.workspace.settings("updates"));
       return status?.feedUrl && status.signed ? status : false;
     }, "The installed preview never exposed its signed default feed.");
-    if (source.feedUrl !== site) throw Error("The installed preview selected an unexpected update feed: " + source.feedUrl);
-    if (!source.canInstall) throw Error("The installed preview selected the signed feed but cannot install updates on this runner (kind=" + (source.kind || "unknown") + ").");
+    if (source.feedUrl !== defaultSite) throw Error("The installed preview selected an unexpected default update feed: " + source.feedUrl);
+    const override = process.env.DESKTOP_ACCEPT_FEED || "";
+    if (override && override !== defaultSite) {
+      await page.evaluate(feed => window.workspace.settings("setUpdates", { feedUrl: feed }), override);
+      await waitFor(async () => {
+        const status = await page.evaluate(() => window.workspace.settings("updates"));
+        return status?.feedUrl === override && status.signed ? status : false;
+      }, "The installed preview did not accept the signed HTTPS acceptance feed.");
+    }
+    const activeFeed = override || source.feedUrl;
+    const active = await page.evaluate(() => window.workspace.settings("updates"));
+    if (!active.canInstall) throw Error("The installed preview selected the signed feed but cannot install updates on this runner (kind=" + (active.kind || "unknown") + ").");
+    const manifestSha256 = await sha256Manifest(activeFeed);
+    const conversationMarker = "native-update-acceptance:" + marker;
+    const sent = await page.evaluate(({id, text}) => window.workspace.chat("send", { id, text }), { id: conversation.id, text: conversationMarker });
+    if (!sent) throw Error("The acceptance marker could not be written to the source chat.");
     const checked = await page.evaluate(() => window.workspace.settings("checkUpdates"));
     if (checked.kind !== "ready" || checked.version !== expected) throw Error("Updater returned " + checked.kind + ": " + (checked.error || checked.version));
     const pid = desktop.process().pid;
@@ -102,7 +127,9 @@ async function accept(exe, expected, receipt) {
     desktop = null;
     const resources = process.platform === "win32" ? path.join(appDir,"resources") : path.resolve(appDir,"../Resources");
     const newPid = await waitFor(() => {
-      const next = mainProcesses(exe).find(candidate => candidate !== pid);
+      const running = mainProcesses(exe);
+      if (running.length !== 1) return false;
+      const next = running.find(candidate => candidate !== pid);
       if (!next) return false;
       try { return JSON.parse(asar.extractFile(path.join(resources,"app.asar"),"package.json")).version === expected && next; }
       catch { return false; }
@@ -120,8 +147,9 @@ async function accept(exe, expected, receipt) {
     const newPage = await desktop.firstWindow();
     const version = await desktop.evaluate(({app})=>app.getVersion());
     const persisted = await newPage.evaluate(id=>window.workspace.chat("get",{id}), conversation.id);
-    if (!persisted?.id || persisted.id !== conversation.id || version !== expected) throw Error("Updated installation lost the original chat or has the wrong version.");
-    const result = {id:marker, from:from.version, version, platform:process.platform, autoRelaunched:true, chatPreserved:true, feed:site, testedAt:new Date().toISOString()};
+    if (!persisted?.id || persisted.id !== conversation.id || !persisted.messages?.some(message => message.content === conversationMarker) || version !== expected) throw Error("Updated installation lost the acceptance receipt or has the wrong version.");
+    const packageSha256 = sha256File(path.join(resources, "app.asar"));
+    const result = {id:marker, from:from.version, version, platform:process.platform, autoRelaunched:true, mainProcessCount:1, chatPreserved:true, receiptMarker:conversationMarker, feed:activeFeed, manifestSha256, packageSha256, candidateCommit:process.env.DESKTOP_ACCEPT_CANDIDATE_COMMIT || null, testedAt:new Date().toISOString()};
     fs.writeFileSync(receipt, JSON.stringify(result,null,2));
     console.log(JSON.stringify(result));
   } finally { await desktop?.close().catch(()=>{}); }
