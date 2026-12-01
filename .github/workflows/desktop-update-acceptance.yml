@@ -79,6 +79,10 @@ jobs:
           trap 'hdiutil detach "$mount"' EXIT
           bundle="$RUNNER_TEMP/Agoragentic Desktop.app"
           ditto "$mount/Agoragentic Desktop.app" "$bundle"
+          # DMG contents retain read-only bundle modes. The in-place updater
+          # requires a writable temporary install, while codesign remains
+          # valid after permission normalization.
+          chmod -R u+rwX "$bundle"
           codesign --verify --deep --strict "$bundle"
           node scripts/accept-native-update.cjs "$bundle/Contents/MacOS/Agoragentic Desktop" "$EXPECTED_VERSION" "$RUNNER_TEMP/update.json"
       - uses: actions/upload-artifact@v4

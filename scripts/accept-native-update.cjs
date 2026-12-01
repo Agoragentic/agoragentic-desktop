@@ -53,8 +53,14 @@ async function accept(exe, expected, receipt) {
     const from = await desktop.evaluate(({app}) => ({version:app.getVersion(), profile:app.getPath("userData")}));
     if (from.version !== "0.19.1" || path.resolve(from.profile) !== path.resolve(profile)) throw Error("Unexpected source version or profile.");
     const conversation = await page.evaluate(() => window.workspace.chat("new"));
-    const source = await page.evaluate(() => window.workspace.settings("updates"));
-    if (source.feedUrl !== site || !source.signed || !source.canInstall) throw Error("The installed preview did not select its signed default feed.");
+    // The updater is initialized after the first renderer window. Wait for its
+    // signed feed state instead of reading the transient idle placeholder.
+    const source = await waitFor(async () => {
+      const status = await page.evaluate(() => window.workspace.settings("updates"));
+      return status?.feedUrl && status.signed ? status : false;
+    }, "The installed preview never exposed its signed default feed.");
+    if (source.feedUrl !== site) throw Error("The installed preview selected an unexpected update feed: " + source.feedUrl);
+    if (!source.canInstall) throw Error("The installed preview selected the signed feed but cannot install updates on this runner (kind=" + (source.kind || "unknown") + ").");
     const checked = await page.evaluate(() => window.workspace.settings("checkUpdates"));
     if (checked.kind !== "ready" || checked.version !== expected) throw Error("Updater returned " + checked.kind + ": " + (checked.error || checked.version));
     const pid = desktop.process().pid;

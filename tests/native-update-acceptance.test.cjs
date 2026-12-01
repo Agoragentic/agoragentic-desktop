@@ -9,6 +9,7 @@ const workflow = fs.readFileSync(path.join(root, ".github", "workflows", "deskto
 
 test("native update acceptance uses signed feed IPC and isolated profile", () => {
   assert.match(script, /window\.workspace\.settings\("checkUpdates"\)/);
+  assert.match(script, /never exposed its signed default feed/);
   assert.match(script, /window\.workspace\.settings\("restartToUpdate"\)/);
   assert.match(script, /AGORAGENTIC_DESKTOP_DATA/);
   assert.match(script, /codesign/);
@@ -21,6 +22,7 @@ test("native update acceptance is dispatch-only and covers both runners", () => 
   assert.match(workflow, /runs-on: macos-15/);
   assert.match(workflow, /fetch-acceptance-installer.cjs 0\.19\.1/);
   assert.match(workflow, /xcrun stapler validate "\$dmg"/);
+  assert.match(workflow, /chmod -R u\+rwX/);
   assert.match(workflow, /accept-native-update\.cjs/);
   assert.doesNotMatch(workflow, /publish-site-release|--publish/);
 });
