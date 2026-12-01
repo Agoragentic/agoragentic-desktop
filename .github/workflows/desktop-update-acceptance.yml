@@ -1,0 +1,85 @@
+name: Desktop native update acceptance
+
+on:
+  workflow_dispatch:
+    inputs:
+      expected_version:
+        description: Stable version already published in the website's signed feed
+        required: true
+        type: string
+
+permissions:
+  contents: read
+
+env:
+  EXPECTED_VERSION: ${{ inputs.expected_version }}
+
+jobs:
+  windows:
+    if: github.repository == 'Agoragentic/agoragentic-desktop'
+    runs-on: windows-2022
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@v4
+        with: {persist-credentials: false}
+      - uses: actions/setup-node@v4
+        with: {node-version: 22}
+      - run: npm ci
+      - name: Upgrade the installed preview through Desktop
+        shell: pwsh
+        run: |
+          $installer = Join-Path $env:RUNNER_TEMP 'desktop-preview.exe'
+          node scripts/fetch-acceptance-installer.cjs 0.19.1 $installer
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
+          $target = Join-Path $env:RUNNER_TEMP 'Desktop install'
+          $process = Start-Process -FilePath $installer -ArgumentList "/S /D=$target" -WindowStyle Hidden -Wait -PassThru
+          if ($process.ExitCode) { throw "Old installer exited $($process.ExitCode)" }
+          node scripts/accept-native-update.cjs (Join-Path $target 'Agoragentic Desktop.exe') $env:EXPECTED_VERSION (Join-Path $env:RUNNER_TEMP 'update.json')
+      - uses: actions/upload-artifact@v4
+        with: {name: windows-upgrade, path: '${{ runner.temp }}/update.json', if-no-files-found: error}
+
+  macos:
+    if: github.repository == 'Agoragentic/agoragentic-desktop'
+    runs-on: macos-15
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@v4
+        with: {persist-credentials: false}
+      - uses: actions/setup-node@v4
+        with: {node-version: 22}
+      - run: npm ci
+      - name: Verify the public installer and its stapled notarization
+        env:
+          TEAM_ID: ${{ vars.DESKTOP_APPLE_TEAM }}
+        run: |
+          set -euo pipefail
+          : "${TEAM_ID:?Apple team is required}"
+          dmg="$RUNNER_TEMP/customer.dmg"
+          node scripts/fetch-acceptance-installer.cjs "$EXPECTED_VERSION" "$dmg"
+          xcrun stapler validate "$dmg"
+          spctl --assess --type open --context context:primary-signature "$dmg"
+          mount="$RUNNER_TEMP/customer-mount"
+          mkdir "$mount"
+          hdiutil attach -nobrowse -readonly -mountpoint "$mount" "$dmg"
+          trap 'hdiutil detach "$mount"' EXIT
+          app="$mount/Agoragentic Desktop.app"
+          codesign --verify --deep --strict "$app"
+          codesign -dv --verbose=4 "$app" 2>&1 | grep -Fx "TeamIdentifier=$TEAM_ID"
+          xcrun stapler validate "$app"
+          spctl --assess --type execute "$app"
+          node scripts/smoke-personal-agent.cjs "$app/Contents/MacOS/Agoragentic Desktop"
+      - name: Upgrade the previous Apple Silicon preview through Desktop
+        run: |
+          set -euo pipefail
+          dmg="$RUNNER_TEMP/preview.dmg"
+          node scripts/fetch-acceptance-installer.cjs 0.19.1 "$dmg"
+          mount="$RUNNER_TEMP/preview-mount"
+          mkdir "$mount"
+          hdiutil attach -nobrowse -readonly -mountpoint "$mount" "$dmg"
+          trap 'hdiutil detach "$mount"' EXIT
+          bundle="$RUNNER_TEMP/Agoragentic Desktop.app"
+          ditto "$mount/Agoragentic Desktop.app" "$bundle"
+          codesign --verify --deep --strict "$bundle"
+          node scripts/accept-native-update.cjs "$bundle/Contents/MacOS/Agoragentic Desktop" "$EXPECTED_VERSION" "$RUNNER_TEMP/update.json"
+      - uses: actions/upload-artifact@v4
+        with: {name: macos-upgrade, path: '${{ runner.temp }}/update.json', if-no-files-found: error}

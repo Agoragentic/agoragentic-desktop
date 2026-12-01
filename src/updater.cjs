@@ -108,9 +108,10 @@ function createUpdater({
     return hash.digest("hex") === pkg.sha256;
   }
 
-  async function getBytes(url, max, signal) {
+  async function getBytes(url, max, signal, { allowMissing = false } = {}) {
     if (!/^https:\/\//.test(url)) throw Error("Update feeds must use https.");
     const res = await fetchImpl(url, { redirect: "follow", signal });
+    if (allowMissing && res.status === 404) return null;
     if (!res.ok) throw Error("The update feed returned HTTP " + res.status + ".");
     const chunks = [];
     let size = 0;
@@ -171,7 +172,11 @@ function createUpdater({
       const signal = AbortSignal.timeout(30000);
       try {
         const urls = feedUrls(s.feedUrl);
-        const bytes = await getBytes(urls.manifest, MAX_MANIFEST, signal);
+        const bytes = await getBytes(urls.manifest, MAX_MANIFEST, signal, { allowMissing: true });
+        if (bytes === null) {
+          set(keep || { kind: "no-release" });
+          return state;
+        }
         const sig = (await getBytes(urls.signature, 4096, signal)).toString("utf8");
         const m = verifyManifest(bytes, sig, publicKeyPem);
         if (compareVersions(m.version, version) <= 0) { set({ kind: "current", version }); return state; }

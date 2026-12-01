@@ -44,6 +44,21 @@ test("versions compare numerically and releases outrank prereleases", () => {
   assert.ok(compareVersions("0.19.0", "0.19.0-beta.1") > 0);
 });
 
+test("an empty release channel is normal but a missing signature is an error", async () => {
+  const files = {};
+  const { u, calls } = harness({ files });
+  assert.equal((await u.check()).kind, "no-release");
+  const m = manifest();
+  files["https://feed.test/manifest.json"] = m;
+  assert.equal((await u.check({ manual: true })).kind, "failed");
+  files["https://feed.test/manifest.json.sig"] = sign(m);
+  files["https://feed.test/Setup.exe"] = installer;
+  assert.equal((await u.check()).kind, "ready");
+  delete files["https://feed.test/manifest.json"];
+  assert.equal((await u.check({ manual: true })).kind, "ready");
+  assert.equal(calls.spawned.length, 0);
+});
+
 test("manifests must carry a valid signature from the shipped key", () => {
   const m = manifest();
   assert.equal(verifyManifest(m, sign(m), pub).version, "0.19.0");

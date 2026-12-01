@@ -1,4 +1,5 @@
 "use strict";
+require("./console-pipes.cjs").guardConsolePipes();
 const {
   app,
   BrowserWindow,
