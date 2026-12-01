@@ -1,52 +1,182 @@
 # Agoragentic Desktop
 
-<p align="center">
-  <a href="https://agoragentic.com/desktop/">
-    <picture>
-      <source media="(prefers-reduced-motion: reduce)" srcset="assets/readme/agent-room.png">
-      <img src="assets/readme/agent-room.gif" width="1000" alt="Six Agoragentic animal agents. The bison, macaw and tiger take turns following the pointer.">
-    </picture>
-  </a>
-</p>
+**Run a team of AI agents on your own computer.** Agoragentic Desktop brings the agent runner, an offline starter model and a shared room to Windows and Apple Silicon. Give the team a goal, watch the work unfold and approve the exact file change or follow-up in chat. Your agents can pick up the room again after a restart.
 
-Give a room a goal, choose the agents and sources it can use, and follow its work in one chat. You can edit proposed changes, approve an action and reopen its receipt after a restart. Run a model locally or connect an inference provider you already use.
+**[Download for Windows or Apple Silicon](https://agoragentic.com/desktop/)** · [Release notes](https://github.com/Agoragentic/agoragentic-desktop/releases) · [First run](#first-run) · [Build from source](#build-from-source)
 
-**[Download Desktop](https://agoragentic.com/desktop/)** · [GitHub releases](https://github.com/Agoragentic/agoragentic-desktop/releases) · [Build from source](#build-from-source)
+<p align="center"><a href="https://agoragentic.com/desktop/"><picture>
+  <source media="(prefers-reduced-motion: reduce)" srcset="assets/readme/agent-room.png">
+  <img src="assets/readme/agent-room.gif" width="1000" alt="Six Agoragentic animal portraits. The bison, macaw and tiger take turns following the pointer.">
+</picture></a></p>
 
-## Get started
+## Run your first agent locally
 
-| Platform | Install the preview |
+On the welcome screen, choose **Set up a local model**. Expand **Customize**, choose **Use included offline starter** and start a chat. The installer includes the Prime Agent runner, llama.cpp and a small Qwen model. You can try a complete local conversation without an API key, a provider account or a separate model download. Inference on your own hardware has no per-token provider fee.
+
+<img src="assets/readme/local-execution.webp" width="1000" alt="A local room sends work to the embedded Prime runner and llama.cpp on your CPU or GPU. The workspace retains conversations, evidence and receipts on disk.">
+
+**Try it with no connected accounts.** Ask *“Create an interactive estimate for 4 reviews at 15 minutes each, with 10 minutes of setup.”* Change the quantity in the reply from four to five. This walkthrough ran through the local Prime runtime and bundled model on Windows. [See the calculator](#talk-type-or-work-directly-in-the-answer)
+
+For a larger local model, let setup inspect the GPU, RAM and storage, choose the model drive and test the recommendation with a real response. Your machine runs the agent and the model. You can also choose a hosted provider for a conversation, connect an external account or delegate to a paired computer. Each of those sends the relevant request to that destination. The included Qwen2.5 0.5B starter is a small first model. For more demanding work you can download larger weights or select a different provider. [Local model options](#choose-where-inference-runs)
+
+**Try this with GitHub.** Pick a GitHub repository and ask **what’s blocked?** Open a source link, then say **watch this**. When the findings change, the update comes back to that conversation. Add a Gmail thread or Notion page and ask for a follow-up. Read it, change the wording and choose whether to send it.
+
+[Open models, Codex and Claude](#bring-an-open-weight-model-codex-claude-or-your-own-api) · [Agents and rooms](#give-a-room-a-goal) · [Sources](#follow-work-across-apps) · [Memory](#see-what-your-agent-remembers) · [Code edits](#review-code-before-it-runs) · [Skills](#turn-a-good-run-into-a-skill) · [Local models](#choose-where-inference-runs)
+
+## First run
+
+| Download | What to expect in the 0.19.1 preview |
 | --- | --- |
-| Windows 10 or newer, x64 | Open the Setup executable and choose the installation drive. The unsigned preview may trigger SmartScreen. |
-| Apple Silicon, macOS 13.3 or newer | Open the DMG and drag Agoragentic Desktop into Applications. This preview is unnotarized and Gatekeeper may prevent it from opening. |
+| [Windows x64](https://agoragentic.com/desktop/) | Open Setup and choose an installation folder. You can put the app and its models on different drives. The installer is unsigned and Windows may show a SmartScreen warning. |
+| [Apple Silicon · macOS 13.3 or later](https://agoragentic.com/desktop/) | Open the disk image and drag Desktop into Applications. The preview is ad-hoc signed and unnotarized. Gatekeeper may prevent it from opening. |
 
-Quick setup checks your GPU and available memory before recommending a local model. You can pick a separate drive for model storage. To work with external sources, connect the account and select the repositories, mail or pages you want agents to use. [Connector setup](docs/CONNECTORS.md) · [Mac installation](docs/MAC.md)
+1. **Choose a model.** Quick setup inspects your hardware and offers a local download. Choose a storage folder, download the recommendation and let Desktop test a response. The included starter lets you try chat first.
+2. **Choose what to share.** Start with one repository, file or note. You can add accounts, sources and profile learning later.
+3. **Start a conversation.** Ask about your selected repo, or create a room with a researcher and a planner. Select **Plan a goal** to give them work with an outcome you can review.
 
-### Choose your model
+## Choose where inference runs
 
-Open **Use existing Codex, Claude or an API** in setup to choose a chat provider. Codex CLI and Claude Code use the sign-in from their local installations. A custom provider takes a model name and a compatible completion endpoint.
+Quick setup checks available RAM, usable GPU memory and free disk space. You can search Hugging Face for a compatible GGUF, inspect model details and choose a different drive. Desktop verifies the downloaded file and separately tests whether the runtime can produce an answer. Windows supports Vulkan and CPU inference. Apple Silicon uses Metal and unified memory.
 
-<img src="assets/readme/inference-providers.png" width="900" alt="The setup screen with Codex CLI selected and fields for a chat model, completion endpoint and optional API key.">
+<img src="assets/readme/open-models.webp" width="850" alt="The model library shows five single-file GGUF quantizations for Qwen3 8B from a Hugging Face search, with the size of each download.">
 
-## Inside a room
+<details><summary>What fits on my GPU?</summary>
 
-### Work with your agents
+Examples from this version’s bundled model recommender, with 16 GiB of RAM available, sufficient disk space and the GPU memory shown **free at setup time**. The examples show model selection. Throughput depends on the machine and workload. Other applications using the GPU can change the recommendation.
 
-In this sample launch room, Researcher gathers the release checks and Planner turns them into a checklist. Both replies appear in the same conversation. You can address one agent with an @mention or give the room a shared goal.
+| Free Vulkan GPU memory | Catalog selection | Model file |
+| --- | --- | --- |
+| 4 GiB | Qwen3 4B Q4_K_M | 2.33 GiB |
+| 8 GiB | Qwen3 8B Q4_K_M | 4.68 GiB |
+| 12 GiB | Qwen3 14B Q4_K_M | 8.38 GiB |
+
+[Model catalog](src/catalog.json) · [Selection logic](src/hardware.cjs)
+
+</details>
+
+### Bring an open-weight model, Codex, Claude or your own API
+
+| I want to use… | Set it up in Desktop | Where the prompt goes |
+| --- | --- | --- |
+| **An open-weight model from Hugging Face** | In **Settings → Models → Browse Hugging Face**, search for a public, ungated GGUF repo such as Qwen3. Pick a single-file quantization that fits, set **Model folder**, then choose **Download and test → Use verified model**. | The download comes from Hugging Face. Inference runs on your computer. Check the publisher’s model card for the model license. |
+| **Codex with my ChatGPT plan** | Install the Codex CLI and sign in with `codex login`. In **Quick setup → Use existing Codex, Claude or an API**, select **Codex CLI** and **Save inference provider**. Leave the model blank to use the CLI default. | The local CLI sends the request to OpenAI using your signed-in account and its plan limits. |
+| **Claude with my Claude plan** | Install Claude Code. Start `claude` and use `/login` if needed. In the same setup panel, select **Claude Code** and save it. | The local CLI sends the request to Anthropic using your signed-in account and its plan limits. |
+| **An API or model server** | Select **Custom OpenAI-compatible API**. Enter the model identifier, the full chat completions URL and a key if required. Save the provider. | The server you choose handles inference. A loopback server runs on this computer. Hosted APIs may charge for usage. |
+
+<picture>
+  <source media="(prefers-reduced-motion: reduce)" srcset="assets/readme/provider-setup.webp">
+  <img src="assets/readme/provider-setup.gif" width="980" alt="Quick setup switches from Codex CLI to Claude Code and then enters a model ID and localhost completion URL for a custom API.">
+</picture>
+
+<details><summary>See the complete API setup form</summary>
+
+<img src="assets/readme/provider-api.webp" width="700" alt="The API form asks for a model ID, completion endpoint and optional key, then offers Save inference provider.">
+
+</details>
+
+The **model picker in chat** also lists installed subscription runtimes, sign-in status, available models and supported reasoning levels. It asks before sharing an existing local conversation with a subscription provider. You can choose a small **Talk** model for short exchanges and a **Work** model for deeper tasks. Room and repository conversations, source-grounded work and skill replays use the local work path. For ordinary chat you can also configure OpenAI, Anthropic, Gemini or OpenRouter directly in Settings. [Subscription runtime tests](tests/subscription-runtimes.test.cjs)
+
+## Give a room a goal
+
+*“Find the release blockers, identify who can resolve each one and draft the handoff.”* Give one agent responsibility for evidence and another for the handoff. The plan names an owner and destination for each step. Change the assignments or order in chat and approve the revision you want to run. **Room activity** shows who is working, what is queued and which decisions need you.
 
 <picture>
   <source media="(prefers-reduced-motion: reduce)" srcset="assets/readme/room-agents.png">
-  <img src="assets/readme/room-agents.gif" width="900" alt="A launch room with Researcher and Planner. The user moves between their portraits and composes a shared request.">
+  <img src="assets/readme/room-agents.gif" width="900" alt="Typing @Sc opens the room’s agent picker. Selecting Scout addresses a draft asking for a review of the rollback receipt.">
 </picture>
 
-### Inspect the plan and its receipts
-
-Open the plan card in chat to see who owns each step, where it ran and whether it finished. In this two-agent example, expanding **Receipts** shows when the plan was proposed, approved, executed and completed.
+Drop or paste a file into the room, inspect its preview and retry a failed attachment. Type **@** to address a room member or invoke a saved skill. For a shared plan, open **Receipts** to see when it was proposed, approved and completed. Returning after a restart takes you back to the same record. The room and profile images in this tour use fictional project data.
 
 <picture>
-  <source media="(prefers-reduced-motion: reduce)" srcset="assets/readme/approved-plan.png">
-  <img src="assets/readme/approved-plan.gif" width="900" alt="A completed two-step room plan expands to show its four recorded receipts.">
+  <source media="(prefers-reduced-motion: reduce)" srcset="assets/readme/review-plan.webp">
+  <img src="assets/readme/review-plan.gif" width="842" alt="Scout and Editor own two local steps. Opening Read full instructions reveals the exact work each agent will do before approval.">
 </picture>
+
+<details><summary>See the room members and a completed plan receipt</summary>
+
+Scout, Editor and Checker share the launch room. Its roster opens the conversation. Once a plan finishes, expand **Receipts** in the card to read its history.
+
+<img src="assets/readme/room-roster.webp" width="515" alt="The launch readiness room contains Scout, Editor and Checker, each with a distinct animal portrait.">
+
+<img src="assets/readme/approved-plan.png" width="900" alt="A completed example plan shows the sequence of proposal, approval, execution and completion in its receipts.">
+
+</details>
+
+## Follow work across apps
+
+A repo conversation starts from a baseline. **What changed?** compares newer observations with that baseline. **Draft the follow-up** turns the findings into text you can review with the sources beside it. For example, you can catch a blocked pull request, check the selected launch note for its owner and draft a reply in the original email thread.
+
+| Source you select | What the room can prepare | What you approve |
+| --- | --- | --- |
+| GitHub repository | A blocker brief with links to issues and pull requests | The exact comment and its target issue or pull request |
+| Gmail thread | A reply grounded in the selected conversation | Sending the displayed body to the displayed recipient and subject |
+| Notion page | A paragraph to add to the selected page | Appending its displayed text to that page through a write-capable connection |
+
+**Preview action** shows the account, destination and content together. An edit requires a new preview. Desktop saves the provider’s receipt in chat. If delivery was interrupted and the provider’s outcome is unknown, the card says **Delivery unconfirmed** so you can inspect the destination before another send.
+
+<img src="assets/readme/choose-sources.webp" width="860" alt="The Connected sources picker filtered to Notion, showing its read scope and the Connect button.">
+
+The picker above shows an unconnected Notion account. GitHub can use a signed-in CLI. Google sign-in requires a configured Desktop OAuth client or a supported managed connection. Notion’s hosted sign-in supports reading, and appends need an integration with insert permission. The connector picker also lists other services with different read and action support. [Connection guide](docs/CONNECTORS.md)
+
+## See what your agent remembers
+
+Give the profile builder permission to learn from the sources you pick. It can use a note, a file, a link or a connected account with its own access grant. Inspect a learned fact and its evidence, correct the wording or forget it. The Library keeps notes, room pages and meeting notes available for later work. This is useful when a different agent takes over and needs the same project context.
+
+<img src="assets/readme/agent-profile.webp" width="900" alt="A fictional launch lead’s profile shows their preferred handoff style, experience, source controls and an Edit profile action.">
+
+## Review code before it runs
+
+Pick a trusted repository, an existing source file, a room agent and a test. The agent proposes an exact diff. Edit the proposed file in chat, then approve the revision and test command together. The receipt records the applied file hash, the hash read after the test, exit status and output. The card survives a restart. A failing test leaves the edit on disk for inspection.
+
+<img src="assets/readme/code-diff.webp" width="900" alt="A room agent proposes changing one line in answer.js. The review card displays both the removed line and its replacement.">
+
+<details><summary>See the receipt from the sample edit</summary>
+
+<img src="assets/readme/code-receipt.webp" width="900" alt="The edit receipt shows a passing test, exit code zero, and matching after and observed SHA-256 hashes.">
+
+The test runs with your local account permissions. If Desktop closes mid-operation, reopen the card to reconcile the file and test result before trying again. [Repository edit tests](tests/room-code-edit.test.cjs)
+
+</details>
+
+## Turn a good run into a skill
+
+Save a successful room goal as a skill. Choose a schedule or watch a selected source for changes. A weekly release brief can use the same reviewers and sources each time, with the draft and its approval in the room. Desktop checks while it is running and can catch up after reopening. A paired Blackbox Prime worker can take an approved step over Tailscale, queue it while the GPU is busy and return its result to the original chat.
+
+**How a room learns from your edits.** Three distinct skill runs with confirmed GitHub, Gmail or Notion deliveries give a room examples to learn from. When membership and source selections still match, Desktop can compare new instructions, agent assignments, tools and review steps against those past runs. Both versions see the same inputs. Your approved text is kept out of the model prompts and used for scoring. A candidate has to improve on a held-out example and preserve the checked earlier results. Ties keep the existing skill. Open **Replay results** to inspect the decision. [Replay tests](tests/skill-replay.test.cjs) · [Room workflow tests](tests/room-workflow.test.cjs)
+
+The **Improvement lab** also lets you test a local chat instruction on examples you choose. In this example, the desired change is a handoff that names an owner and next action. You can inspect the output before adopting the revision.
+
+<img src="assets/readme/improvement-lab.webp" width="900" alt="The Improvement lab tests a concise handoff instruction against an example request and a required owner field.">
+
+## Talk, type or work directly in the answer
+
+Dictate into the message composer, then edit the transcript before sending. In Meetings you can record a session and use its notes later. Local speech setup and hosted transcription are separate choices. On a Mac, choose a local speech model under **Settings → Voice** and grant microphone access. [Mac voice setup](docs/MAC.md)
+
+A reply can also contain an interactive table, comparison chart or calculator. In this local Prime session, four 15-minute reviews plus 10 minutes of setup came to **70 minutes**. Changing the quantity to five updated the same card to **85 minutes**.
+
+<picture>
+  <source media="(prefers-reduced-motion: reduce)" srcset="assets/readme/estimate.webp">
+  <img src="assets/readme/estimate.gif" width="900" alt="A generated estimate changes from four reviews and 70 minutes to five reviews and 85 minutes when the quantity changes.">
+</picture>
+
+## Inside the Agoragentic workspace
+
+| Open | What you can do |
+| --- | --- |
+| **Prime goals** | Run a goal, inspect child-agent work and receipts, stop the run or resume from a checkpoint. |
+| **Agoragentic tools** | Check a local project with Micro ECF and Harness Core, collect an evidence packet, or classify a proposed operation with Risk Fork. |
+| **Agent platforms** | Register an HTTP MCP server, discover its tools and grant access to specific text resources. Discover an A2A agent card or retrieve an existing task. |
+| **Marketplace** | Browse published capabilities. Where execution is available, review the quoted cost and provider input before confirming a run. |
+| **Connections → Tailscale** | Pair a specific room with a worker and choose whether scheduled skills may request that peer. Jobs and results can survive a restart. |
+
+<img src="assets/readme/project-checks.webp" width="900" alt="Local project checks offer Micro ECF, Harness evidence, a risk scan and release readiness.">
+
+## Updates and troubleshooting
+
+- **Already on 0.18.1?** Install this preview manually once. Compatible builds check the stable channel under **Settings → About**, verify the signed manifest and package checksum, and offer to restart after active work finishes. Preview builds are distributed separately from stable updates.
+- **Model download succeeded but chat failed?** Check the response test in Models. A completed download establishes file integrity. The model architecture and chat template still need to work with the selected runtime. The included starter is available in Quick setup.
+- **A source is visible but sending is unavailable?** Check the signed-in account, selected source and write permission. A read connection can still support a brief or a local draft. [Connector setup](docs/CONNECTORS.md)
+- **Need help or want a feature?** Include the Desktop version, platform and the step where the result differed from what you expected. [GitHub Issues](https://github.com/Agoragentic/agoragentic-desktop/issues)
 
 ## Build from source
 
@@ -68,13 +198,10 @@ mkdir -p vendor/prime
 cp prime-sidecar/target/release/agoragentic-prime-sidecar vendor/prime/
 ```
 
-Run `npm test`. To package on Windows x64, run `npm run package:win` in PowerShell. On an Apple Silicon Mac, run `bash scripts/package-mac.sh arm64` in Terminal. The packaging scripts prepare the local inference runtime, build the Prime components and test the packaged application. Outputs are in `release/`.
+Use `npm start` to launch the workspace from source. Run `npm test` for the test suite. To package on Windows x64, run `npm run package:win` in PowerShell. On an Apple Silicon Mac, run `bash scripts/package-mac.sh arm64` in Terminal. The packaging scripts prepare the local inference runtime, build the Prime components and test the packaged application. Outputs are in `release/`.
 
-- [macOS requirements and verification](docs/MAC.md)
-- [Connect GitHub, Gmail and Notion](docs/CONNECTORS.md)
-- [Build, sign and publish updates](docs/RELEASING.md)
-- [Third-party software and artwork notices](THIRD-PARTY-NOTICES.txt)
+The native build workflow installs the Windows executable in a chosen folder and launches the Mac app from its mounted DMG. The smoke test creates a room, edits a page, corrects and forgets a profile fact, inspects installed runtimes and calls a workspace tool. [Native release checks](https://github.com/Agoragentic/agoragentic-desktop/actions/workflows/desktop-release.yml) · [Signing and publishing](docs/RELEASING.md)
 
-## Updating an existing installation
+## Projects behind Desktop
 
-Open **Settings → About** to check for a release. A compatible installed app downloads the signed update, verifies its checksum and offers to restart after active work finishes. Builds that predate the updater, including the original 0.18.1 Windows distribution, need one manual upgrade to start using that channel.
+The app embeds Prime Intellect’s Prime Agent runner and uses llama.cpp for local inference. Its native chat renderer adapts the OpenIntelligentUI table catalog. Agoragentic supplies the room harness, Memory, evidence tools, Risk Fork, permission checks and receipts. The skill comparison uses decision logic adapted from Recursive Self-Improving Loopers. [Third-party notices and component licenses](THIRD-PARTY-NOTICES.txt) · [Loopers](https://github.com/eelbaz/Recursive-Self-Improving-Loopers)
