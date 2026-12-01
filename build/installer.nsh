@@ -114,7 +114,7 @@ Var AGA_DefaultDInstall
     ; may have another isolated Desktop install open at the same time.
     ${if} $IsPowerShellAvailable == 0
       System::Call 'kernel32::SetEnvironmentVariable(t, t) i ("AGA_TARGET_EXE", "$INSTDIR\${APP_EXECUTABLE_FILENAME}")'
-      nsExec::Exec `"$PowerShellPath" -NoProfile -NonInteractive -C "try { $$R2=[IO.Path]::GetFullPath($env:AGA_TARGET_EXE); if (@(Get-CimInstance -ClassName Win32_Process -ErrorAction Stop | ? {$$_.ExecutablePath -and [IO.Path]::GetFullPath($$_.ExecutablePath) -ieq $$R2 }).Count -gt 0) { exit 0 } else { exit 1 } } catch { exit 2 }"`
+      nsExec::Exec `"$PowerShellPath" -NoProfile -NonInteractive -C "try { $$R2=[IO.Path]::GetFullPath($$env:AGA_TARGET_EXE); if (@(Get-CimInstance -ClassName Win32_Process -ErrorAction Stop | ? {$$_.ExecutablePath -and [IO.Path]::GetFullPath($$_.ExecutablePath) -ieq $$R2 }).Count -gt 0) { exit 0 } else { exit 1 } } catch { exit 2 }"`
       Pop $R0
       ${if} $R0 != 0
         ${if} $R0 != 1
@@ -137,7 +137,7 @@ Var AGA_DefaultDInstall
       ${endif}
       DetailPrint "Ending Agoragentic Desktop and its local engines…"
       ${if} $IsPowerShellAvailable == 0
-        nsExec::Exec `"$PowerShellPath" -NoProfile -NonInteractive -C "try { $$R2=[IO.Path]::GetFullPath($env:AGA_TARGET_EXE); $$R3=[IO.Path]::GetDirectoryName($$R2)+[IO.Path]::DirectorySeparatorChar; Get-CimInstance -ClassName Win32_Process -ErrorAction Stop | ? {$$_.ExecutablePath -and [IO.Path]::GetFullPath($$_.ExecutablePath) -ieq $$R2} | % { Stop-Process -Id $$_.ProcessId -Force -ErrorAction SilentlyContinue }; Get-CimInstance -ClassName Win32_Process -ErrorAction Stop | ? {$$_.ExecutablePath -and [IO.Path]::GetFullPath($$_.ExecutablePath).StartsWith($$R3, [StringComparison]::OrdinalIgnoreCase)} | % { Stop-Process -Id $$_.ProcessId -Force -ErrorAction SilentlyContinue } } catch { exit 2 }"`
+        nsExec::Exec `"$PowerShellPath" -NoProfile -NonInteractive -C "try { $$R2=[IO.Path]::GetFullPath($$env:AGA_TARGET_EXE); $$R3=[IO.Path]::GetDirectoryName($$R2)+[IO.Path]::DirectorySeparatorChar; Get-CimInstance -ClassName Win32_Process -ErrorAction Stop | ? {$$_.ExecutablePath -and [IO.Path]::GetFullPath($$_.ExecutablePath) -ieq $$R2} | % { Stop-Process -Id $$_.ProcessId -Force -ErrorAction SilentlyContinue }; Get-CimInstance -ClassName Win32_Process -ErrorAction Stop | ? {$$_.ExecutablePath -and [IO.Path]::GetFullPath($$_.ExecutablePath).StartsWith($$R3, [StringComparison]::OrdinalIgnoreCase)} | % { Stop-Process -Id $$_.ProcessId -Force -ErrorAction SilentlyContinue } } catch { exit 2 }"`
         Pop $0
         ${if} $0 != 0
           DetailPrint "Unable to stop the target installation process safely; stopping."
