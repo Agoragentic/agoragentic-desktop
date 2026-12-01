@@ -95,12 +95,14 @@ test("the Windows update window: no questions, a progress page that names the ve
   assert.ok(check, "customCheckAppRunning replaces electron-builder's check");
   assert.ok(!/MessageBox/.test(check), "never asks to quit and retry");
   assert.match(check, /\$R1 < 40/, "waits up to 20 seconds (40 × 500 ms)");
-  assert.match(check, /GetFullPath\('\$INSTDIR[^`]*ExecutablePath/, "checks the exact target executable path");
+  assert.match(check, /SetEnvironmentVariable\(t, t\).*AGA_TARGET_EXE/s, "passes the target executable without shell-quoting its path");
+  assert.match(check, /GetFullPath\(\$env:AGA_TARGET_EXE\)/, "checks the exact target executable path");
   assert.match(check, /StartsWith\(\$\$R3, \[StringComparison\]::OrdinalIgnoreCase\)/, "only stops descendants below the target install");
   assert.match(check, /Unable to verify the target installation process safely; stopping/,
     "fails closed when path inspection is unavailable");
   assert.match(check, /Unable to stop the target installation process safely; stopping/,
     "fails closed when process termination cannot be verified");
+  assert.match(check, /Get-CimInstance -ClassName Win32_Process -ErrorAction Stop/, "fails closed on process-query errors");
   assert.match(nsh, /FileClose \$0[\s\S]*?Exec '\"\$INSTDIR\\\$\{APP_EXECUTABLE_FILENAME\}\" --updated'/,
     "writes the installed marker before relaunching an updated copy");
   assert.doesNotMatch(check, /taskkill \/F \/T \/IM/, "never globally kills same-named installs");
