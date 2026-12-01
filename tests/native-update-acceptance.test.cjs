@@ -21,6 +21,9 @@ test("native update acceptance uses signed feed IPC and isolated profile", () =>
   assert.match(script, /packageSha256/);
   assert.match(script, /candidateCommit/);
   assert.match(script, /native-update-acceptance:/);
+  assert.match(script, /Remember that this installation has acceptance marker/);
+  assert.match(script, /appAsarSha256/);
+  assert.match(script, /downloadedPackage\(profile, signed\.manifest\)/);
 });
 
 test("native update acceptance covers both published baselines on both runners", () => {

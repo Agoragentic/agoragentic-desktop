@@ -57,10 +57,28 @@ function sha256File(file) {
   return crypto.createHash("sha256").update(fs.readFileSync(file)).digest("hex");
 }
 
-async function sha256Manifest(feed) {
+async function signedManifest(feed) {
   const response = await fetch(feed.replace(/\/$/, "") + "/manifest.json");
   if (!response.ok) throw Error("Manifest request failed: " + response.status);
-  return crypto.createHash("sha256").update(Buffer.from(await response.arrayBuffer())).digest("hex");
+  const bytes = Buffer.from(await response.arrayBuffer());
+  return { bytes, manifest: JSON.parse(bytes.toString("utf8")), sha256: crypto.createHash("sha256").update(bytes).digest("hex") };
+}
+
+function selectedPackage(manifest) {
+  const kind = process.platform === "darwin" ? "app-bundle" : "nsis";
+  return (manifest.packages || []).find((item) => item.platform === process.platform && item.arch === process.arch && item.kind === kind && /^[0-9a-f]{64}$/.test(item.sha256 || "") && Number.isSafeInteger(item.size) && item.size > 0 && item.url);
+}
+
+function downloadedPackage(profile, manifest) {
+  const pkg = selectedPackage(manifest);
+  if (!pkg) throw Error("The signed update manifest has no installable package for " + process.platform + "/" + process.arch + ".");
+  const name = path.basename(new URL(pkg.url).pathname).replace(/[^\w.-]/g, "_");
+  const file = path.join(profile, "updates", manifest.version, name);
+  if (!fs.existsSync(file)) throw Error("The updater reported ready but its downloaded package is missing: " + file);
+  const stat = fs.statSync(file);
+  const sha256 = sha256File(file);
+  if (stat.size !== pkg.size || sha256 !== pkg.sha256) throw Error("The cached update package does not match the signed manifest.");
+  return { file, sha256, size: stat.size, manifestPackage: pkg };
 }
 
 async function waitFor(read, message) {
@@ -112,12 +130,20 @@ async function accept(exe, expected, receipt) {
     const activeFeed = override || source.feedUrl;
     const active = await page.evaluate(() => window.workspace.settings("updates"));
     if (!active.canInstall) throw Error("The installed preview selected the signed feed but cannot install updates on this runner (kind=" + (active.kind || "unknown") + ").");
-    const manifestSha256 = await sha256Manifest(activeFeed);
+    const signed = await signedManifest(activeFeed);
+    const manifestSha256 = signed.sha256;
     const conversationMarker = "native-update-acceptance:" + marker;
-    const sent = await page.evaluate(({id, text}) => window.workspace.chat("send", { id, text }), { id: conversation.id, text: conversationMarker });
+    // Use the deterministic owner-memory command rather than asking a fresh
+    // lab profile to invoke an unconfigured inference provider.
+    const markerPrompt = "Remember that this installation has acceptance marker " + marker;
+    const sent = await page.evaluate(({id, text}) => window.workspace.chat("send", { id, text }), { id: conversation.id, text: markerPrompt });
     if (!sent) throw Error("The acceptance marker could not be written to the source chat.");
     const checked = await page.evaluate(() => window.workspace.settings("checkUpdates"));
     if (checked.kind !== "ready" || checked.version !== expected) throw Error("Updater returned " + checked.kind + ": " + (checked.error || checked.version));
+    // Capture the actual downloaded installer before restart. This must be the
+    // manifest-selected package, not app.asar (which is only the installed
+    // application payload and is not what the updater downloaded).
+    const downloaded = downloadedPackage(profile, signed.manifest);
     const pid = desktop.process().pid;
     const oldProcess = desktop.process();
     // The restart IPC can close its own window before the response arrives.
@@ -148,9 +174,9 @@ async function accept(exe, expected, receipt) {
     const newPage = await desktop.firstWindow();
     const version = await desktop.evaluate(({app})=>app.getVersion());
     const persisted = await newPage.evaluate(id=>window.workspace.chat("get",{id}), conversation.id);
-    if (!persisted?.id || persisted.id !== conversation.id || !persisted.messages?.some(message => message.content === conversationMarker) || version !== expected) throw Error("Updated installation lost the acceptance receipt or has the wrong version.");
-    const packageSha256 = sha256File(path.join(resources, "app.asar"));
-    const result = {id:marker, from:from.version, version, platform:process.platform, autoRelaunched:true, mainProcessCount:1, chatPreserved:true, receiptMarker:conversationMarker, feed:activeFeed, manifestSha256, packageSha256, candidateCommit:process.env.DESKTOP_ACCEPT_CANDIDATE_COMMIT || null, testedAt:new Date().toISOString()};
+    if (!persisted?.id || persisted.id !== conversation.id || !persisted.messages?.some(message => String(message.content || "").includes(conversationMarker)) || version !== expected) throw Error("Updated installation lost the acceptance receipt or has the wrong version.");
+    const appAsar = path.join(resources, "app.asar");
+    const result = {id:marker, from:from.version, version, platform:process.platform, autoRelaunched:true, mainProcessCount:1, chatPreserved:true, receiptMarker:conversationMarker, feed:activeFeed, manifestSha256, packageSha256:downloaded.sha256, packageSize:downloaded.size, manifestPackage: { platform: downloaded.manifestPackage.platform, arch: downloaded.manifestPackage.arch, kind: downloaded.manifestPackage.kind, size: downloaded.manifestPackage.size, sha256: downloaded.manifestPackage.sha256, file: path.basename(downloaded.file) }, appAsarSha256: sha256File(appAsar), candidateCommit:process.env.DESKTOP_ACCEPT_CANDIDATE_COMMIT || null, lab: process.env.DESKTOP_ACCEPT_LAB === "true", testedAt:new Date().toISOString()};
     fs.writeFileSync(receipt, JSON.stringify(result,null,2));
     console.log(JSON.stringify(result));
   } finally { await desktop?.close().catch(()=>{}); }
