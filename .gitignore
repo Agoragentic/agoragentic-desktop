@@ -1,4 +1,5 @@
 node_modules/
+.media-work/
 .vendor-cache/
 .build-cache/
 vendor/starter/
