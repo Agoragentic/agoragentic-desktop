@@ -9,6 +9,7 @@ const { setTimeout: sleep } = require("node:timers/promises");
 const { _electron } = require("playwright-core");
 const asar = require("@electron/asar");
 const defaultSite = "https://agoragentic.com/desktop/releases";
+const expectedDefaultSite = process.env.DESKTOP_ACCEPT_DEFAULT_FEED || defaultSite;
 const sourceVersion = process.env.DESKTOP_ACCEPT_SOURCE_VERSION || "0.19.1";
 
 function failureEvidence(exe, expected, receipt, error) {
@@ -99,9 +100,9 @@ async function accept(exe, expected, receipt) {
       const status = await page.evaluate(() => window.workspace.settings("updates"));
       return status?.feedUrl && status.signed ? status : false;
     }, "The installed preview never exposed its signed default feed.");
-    if (source.feedUrl !== defaultSite) throw Error("The installed preview selected an unexpected default update feed: " + source.feedUrl);
+    if (source.feedUrl !== expectedDefaultSite) throw Error("The installed preview selected an unexpected default update feed: " + source.feedUrl);
     const override = process.env.DESKTOP_ACCEPT_FEED || "";
-    if (override && override !== defaultSite) {
+    if (override && override !== expectedDefaultSite) {
       await page.evaluate(feed => window.workspace.settings("setUpdates", { feedUrl: feed }), override);
       await waitFor(async () => {
         const status = await page.evaluate(() => window.workspace.settings("updates"));
