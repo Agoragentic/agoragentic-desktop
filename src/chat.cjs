@@ -127,7 +127,7 @@ function createChat({
       .map((x) => x.id)
       .filter((x) => typeof x === "string" && x.length);
   }
-  return async function chat(action, input = {}) {
+  async function chat(action, input = {}) {
     if (action === "list") return list();
     if (action === "models") return models(input.endpoint);
     if (action === "get") return find(getState(), input.id);
@@ -429,6 +429,9 @@ function createChat({
       busy.delete(input.id);
       updateState((next) => { const c = next.conversations?.find((x) => x.id === input.id); if (c) delete c.inFlight; });
     }
-  };
+  }
+  // Live activity only: persisted inFlight records can survive an interrupted process.
+  chat.activeCount = () => busy.size;
+  return chat;
 }
 module.exports = { createChat, normalizeEndpoint, query, localPresentation, REACTIONS, messageFingerprint };

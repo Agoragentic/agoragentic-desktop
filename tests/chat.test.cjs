@@ -133,6 +133,22 @@ test("direct local chat stores the generated view with its answer and keeps a re
   assert.equal(formatCalls, 2);
 });
 
+test("live activity starts before inference and clears after a failed reply", async (t) => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), "agora-chat-activity-"));
+  t.after(() => fs.rmSync(dir, { recursive: true, force: true }));
+  let rejectReply;
+  const waiting = new Promise((_resolve, reject) => { rejectReply = reject; });
+  const store = openStore(dir);
+  const chat = createChat({ ...store, engine: { connect: () => waiting } });
+  const { id } = await chat("new");
+  assert.equal(chat.activeCount(), 0);
+  const reply = chat("send", { id, text: "A local test" });
+  assert.equal(chat.activeCount(), 1);
+  rejectReply(Error("fixture failure"));
+  await assert.rejects(reply, /fixture failure/);
+  assert.equal(chat.activeCount(), 0);
+});
+
 test("failed sends preserve history and the store rolls back unsuccessful transactions", async (t) => {
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), "agora-chat-"));
   t.after(() => fs.rmSync(dir, { recursive: true, force: true }));

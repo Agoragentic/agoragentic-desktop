@@ -15,6 +15,7 @@ const {
   powerSaveBlocker,
   desktopCapturer,
   nativeTheme,
+  nativeImage,
 } = require("electron");
 const fs = require("node:fs");
 const path = require("node:path");
@@ -151,7 +152,7 @@ app.on("before-quit", () => {
   // The local model engine (llama-server) ends with Desktop, and the tray icon goes at once, so an update's setup
   // finds nothing of Desktop still running.
   engine?.stop();
-  if (tray && !tray.isDestroyed()) tray.destroy();
+  tray?.dispose();
   void agentMemory?.close();
 });
 // Windows quits with its last window; macOS apps keep running in the Dock (as Linger) until ⌘Q.
@@ -163,6 +164,10 @@ async function start() {
   // Each feature registers its own clean-up on quit; there are more than Node's default warning limit of 10.
   app.setMaxListeners(64);
   const store = openStore(directory);
+  const desktopLog = require("./desktop-log.cjs").createDesktopLog(directory);
+  app.setAppLogsPath(desktopLog.folder);
+  desktopLog.write("started");
+  app.once("before-quit", () => desktopLog.write("quitting"));
   const tailnet = require("./tailnet-coordination.cjs").createTailnetCoordination({
     ...store, runner: signal => getLocalRunner(signal, true), notify: notifyConversation,
     loadPairings: () => store.getState().tailnetPairings || [],
@@ -1359,8 +1364,8 @@ async function start() {
     const count = (rows, key = "status") => (rows || []).reduce((m, r) => ((m[r[key] || "unknown"] = (m[r[key] || "unknown"] || 0) + 1), m), {});
     let endpoint = "";
     try { const u = new URL(state.settings?.endpoint || ""); endpoint = u.protocol + "//" + u.host; } catch {}
-    let startupError = null;
-    try { startupError = fs.readFileSync(path.join(directory, "startup-error.log"), "utf8").slice(-4000); } catch {}
+    // Stack traces can contain private paths and remote error text. Keep those local.
+    const startupErrorPresent = fs.existsSync(path.join(directory, "startup-error.log"));
     return {
       schema: "agoragentic.diagnostics.v1",
       generatedAt: new Date().toISOString(),
@@ -1381,7 +1386,7 @@ async function start() {
         connectionRecords: (state.connections?.records || []).length,
       },
       presence: presence ? presence.status() : null,
-      startupError,
+      startupErrorPresent,
     };
   }
   // One model choice (local, subscription or hosted key), checked and turned into chat settings. Used for the
@@ -1525,7 +1530,7 @@ async function start() {
       const stamp = new Date().toISOString().slice(0, 19).replace(/[:T]/g, "-");
       return dialog.showSaveDialog(mainWindow, {
         title: "Save diagnostics",
-        defaultPath: path.join(app.getPath("documents"), `agoragentic-diagnostics-${stamp}.json`),
+        defaultPath: path.join(directory, `agoragentic-diagnostics-${stamp}.json`),
         filters: [{ name: "JSON", extensions: ["json"] }],
       }).then(({ canceled, filePath }) => {
         if (canceled || !filePath) return { saved: false };
@@ -1539,11 +1544,13 @@ async function start() {
         throw Error("Choose notification and keep-awake settings as on or off.");
       store.updateState(state=>{state.desktopAlerts={...require("./desktop-presence.cjs").preferences(state),...input};});
       presence?.tick();
+      tray?.refresh();
       return publicSettings();
     }
     if (action === "backgroundOnClose") {
       if (!installed || typeof input.enabled!=="boolean" || Object.keys(input).length!==1) throw Error("Choose a background setting in the installed desktop.");
       store.updateState(state=>{state.desktopProfile.backgroundOnClose=input.enabled;});
+      tray?.refresh();
       return publicSettings();
     }
     if (["chatModels", "chatModel", "workModels", "workModel", "marketQuickstart", "marketAccount"].includes(action)) return chatModelSettings(action, input);
@@ -1885,16 +1892,29 @@ async function start() {
   mainWindow.webContents.on("render-process-gone", voice.cancel);
   mainWindow.webContents.on("did-start-navigation", (details) => { if (details.isMainFrame) voice.cancel(); });
   if (installed) {
-    // macOS menu bar: a 16 pt template image (with @2x) that macOS tints for light and dark bars, as Linger's.
-    tray = new Tray(path.join(ui, platform.isMac() ? "trayTemplate.png" : "brand.png"));
-    tray.setToolTip("Agoragentic Desktop · Open workspace or quit to stop background work");
-    tray.setContextMenu(
-      Menu.buildFromTemplate([
-        { label: "Open Agoragentic Desktop", click: show },
-        { label: "Quit", click: () => app.quit() },
-      ]),
-    );
-    tray.on("click", show);
+    tray = require("./desktop-tray.cjs").createDesktopTray({
+      Tray, Menu, nativeImage, platform: process.platform,
+      iconPath: path.join(ui, platform.isMac() ? "trayTemplate.png" : "brand.png"),
+      getStatus: () => ({ ...(presence?.status() || require("./desktop-presence.cjs").preferences(store.getState())),
+        backgroundOnClose: store.getState().desktopProfile.backgroundOnClose,
+        updateReady: updater?.status().kind === "ready" }),
+      actions: {
+        open: show,
+        connections: () => { show(); mainWindow.webContents.send("desk:open-connections"); },
+        setPreventSleep: on => presence?.setPreventSleep(on),
+        setKeepAwake: on => settings("desktopAlerts", { keepAwake: on }),
+        backgroundOnClose: enabled => settings("backgroundOnClose", { enabled }),
+        logs: async () => { const error = await shell.openPath(desktopLog.folder); if (error) throw Error(error); },
+        saveDiagnostics: () => { show(); return settings("saveDiagnostics"); },
+        restartToUpdate: () => settings("restartToUpdate"),
+        quit: () => app.quit(),
+      },
+      onError: error => {
+        desktopLog.write("tray-error");
+        show();
+        void dialog.showMessageBox(mainWindow, { type: "error", title: "Agoragentic Desktop", message: "Could not complete the tray action.", detail: String(error?.message || error).slice(0, 500) });
+      },
+    });
   }
   // Closing the window hides it: on macOS always (the app stays in the Dock until ⌘Q, as Linger), on Windows when
   // "keep working in the tray" is on.
@@ -1947,9 +1967,9 @@ async function start() {
   function startPresence() {
     if (presence) return;
     const inbox = require("./work-inbox.cjs").createWorkInbox(store);
-    const trayTip = "Agoragentic Desktop · Open workspace or quit to stop background work";
     presence = require("./desktop-presence.cjs").createPresence({
       getState: store.getState,
+      additionalWork: () => chat.activeCount(),
       inbox: () => inbox("snapshot"),
       blocker: powerSaveBlocker,
       isFocused: () => !!mainWindow && !mainWindow.isDestroyed() && mainWindow.isVisible() && mainWindow.isFocused(),
@@ -1963,9 +1983,9 @@ async function start() {
         });
         note.show();
       },
-      onChange: ({ active, awake }) => {
-        if (tray && !tray.isDestroyed())
-          tray.setToolTip(active ? `Agoragentic Desktop · ${active} task${active === 1 ? "" : "s"} running${awake ? " · keeping this " + (platform.isMac() ? "Mac" : "PC") + " awake" : ""}` : trayTip);
+      onChange: status => {
+        desktopLog.write("presence", status);
+        tray?.refresh();
       },
     });
     presence.tick();
@@ -1993,7 +2013,7 @@ async function start() {
       downloadDirectory: path.join(directory, "updates"),
       spawnSetup: (file, args) => require("node:child_process").spawn(file, args, { detached: true, stdio: "ignore", windowsHide: false }).unref(),
       quit: async () => { exiting = true; app.quit(); },
-      activeWork: () => presence?.status().active || 0,
+      activeWork: () => presence?.tick().active || 0,
       // As Linger: clicking "… is ready" restarts to update (after running agent work finishes).
       notify: ({ title, body }) => {
         if (!Notification.isSupported()) return;
@@ -2004,7 +2024,7 @@ async function start() {
     });
     // The window follows the update state (Linger's red dot and Restart to Update), and gets a moment to show
     // "Updating Agoragentic Desktop" before it closes for the installer.
-    updater.onChange((st) => { if (mainWindow && !mainWindow.isDestroyed()) mainWindow.webContents.send("desk:updates", st); });
+    updater.onChange((st) => { tray?.refresh(); if (mainWindow && !mainWindow.isDestroyed()) mainWindow.webContents.send("desk:updates", st); });
     // Like Linger: first check a minute after start, then hourly; a failed check is retried after five minutes.
     const firstCheck = setTimeout(() => void updater.check(), 60000);
     let retryTimer = null;

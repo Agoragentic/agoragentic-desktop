@@ -286,6 +286,8 @@ api.onBrief?.(id => {
   void refreshHistory().catch(e=>notify(e.message));
 });
 
+api.onOpenConnections?.(() => { void navigate("connections").catch(e => notify(e.message)); });
+
 function newChat() {
   activeId = null;
   navigate("chat");
