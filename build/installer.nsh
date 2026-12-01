@@ -83,9 +83,14 @@ Var AGA_DefaultDInstall
 ; The app uses this marker to distinguish an installed copy from a portable
 ; extraction. User data lives beside the install directory and is not removed.
 !macro customInstall
+  ClearErrors
   FileOpen $0 "$INSTDIR\installed.flag" w
   FileWrite $0 "Agoragentic Desktop installed"
   FileClose $0
+  ${if} ${Errors}
+    DetailPrint "Could not record the installation; stopping before relaunch."
+    Abort
+  ${endif}
   ; An update's progress page moves on by itself, so the window closes and the new version starts.
   ${if} ${isUpdated}
     SetAutoClose true
@@ -95,6 +100,13 @@ Var AGA_DefaultDInstall
     ; Use the installed executable directly: the runner may not have an
     ; Explorer shell for StdUtils.ExecShellAsUser to hand off to.
     Exec '"$INSTDIR\${APP_EXECUTABLE_FILENAME}" --updated'
+    ${if} ${Errors}
+      DetailPrint "The update was installed but the application could not be restarted."
+      Abort
+    ${endif}
+    ; Both old --updated --force-run clients and newer silent clients use this
+    ; single launch. Do not reach the finish callback or builder's doStartApp.
+    !insertmacro quitSuccess
   ${endif}
 !macroend
 
@@ -107,13 +119,14 @@ Var AGA_DefaultDInstall
 ; update, so wait up to 20 seconds for it and its local engines to exit, then end every process still running from
 ; the install folder (Desktop, llama-server, the Prime runner and sidecar, gh). Never a prompt, never a Retry.
 !macro customCheckAppRunning
-  !insertmacro IS_POWERSHELL_AVAILABLE
+  ; Test the actual CIM command below. The builder's availability macro rejects
+  ; Restricted execution policy even though inline inspection is permitted.
+  ; Never change execution policy; errors/timeouts still stop this installer.
+  System::Call 'kernel32::SetEnvironmentVariable(t, t) i ("AGA_TARGET_EXE", "$INSTDIR\${APP_EXECUTABLE_FILENAME}")'
   StrCpy $R1 0
   aga_wait_for_app:
     ; Match the normalized executable path, not only the image name. A user
     ; may have another isolated Desktop install open at the same time.
-    ${if} $IsPowerShellAvailable == 0
-      System::Call 'kernel32::SetEnvironmentVariable(t, t) i ("AGA_TARGET_EXE", "$INSTDIR\${APP_EXECUTABLE_FILENAME}")'
       nsExec::Exec `"$PowerShellPath" -NoProfile -NonInteractive -C "try { $$R2=[IO.Path]::GetFullPath($$env:AGA_TARGET_EXE); if (@(Get-CimInstance -ClassName Win32_Process -ErrorAction Stop | ? {$$_.ExecutablePath -and [IO.Path]::GetFullPath($$_.ExecutablePath) -ieq $$R2 }).Count -gt 0) { exit 0 } else { exit 1 } } catch { exit 2 }"`
       Pop $R0
       ${if} $R0 != 0
@@ -122,10 +135,6 @@ Var AGA_DefaultDInstall
           Abort
         ${endif}
       ${endif}
-    ${else}
-      DetailPrint "Cannot safely identify the target installation without PowerShell; stopping."
-      Abort
-    ${endif}
     ${if} $R0 == 0
       ${if} $R1 == 0
         DetailPrint "Waiting for Agoragentic Desktop to close…"
@@ -136,17 +145,12 @@ Var AGA_DefaultDInstall
         Goto aga_wait_for_app
       ${endif}
       DetailPrint "Ending Agoragentic Desktop and its local engines…"
-      ${if} $IsPowerShellAvailable == 0
         nsExec::Exec `"$PowerShellPath" -NoProfile -NonInteractive -C "try { $$R2=[IO.Path]::GetFullPath($$env:AGA_TARGET_EXE); $$R3=[IO.Path]::GetDirectoryName($$R2)+[IO.Path]::DirectorySeparatorChar; Get-CimInstance -ClassName Win32_Process -ErrorAction Stop | ? {$$_.ExecutablePath -and [IO.Path]::GetFullPath($$_.ExecutablePath) -ieq $$R2} | % { Stop-Process -Id $$_.ProcessId -Force -ErrorAction SilentlyContinue }; Get-CimInstance -ClassName Win32_Process -ErrorAction Stop | ? {$$_.ExecutablePath -and [IO.Path]::GetFullPath($$_.ExecutablePath).StartsWith($$R3, [StringComparison]::OrdinalIgnoreCase)} | % { Stop-Process -Id $$_.ProcessId -Force -ErrorAction SilentlyContinue } } catch { exit 2 }"`
         Pop $0
         ${if} $0 != 0
           DetailPrint "Unable to stop the target installation process safely; stopping."
           Abort
         ${endif}
-      ${else}
-        DetailPrint "Cannot safely identify the target installation without PowerShell; stopping."
-        Abort
-      ${endif}
       Sleep 1500
     ${endif}
 !macroend
