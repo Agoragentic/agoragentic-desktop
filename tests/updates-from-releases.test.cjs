@@ -90,6 +90,7 @@ test("the Windows update window: no questions, a progress page that names the ve
   assert.match(nsh, /MUI_HEADER_TEXT "Updating Agoragentic Desktop" "Updating Agoragentic Desktop to \$\{VERSION\}…"/);
   assert.match(nsh, /!macro customFinishPage[\s\S]*AGA_FinishPre[\s\S]*Call AGA_StartApp[\s\S]*Abort/, "an update relaunches instead of showing Finish");
   assert.match(nsh, /\$\{if\} \$\{isUpdated\}\s+SetAutoClose true/);
+  assert.match(nsh, /!macro customInstall[\s\S]*\$\{isUpdated\}[\s\S]*ExecShellAsUser[^\n]*\"--updated\"/, "silent updates relaunch from customInstall");
   const check = /!macro customCheckAppRunning([\s\S]*?)!macroend/.exec(nsh)?.[1] || "";
   assert.ok(check, "customCheckAppRunning replaces electron-builder's check");
   assert.ok(!/MessageBox/.test(check), "never asks to quit and retry");

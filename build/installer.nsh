@@ -86,6 +86,10 @@ Var AGA_DefaultDInstall
   ; An update's progress page moves on by itself, so the window closes and the new version starts.
   ${if} ${isUpdated}
     SetAutoClose true
+    ; /S suppresses the finish page (and therefore its callback).  Relaunch here
+    ; after the files are in place so a headless updater cannot strand the user
+    ; on the old process.
+    ${StdUtils.ExecShellAsUser} $0 "$launchLink" "open" "--updated"
   ${endif}
   FileOpen $0 "$INSTDIR\installed.flag" w
   FileWrite $0 "Agoragentic Desktop installed"
