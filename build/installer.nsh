@@ -113,7 +113,7 @@ Var AGA_DefaultDInstall
     ; Match the normalized executable path, not only the image name. A user
     ; may have another isolated Desktop install open at the same time.
     ${if} $IsPowerShellAvailable == 0
-      nsExec::Exec `"$PowerShellPath" -NoProfile -NonInteractive -C "$R2=[IO.Path]::GetFullPath('$INSTDIR\${APP_EXECUTABLE_FILENAME}'); if (@(Get-CimInstance -ClassName Win32_Process | ? {$$_.ExecutablePath -and [IO.Path]::GetFullPath($$_.ExecutablePath) -ieq $R2 }).Count -gt 0) { exit 0 } else { exit 1 }"`
+      nsExec::Exec `"$PowerShellPath" -NoProfile -NonInteractive -C "$$R2=[IO.Path]::GetFullPath('$INSTDIR\${APP_EXECUTABLE_FILENAME}'); if (@(Get-CimInstance -ClassName Win32_Process | ? {$$_.ExecutablePath -and [IO.Path]::GetFullPath($$_.ExecutablePath) -ieq $$R2 }).Count -gt 0) { exit 0 } else { exit 1 }"`
       Pop $R0
     ${else}
       DetailPrint "Cannot safely identify the target installation without PowerShell; stopping."
@@ -130,7 +130,7 @@ Var AGA_DefaultDInstall
       ${endif}
       DetailPrint "Ending Agoragentic Desktop and its local engines…"
       ${if} $IsPowerShellAvailable == 0
-        nsExec::Exec `"$PowerShellPath" -NoProfile -NonInteractive -C "$R2=[IO.Path]::GetFullPath('$INSTDIR\${APP_EXECUTABLE_FILENAME}'); Get-CimInstance -ClassName Win32_Process | ? {$$_.ExecutablePath -and [IO.Path]::GetFullPath($$_.ExecutablePath) -ieq $R2} | % { Stop-Process -Id $$_.ProcessId -Force -ErrorAction SilentlyContinue }; Get-CimInstance -ClassName Win32_Process | ? {$$_.ExecutablePath -and [IO.Path]::GetFullPath($$_.ExecutablePath).StartsWith([IO.Path]::GetDirectoryName($R2), [StringComparison]::OrdinalIgnoreCase)} | % { Stop-Process -Id $$_.ProcessId -Force -ErrorAction SilentlyContinue }"`
+        nsExec::Exec `"$PowerShellPath" -NoProfile -NonInteractive -C "$$R2=[IO.Path]::GetFullPath('$INSTDIR\${APP_EXECUTABLE_FILENAME}'); Get-CimInstance -ClassName Win32_Process | ? {$$_.ExecutablePath -and [IO.Path]::GetFullPath($$_.ExecutablePath) -ieq $$R2} | % { Stop-Process -Id $$_.ProcessId -Force -ErrorAction SilentlyContinue }; Get-CimInstance -ClassName Win32_Process | ? {$$_.ExecutablePath -and [IO.Path]::GetFullPath($$_.ExecutablePath).StartsWith([IO.Path]::GetDirectoryName($$R2), [StringComparison]::OrdinalIgnoreCase)} | % { Stop-Process -Id $$_.ProcessId -Force -ErrorAction SilentlyContinue }"`
         Pop $0
       ${else}
         DetailPrint "Cannot safely identify the target installation without PowerShell; stopping."

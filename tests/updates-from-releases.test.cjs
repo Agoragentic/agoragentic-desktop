@@ -96,7 +96,7 @@ test("the Windows update window: no questions, a progress page that names the ve
   assert.ok(!/MessageBox/.test(check), "never asks to quit and retry");
   assert.match(check, /\$R1 < 40/, "waits up to 20 seconds (40 × 500 ms)");
   assert.match(check, /GetFullPath\('\$INSTDIR[^`]*ExecutablePath/, "checks the exact target executable path");
-  assert.match(check, /StartsWith\(\[IO\.Path\]::GetDirectoryName\(\$R2\)/, "only stops descendants of the target install");
+  assert.match(check, /StartsWith\(\[IO\.Path\]::GetDirectoryName\(\$\$R2\)/, "only stops descendants of the target install");
   assert.match(check, /Cannot safely identify the target installation without PowerShell/,
     "fails closed when path inspection is unavailable");
   assert.doesNotMatch(check, /taskkill \/F \/T \/IM/, "never globally kills same-named installs");
