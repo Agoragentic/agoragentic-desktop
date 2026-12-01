@@ -453,6 +453,13 @@ test("stable Mac child signing uses electron-builder's temporary keychain", () =
   assert.match(hook, /no Developer ID Application identity/);
 });
 
+test("font licenses moved out of ASAR are still exact and allowlisted", () => {
+  const script = fs.readFileSync(path.join(__dirname, "..", "scripts", "verify-package.cjs"), "utf8");
+  assert.match(script, /MOVED_FONT_LICENSES/);
+  assert.match(script, /licenses","fonts/);
+  assert.match(script, /Font license differs from source/);
+});
+
 test("macOS packaging runs a real mounted-DMG renderer smoke", () => {
   const root = path.join(__dirname, "..");
   const script = fs.readFileSync(path.join(root, "scripts", "smoke-mac.sh"), "utf8");

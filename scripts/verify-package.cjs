@@ -21,6 +21,7 @@ function runtimeFiles(mac){
     : [["prime","agoragentic-prime-sidecar.exe"],["prime-agent","agoragentic-pa-runner.exe"],["github-cli","gh.exe"],["github-cli","LICENSE"],["voice","recognize.ps1"],["voice","README.md"]];
 }
 const MACHO=new Set(["feedfacf","cffaedfe","cafebabe","bebafeca"]);
+const MOVED_FONT_LICENSES=new Set(["inter-OFL.txt","jetbrainsmono-OFL.txt","spacegrotesk-OFL.txt"]);
 function isMachO(bytes){return MACHO.has(bytes.subarray(0,4).toString("hex"));}
 function machOSegments(file){
   const text=child.execFileSync("/usr/bin/otool",["-l",file],{encoding:"utf8"});
@@ -90,6 +91,7 @@ function verifyPackage(appDir,source,{signed=false}={}) {
     for(const entry of fs.readdirSync(path.join(source,dir),{recursive:true,withFileTypes:true})){
       if(!entry.isFile())continue;
       const relative=path.relative(source,path.join(entry.parentPath,entry.name));
+      if(dir==="ui" && MOVED_FONT_LICENSES.has(entry.name))continue;
       if(!asar.statFile(file,relative))throw Error("Missing packaged source: "+relative);
     }
   }
@@ -105,6 +107,10 @@ function verifyPackage(appDir,source,{signed=false}={}) {
   }
   const notice="licenses/OpenIntelligentUI-LICENSE.txt";
   if(!fs.readFileSync(path.join(mac ? resources : appDir,notice)).equals(fs.readFileSync(path.join(source,notice))))throw Error("OpenIntelligentUI license differs from source.");
+  for(const name of MOVED_FONT_LICENSES){
+    const packaged=path.join(resources,"licenses","fonts",name), staged=path.join(source,"ui",name);
+    if(!fs.existsSync(packaged) || !fs.readFileSync(packaged).equals(fs.readFileSync(staged)))throw Error("Font license differs from source: "+name);
+  }
   return {files,sourceFiles,version:expectedVersion,platform:mac?"darwin":"win32",asarSha256:hash(archive)};
 }
 // node scripts/verify-package.cjs <win-unpacked | Name.app/Contents> [source] [--signed]
