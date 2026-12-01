@@ -424,6 +424,15 @@ test("archive checks know the macOS bundle layout", () => {
   assert.ok(!/security (add|import|create)-/.test(script), "the script never creates or imports credentials");
 });
 
+test("signed unpacked Mach-O modules compare against unsigned staged code", () => {
+  const script = fs.readFileSync(path.join(__dirname, "..", "scripts", "verify-package.cjs"), "utf8");
+  assert.match(script, /entry\.unpacked&&isMachO\(bytes\)/);
+  assert.match(script, /codesign.*--verify.*--strict/);
+  assert.match(script, /--remove-signature/);
+  assert.match(script, /Staged native input differs from ASAR integrity/);
+  assert.match(script, /Signed macOS native module differs from source/);
+});
+
 test("macOS packaging runs a real mounted-DMG renderer smoke", () => {
   const root = path.join(__dirname, "..");
   const script = fs.readFileSync(path.join(root, "scripts", "smoke-mac.sh"), "utf8");

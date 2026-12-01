@@ -1,5 +1,5 @@
 "use strict";
-const fs=require("node:fs"),path=require("node:path"),crypto=require("node:crypto");
+const fs=require("node:fs"),path=require("node:path"),os=require("node:os"),crypto=require("node:crypto"),child=require("node:child_process");
 const asar=require("@electron/asar");
 const hash=b=>crypto.createHash("sha256").update(b).digest("hex");
 function checkProgram(relative, bytes) {
@@ -21,6 +21,21 @@ function runtimeFiles(mac){
     : [["prime","agoragentic-prime-sidecar.exe"],["prime-agent","agoragentic-pa-runner.exe"],["github-cli","gh.exe"],["github-cli","LICENSE"],["voice","recognize.ps1"],["voice","README.md"]];
 }
 const MACHO=new Set(["feedfacf","cffaedfe","cafebabe","bebafeca"]);
+function isMachO(bytes){return MACHO.has(bytes.subarray(0,4).toString("hex"));}
+function verifySignedNative(relative,packaged,sourceBytes,source){
+  if(!isMachO(packaged))throw Error("Not a macOS program: "+relative);
+  const dir=fs.mkdtempSync(path.join(os.tmpdir(),"agora-native-")), finalPath=path.join(dir,"final"), sourcePath=path.join(dir,"source");
+  try{
+    fs.writeFileSync(finalPath,packaged);fs.writeFileSync(sourcePath,sourceBytes);
+    try{child.execFileSync("/usr/bin/codesign",["--verify","--strict",finalPath],{stdio:"ignore"});}
+    catch(e){throw Error("Unsigned or invalid macOS native module: "+relative);}
+    // Signing changes only the Mach-O code signature. Strip signatures from
+    // disposable copies and compare the executable code against the staged
+    // pre-sign input; the ASAR integrity hash still covers that input exactly.
+    for(const file of [finalPath,sourcePath]){try{child.execFileSync("/usr/bin/codesign",["--remove-signature",file],{stdio:"ignore"});}catch{} }
+    if(!fs.readFileSync(finalPath).equals(fs.readFileSync(sourcePath)))throw Error("Signed macOS native module differs from source: "+relative);
+  }finally{fs.rmSync(dir,{recursive:true,force:true});}
+}
 // options.signed: a code-signed macOS app, whose executables were re-signed during packaging, so they can't match
 // the unsigned source byte for byte; they must still be Mach-O programs (codesign --verify checks the signature).
 function verifyPackage(appDir,source,{signed=false}={}) {
@@ -37,7 +52,12 @@ function verifyPackage(appDir,source,{signed=false}={}) {
       if(entry.link)continue;
       const start=dataStart+Number(entry.offset);
       const bytes=entry.unpacked?fs.readFileSync(path.join(file+".unpacked",relative)):archive.subarray(start,start+entry.size);
-      if(bytes.length!==entry.size || !entry.integrity?.hash || hash(bytes)!==entry.integrity.hash)
+      const signedNative=mac&&signed&&entry.unpacked&&isMachO(bytes);
+      if(signedNative){
+        const staged=fs.readFileSync(path.join(source,relative));
+        if(!entry.integrity?.hash || hash(staged)!==entry.integrity.hash)throw Error("Staged native input differs from ASAR integrity: "+relative);
+        verifySignedNative(relative,bytes,staged,source);
+      }else if(bytes.length!==entry.size || !entry.integrity?.hash || hash(bytes)!==entry.integrity.hash)
         throw Error("Archive content failed verification: "+relative);
       if(/^(src\/|ui\/|docs\/|README\.md$|THIRD-PARTY-NOTICES\.txt$)/.test(relative)){
         if(!bytes.equals(fs.readFileSync(path.join(source,relative))))throw Error("Source differs from archive: "+relative);
@@ -59,8 +79,8 @@ function verifyPackage(appDir,source,{signed=false}={}) {
   if(JSON.parse(asar.extractFile(file,"package.json")).version!==expectedVersion)throw Error("Wrong packaged version");
   for(const [dir,executable] of runtimeFiles(mac)){
     const packaged=fs.readFileSync(path.join(resources,dir,executable));
-    if(mac&&signed&&executable!=="LICENSE"){
-      if(!MACHO.has(packaged.subarray(0,4).toString("hex")))throw Error("Not a macOS program: "+executable);
+      if(mac&&signed&&executable!=="LICENSE"){
+      if(!isMachO(packaged))throw Error("Not a macOS program: "+executable);
       continue;
     }
     if(hash(packaged)!==hash(fs.readFileSync(path.join(source,"vendor",dir,executable))))throw Error("Unexpected runtime: "+executable);
