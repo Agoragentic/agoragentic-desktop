@@ -22,6 +22,22 @@ function runtimeFiles(mac){
 }
 const MACHO=new Set(["feedfacf","cffaedfe","cafebabe","bebafeca"]);
 function isMachO(bytes){return MACHO.has(bytes.subarray(0,4).toString("hex"));}
+function machOSegments(file){
+  const text=child.execFileSync("/usr/bin/otool",["-l",file],{encoding:"utf8"});
+  const segments=[];let segment=null;
+  for(const line of text.split(/\r?\n/)){
+    const trimmed=line.trim();
+    const command=trimmed.match(/^cmd (LC_SEGMENT(?:_64)?)$/);
+    if(command){segment={kind:command[1]};segments.push(segment);continue;}
+    if(!segment)continue;
+    const field=trimmed.match(/^(segname|fileoff|filesize|vmaddr|vmsize)\s+(\S+)/);
+    if(field)segment[field[1]]=field[2];
+  }
+  return segments.filter(s=>s.segname&&s.segname!=="__LINKEDIT").map(s=>({
+    kind:s.kind,name:s.segname,fileoff:s.fileoff,filesize:s.filesize,vmaddr:s.vmaddr,vmsize:s.vmsize,
+    bytes:hash(fs.readFileSync(file).subarray(Number(s.fileoff),Number(s.fileoff)+Number(s.filesize)))
+  }));
+}
 function verifySignedNative(relative,packaged,sourceBytes,source){
   if(!isMachO(packaged))throw Error("Not a macOS program: "+relative);
   const dir=fs.mkdtempSync(path.join(os.tmpdir(),"agora-native-")), finalPath=path.join(dir,"final"), sourcePath=path.join(dir,"source");
@@ -29,11 +45,12 @@ function verifySignedNative(relative,packaged,sourceBytes,source){
     fs.writeFileSync(finalPath,packaged);fs.writeFileSync(sourcePath,sourceBytes);
     try{child.execFileSync("/usr/bin/codesign",["--verify","--strict",finalPath],{stdio:"ignore"});}
     catch(e){throw Error("Unsigned or invalid macOS native module: "+relative);}
-    // Signing changes only the Mach-O code signature. Strip signatures from
-    // disposable copies and compare the executable code against the staged
-    // pre-sign input; the ASAR integrity hash still covers that input exactly.
-    for(const file of [finalPath,sourcePath]){try{child.execFileSync("/usr/bin/codesign",["--remove-signature",file],{stdio:"ignore"});}catch{} }
-    if(!fs.readFileSync(finalPath).equals(fs.readFileSync(sourcePath)))throw Error("Signed macOS native module differs from source: "+relative);
+    // codesign may rewrite header padding when it adds/removes LC_CODE_SIGNATURE.
+    // Compare every loadable segment except __LINKEDIT (where signatures and
+    // export/linkedit data live), rather than comparing post-strip file bytes.
+    const packagedSegments=machOSegments(finalPath), sourceSegments=machOSegments(sourcePath);
+    if(JSON.stringify(packagedSegments)!==JSON.stringify(sourceSegments))
+      throw Error("Signed macOS native module differs from executable source: "+relative);
   }finally{fs.rmSync(dir,{recursive:true,force:true});}
 }
 // options.signed: a code-signed macOS app, whose executables were re-signed during packaging, so they can't match
