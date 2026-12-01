@@ -27,7 +27,10 @@ function activeWork(state) {
       if (m.kind === "delegated-step" && m.step && RUNNING_STEP.has(m.step.stage)) items.push({ kind: "Delegated step", id: m.step.id });
       if (m.kind === "room-code-edit" && m.codeEdit && RUNNING_EDIT.has(m.codeEdit.status)) items.push({ kind: "Code edit", id: m.codeEdit.id });
     }
-  if (state?.autopilot?.running) items.push({ kind: "Agent activity", id: "autopilot" });
+  // `running` means the recurring schedule is enabled, not that a run is in progress.
+  const autopilot = state?.autopilot;
+  if (autopilot?.current && autopilot.receipts?.some(r => r.id === autopilot.current && r.status === "running"))
+    items.push({ kind: "Agent activity", id: "autopilot" });
   return items;
 }
 
@@ -52,10 +55,12 @@ function alerts(state, inboxItems = []) {
   return out;
 }
 
-function createPresence({ getState, inbox = () => [], showNotification, blocker, isFocused = () => false, onChange = () => {} }) {
+function createPresence({ getState, inbox = () => [], additionalWork = () => 0, showNotification, blocker, isFocused = () => false, onChange = () => {} }) {
   let seen = null; // Map id -> version; null until the first tick so startup does not replay old alerts.
   let blockId = null;
   let last = { active: 0, awake: false };
+  let preventSleep = false;
+  let disposed = false;
 
   function setAwake(on) {
     if (on && blockId === null) blockId = blocker.start("prevent-app-suspension");
@@ -66,10 +71,12 @@ function createPresence({ getState, inbox = () => [], showNotification, blocker,
   }
 
   function tick() {
+    if (disposed) return { sent: [], ...last };
     const state = getState();
     const prefs = preferences(state);
-    let items = [];
-    try { items = alerts(state, inbox()); } catch { items = alerts(state, []); }
+    let inboxItems = [];
+    try { inboxItems = inbox(); } catch {}
+    const items = alerts(state, inboxItems);
     const sent = [];
     if (seen === null) seen = new Map(items.map((a) => [a.id, a.version]));
     else {
@@ -86,17 +93,29 @@ function createPresence({ getState, inbox = () => [], showNotification, blocker,
       for (const id of [...seen.keys()]) if (!ids.has(id)) seen.delete(id);
     }
     const work = activeWork(state);
-    setAwake(prefs.keepAwake && work.length > 0);
-    const next = { active: work.length, awake: blockId !== null };
-    if (next.active !== last.active || next.awake !== last.awake) onChange(next);
+    const active = work.length + Math.max(0, Number(additionalWork()) || 0);
+    setAwake(preventSleep || (prefs.keepAwake && active > 0));
+    const attention = new Set(inboxItems.map(item => item.id));
+    for (const goal of state?.roomGoals || []) if (["awaiting-approval", "failed", "interrupted"].includes(goal.status)) attention.add("room-goal/" + goal.id);
+    for (const chat of state?.conversations || []) for (const message of chat.messages || [])
+      if (message.kind === "room-plan" && message.plan?.status === "proposed") attention.add("room-plan/" + message.plan.id);
+    const next = { active, awake: blockId !== null, attention: attention.size, preventSleep, keepAwake: prefs.keepAwake };
+    const changed = JSON.stringify(next) !== JSON.stringify(last);
     last = next;
+    if (changed) onChange(next);
     return { sent, ...next };
   }
 
   return {
     tick,
     status: () => ({ ...last, ...preferences(getState()) }),
-    dispose() { setAwake(false); },
+    setPreventSleep(on) {
+      if (typeof on !== "boolean") throw Error("Choose prevent sleep as on or off.");
+      if (disposed) return;
+      preventSleep = on;
+      tick();
+    },
+    dispose() { disposed = true; preventSleep = false; setAwake(false); last = { ...last, awake: false, preventSleep: false }; },
   };
 }
 

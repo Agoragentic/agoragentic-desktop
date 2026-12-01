@@ -93,6 +93,11 @@ api.onOpenChat = (listener) => {
   ipcRenderer.on("desk:open-chat", receive);
   return () => ipcRenderer.removeListener("desk:open-chat", receive);
 };
+api.onOpenConnections = (listener) => {
+  const receive = () => listener();
+  ipcRenderer.on("desk:open-connections", receive);
+  return () => ipcRenderer.removeListener("desk:open-connections", receive);
+};
 api.onAgentBrowser = (listener) => {
   const receive = (_event, st) => { if (st && typeof st === "object") listener(st); };
   ipcRenderer.on("desk:agent-browser", receive);
