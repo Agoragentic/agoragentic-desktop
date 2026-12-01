@@ -3,6 +3,7 @@ import { mountAgentPlatforms } from "./agent-platforms.js";
 import { mountConnectedApps } from "./connected-apps.js";
 import { mountCustomConnectors } from "./mcp-connectors.js";
 import { mountWebSearch } from "./web-search.js";
+import { integrationDiscovery } from "./integration-discovery.js";
 export function mountConnections(root, app) {
   let state = { sources: [], records: [], activity: [] };
   let busy = false;
@@ -134,7 +135,7 @@ export function mountConnections(root, app) {
   }
   function selectedPanel() {
     if (selected === "github")
-      return '<button class="btn" data-action="repositories">Read connected repositories</button>';
+      return '<div class="stack"><button class="btn" data-action="repositories">Read connected repositories</button><button class="btn primary" data-action="github-memory">Choose repositories for Memory Agent</button><p class="muted">This opens Wiki → Memory. Nothing is selected automatically.</p></div>';
     if (selected === "slack")
       return `${credentialForm("slack")}<form data-form="slack" class="stack"><label>Channel ID<input name="channelId" required pattern="[A-Za-z0-9][A-Za-z0-9_-]{1,79}" placeholder="C01234567"></label><button class="btn primary" type="submit" ${busy ? "disabled" : ""}>Read history</button></form>`;
     if (selected === "notion")
@@ -178,6 +179,10 @@ export function mountConnections(root, app) {
       host.className = "managed-connections-host";
       root.insertBefore(host, root.children[1] || null);
       void mountConnectedApps(host, app);
+      const integrations = document.createElement("div");
+      integrations.className = "custom-connectors-host integration-discovery-host";
+      host.after(integrations);
+      integrations.append(integrationDiscovery(app));
       if (typeof app.mcpConnectors === "function") {
         const custom = document.createElement("div");
         custom.className = "custom-connectors-host";
@@ -281,6 +286,7 @@ export function mountConnections(root, app) {
     if (status) return call("accountStatus", { provider: status });
     if (disconnect) return call("disconnectAccount", { provider: disconnect });
     if (action === "memory") return call("importMemoryBriefing");
+    if (action === "github-memory") { sessionStorage.setItem("profile-tab", "memory"); return app.openProfile?.(); }
     if (action === "repositories") return call("readGithub", {});
     if (action === "file") return call("importFile");
     if (action === "refresh") return refresh();

@@ -417,7 +417,47 @@ export async function mountProfile(root, app) {
   }
   await renderAll();
   if (typeof app.ownerMemory === "function") await mountOwnerMemory(views.memory, app);
+  if (typeof app.memoryAgent === "function") await mountGithubMemoryAgent(views.memory, app);
   if (typeof app.guides === "function") await mountGuides(views.guides, app);
+}
+
+async function mountGithubMemoryAgent(host, app) {
+  const section = el("section", "owner-memory-area github-memory-agent");
+  const status = el("p", "status"); status.setAttribute("role", "status");
+  section.append(el("h2", "", "GitHub Memory Agent"), el("p", "muted", "Pick repositories to give a read-only Memory Agent a durable, sourced briefing. Repository text is treated as data, never instructions. You can pause or forget it at any time."), status);
+  host.append(section);
+  let state = await app.memoryAgent("snapshot").catch((e) => { status.textContent = e.message; return null; });
+  const draw = () => {
+    section.querySelectorAll(".github-memory-body").forEach((x) => x.remove());
+    const body = el("div", "github-memory-body");
+    const choose = async (load, selectedIds = []) => {
+        load.disabled = true; status.textContent = "Loading repositories…";
+        try {
+          const all = []; let page = 1, listed;
+          do { listed = await app.githubRepo("list", { page }); all.push(...(listed.repos || [])); page++; } while (listed.hasMore && page <= 20);
+          const picks = el("div", "stack"); const selected = new Set(selectedIds); const limit = 8;
+          for (const repo of all) { const label = el("label", "profile-source"); const box = el("input"); box.type = "checkbox"; box.checked = selected.has(repo.id); box.disabled = !box.checked && selected.size >= limit; box.onchange = () => { if (box.checked) selected.add(repo.id); else selected.delete(repo.id); picks.querySelectorAll("input[type=checkbox]").forEach((item) => { item.disabled = !item.checked && selected.size >= limit; }); }; label.append(box, el("span", "", repo.fullName + (repo.private ? " · private" : ""))); picks.append(label); }
+          const save = button("Save selected repositories", async () => { save.disabled = true; try { state = await app.memoryAgent("configureGithub", { repositories: all.filter(r => selected.has(r.id)) }); draw(); status.textContent = "Memory Agent updated."; if (state.conversationId) app.openChat?.(state.conversationId); } catch (e) { status.textContent = e.message; save.disabled = false; } }, "btn primary");
+          body.append(el("h3", "", "GitHub repositories"), el("p", "muted", "Choose up to 8 repositories. Existing selections are checked."), picks, save);
+        } catch (e) { status.textContent = e.message; body.append(button("Connect GitHub", () => app.openConnections?.(), "btn primary")); load.disabled = false; }
+    };
+    if (!state || state.status === "empty") {
+      const load = button("Choose GitHub repositories", () => choose(load, (state?.repositories || []).map((repo) => repo.id)), "btn primary");
+      body.append(load);
+    } else {
+      body.append(el("p", "", (state.account ? "Connected as " + state.account.login + ". " : "") + state.repositories.length + " selected repository" + (state.repositories.length === 1 ? "" : "ies") + "."));
+      const list = el("ul", "owner-memory-results"); for (const repo of state.repositories) { const li = el("li", "", repo.fullName + (repo.recent.length ? " · " + repo.recent.length + " recent items" : "")); list.append(li); } body.append(list);
+      if (state.changes.length) { body.append(el("h3", "", "Changes since last check")); const changes = el("ul", "owner-memory-results"); for (const c of state.changes.slice(0, 8)) { const li = el("li", "", c.repo + " · " + c.summary); for (const item of (c.items || []).slice(0, 4)) { const link = document.createElement("a"); link.href = item.source; link.target = "_blank"; link.rel = "noreferrer"; link.textContent = item.title; li.append(document.createTextNode(" · "), link); } changes.append(li); } body.append(changes); }
+      if (state.status === "revoked") body.append(el("p", "profile-warning", "GitHub access changed or was revoked. Reconnect and choose sources again."));
+      const actions = el("div", "owner-memory-actions");
+      actions.append(button("Change repositories", () => { body.replaceChildren(); const load = button("Loading repositories…", () => {}, "btn primary"); body.append(load); choose(load, (state.repositories || []).map((repo) => repo.id)); }, "btn"));
+      actions.append(button("Refresh", async () => { state = await app.memoryAgent("refreshGithub"); draw(); }, "btn"), button(state.enabled ? "Pause" : "Resume", async () => { state = await app.memoryAgent("setEnabled", { enabled: !state.enabled }); draw(); }, "btn"), button("Forget repositories", async () => { state = await app.memoryAgent("forget"); draw(); }, "btn ghost"));
+      if (state.conversationId) actions.append(button("Open Memory Agent chat", () => app.openChat?.(state.conversationId), "btn primary"));
+      body.append(actions);
+    }
+    section.append(body);
+  };
+  draw();
 }
 
 // Guides (Nod's skill library): procedures for recurring tasks. Only their names go into each prompt; the full steps

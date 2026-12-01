@@ -31,6 +31,50 @@ function harness(initial, { focused = false } = {}) {
 }
 const base = { conversations: [{ id: "c1", title: "Release desk", messages: [] }], roomGoals: [], primeGoals: [] };
 
+test("manual sleep prevention is session-only and uses the same blocker as running work", () => {
+  const h = harness({ ...base, desktopAlerts: { keepAwake: false } });
+  h.p.tick();
+  h.p.setPreventSleep(true);
+  assert.equal(h.p.status().awake, true);
+  assert.equal(h.p.status().keepAwake, false);
+  assert.equal(h.blocker.started.size, 1);
+  h.p.setPreventSleep(true);
+  assert.equal(h.blocker.started.size, 1);
+  h.set(s => { s.desktopAlerts.keepAwake = true; s.primeGoals.push({ id: "running", status: "running" }); });
+  h.p.setPreventSleep(false);
+  assert.equal(h.p.status().awake, true);
+  h.p.dispose();
+  assert.equal(h.blocker.started.size, 0);
+  h.p.tick(); h.p.setPreventSleep(true);
+  assert.equal(h.blocker.started.size, 0);
+  const restarted = harness(base);
+  assert.equal(restarted.p.tick().awake, false);
+  assert.equal(restarted.p.status().preventSleep, false);
+});
+
+test("live chat activity keeps awake; old persisted chat records do not", () => {
+  let active = 1;
+  const blocker = fakeBlocker();
+  const p = createPresence({ getState: () => ({ ...base, conversations: [{ id: "old", inFlight: { text: "interrupted" } }] }),
+    additionalWork: () => active, blocker, showNotification() {} });
+  assert.equal(p.tick().active, 1);
+  assert.equal(blocker.started.size, 1);
+  active = 0;
+  assert.equal(p.tick().active, 0);
+  assert.equal(blocker.started.size, 0);
+});
+
+test("attention follows unreviewed work and pending approvals, not old completed goals", () => {
+  const h = harness({ ...base, roomGoals: [{ id: "old", status: "completed" }] });
+  assert.equal(h.p.tick().attention, 0);
+  h.setInbox([{ id: "receipt/1", version: "v1", title: "Result ready" }]);
+  assert.equal(h.p.tick().attention, 1);
+  h.setInbox([]);
+  assert.equal(h.p.tick().attention, 0);
+  h.set(s => s.roomGoals.push({ id: "pending", status: "awaiting-approval" }));
+  assert.equal(h.p.tick().attention, 1);
+});
+
 test("preferences default to on and accept saved booleans only", () => {
   assert.deepEqual(preferences({}), { notify: true, keepAwake: true });
   assert.deepEqual(preferences({ desktopAlerts: { notify: false, keepAwake: "yes" } }), { notify: false, keepAwake: true });
@@ -87,6 +131,17 @@ test("the PC stays awake only while work runs and the setting is on", () => {
   assert.ok(h.changes.length >= 3);
 });
 
+test("an enabled schedule between runs is idle, but an executing receipt is active", () => {
+  const h = harness({ ...base, autopilot: { running: true, current: null, receipts: [] } });
+  assert.equal(h.p.tick().active, 0);
+  assert.equal(h.p.status().awake, false);
+  h.set(s => { s.autopilot.current = "run"; s.autopilot.receipts.push({ id: "run", status: "running" }); });
+  assert.equal(h.p.tick().active, 1);
+  h.set(s => { s.autopilot.receipts[0].status = "completed"; });
+  assert.equal(h.p.tick().active, 0);
+  assert.equal(h.p.status().awake, false);
+});
+
 test("active work and alerts cover plans, delegated steps and code edits", () => {
   const state = {
     conversations: [{ id: "c", title: "Room", messages: [
@@ -96,7 +151,7 @@ test("active work and alerts cover plans, delegated steps and code edits", () =>
       { kind: "room-code-edit", codeEdit: { id: "e1", status: "testing" } },
       { kind: "room-code-edit", codeEdit: { id: "e2", status: "passed" } },
     ] }],
-    autopilot: { running: true },
+    autopilot: { running: true, current: "run", receipts: [{ id: "run", status: "running" }] },
   };
   assert.deepEqual(activeWork(state).map((w) => w.id), ["s1", "d1", "e1", "autopilot"]);
   assert.deepEqual(alerts(state).map((a) => a.id), ["room-plan/pp"]);

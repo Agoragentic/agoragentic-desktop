@@ -127,7 +127,7 @@ function createChat({
       .map((x) => x.id)
       .filter((x) => typeof x === "string" && x.length);
   }
-  return async function chat(action, input = {}) {
+  async function chat(action, input = {}) {
     if (action === "list") return list();
     if (action === "models") return models(input.endpoint);
     if (action === "get") return find(getState(), input.id);
@@ -265,12 +265,13 @@ function createChat({
         : message;
       // Model lanes: simple messages get an instant answer from the Talk model; the rest go on to the Work model below.
       let laneInfo = null;
+      const privateMemory = Boolean(agentCtx?.privateMemory);
       if (lanes?.enabled() && !conversation.roomId && !conversation.githubRepo && !conversation.agentInbox && !attached) {
         const decision = input.lane === "quick" || input.lane === "work" ? { lane: input.lane, reason: "you chose it", by: "you", ms: 0 } : await lanes.route(message);
         laneInfo = { lane: decision.lane, laneReason: decision.reason, routeMs: decision.ms };
         if (decision.lane === "quick") {
           const recent = [];
-          for (const entry of conversation.messages.slice(-8)) if (!entry.privateWork && entry.content) recent.push({ role: entry.role, content: String(entry.content).slice(0, 1500) });
+          for (const entry of conversation.messages.slice(-8)) if (!entry.privateWork && (!entry.privateMemory || !hosted && privateMemory) && entry.content) recent.push({ role: entry.role, content: String(entry.content).slice(0, 1500) });
           const system = (agentCtx ? agentCtx.system + "\n" : "") + "You are the assistant in Agoragentic Desktop, answering quickly. Be brief and friendly. If the request needs careful work, tools or the user's data, say so in one line and suggest the user press Go deeper.";
           let quick;
           try { quick = await lanes.quickReply([{ role: "system", content: system }, ...recent, { role: "user", content: message }]); }
@@ -282,9 +283,9 @@ function createChat({
               const dest = find(next, input.id);
               if (!dest.messages.length) dest.title = message.slice(0, 62);
               dest.updated = new Date().toISOString();
-              dest.messages.push({ role: "user", content: message, created: dest.updated },
+              dest.messages.push({ role: "user", content: message, created: dest.updated, ...(privateMemory ? { privateMemory: true } : {}) },
                 { role: "assistant", content: quick.text, created: dest.updated, model: quick.model, lane: "quick", laneReason: decision.reason, laneMs: decision.ms + quick.ms,
-                  ...(agentCtx ? { agentId: agentCtx.agent.id, agentName: agentCtx.agent.name } : {}) });
+                  ...(agentCtx ? { agentId: agentCtx.agent.id, agentName: agentCtx.agent.name } : {}), ...(privateMemory ? { privateMemory: true } : {}) });
               return dest;
             });
           }
@@ -315,7 +316,7 @@ function createChat({
       const history=conversation.messages;
       for(let index=history.length-1;index>=0;index--){
         const entry=history[index];
-        if(entry.privateWork)continue;
+        if(entry.privateWork || (entry.privateMemory && !(privateMemory && !hosted)))continue;
         if(hosted && (entry.source || entry.profileUsed || entry.tool || entry.toolReceipts?.length ||
             (entry.role==="assistant" && history[index-1]?.source)))continue;
         budget -= entry.content.length;
@@ -415,11 +416,12 @@ function createChat({
             role: "user",
             content: message,
             created: dest.updated,
+            ...(privateMemory ? { privateMemory: true } : {}),
             ...(attached
               ? { source: { title: attached.title, source: attached.source } }
               : {}),
           },
-            { role: "assistant", content: reply.trim(), created: dest.updated, ...(laneInfo ? { lane: "work", laneReason: laneInfo.laneReason } : {}), ...(agentCtx ? { agentId: agentCtx.agent.id, agentName: agentCtx.agent.name } : {}), ...(surface ? { generatedSurface: surface } : {}), model: usedBackup?usedBackup.model:config.model, ...(usedBackup?{backupFor:usedBackup.reason}:{}), ...(toolReceipts.length?{toolReceipts}:{}), ...(tool?{tool:tool.name,sources:tool.sources||[]}:{}), ...(tool?.name === "prime.goal" && tool.result?.id ? { goalId: tool.result.id, goalStatus: tool.result.status } : {}), ...(localProfile?{profileUsed:true}:{}), ...(guide.guide?{guideUsed:{name:guide.guide.name,version:guide.guide.version}}:{}), ...((usePi||usePrime)&&!tool?{runtime:usePrime?"prime":"pi",tools:piTools}:{}) },
+            { role: "assistant", content: reply.trim(), created: dest.updated, ...(laneInfo ? { lane: "work", laneReason: laneInfo.laneReason } : {}), ...(agentCtx ? { agentId: agentCtx.agent.id, agentName: agentCtx.agent.name } : {}), ...(agentCtx?.privateMemory ? { privateMemory: true } : {}), ...(surface ? { generatedSurface: surface } : {}), model: usedBackup?usedBackup.model:config.model, ...(usedBackup?{backupFor:usedBackup.reason}:{}), ...(toolReceipts.length?{toolReceipts}:{}), ...(tool?{tool:tool.name,sources:tool.sources||[]}:{}), ...(tool?.name === "prime.goal" && tool.result?.id ? { goalId: tool.result.id, goalStatus: tool.result.status } : {}), ...(localProfile?{profileUsed:true}:{}), ...(guide.guide?{guideUsed:{name:guide.guide.name,version:guide.guide.version}}:{}), ...((usePi||usePrime)&&!tool?{runtime:usePrime?"prime":"pi",tools:piTools}:{}) },
         );
         return dest;
       });
@@ -427,6 +429,9 @@ function createChat({
       busy.delete(input.id);
       updateState((next) => { const c = next.conversations?.find((x) => x.id === input.id); if (c) delete c.inFlight; });
     }
-  };
+  }
+  // Live activity only: persisted inFlight records can survive an interrupted process.
+  chat.activeCount = () => busy.size;
+  return chat;
 }
 module.exports = { createChat, normalizeEndpoint, query, localPresentation, REACTIONS, messageFingerprint };

@@ -3,7 +3,7 @@ const test = require("node:test");
 const assert = require("node:assert/strict");
 const { createPersonalAgents } = require("../src/personal-agents.cjs");
 
-function harness({ runner = null, at = "2026-11-29T10:00:00" } = {}) {
+function harness({ runner = null, memoryAgentContext = () => "", at = "2026-11-29T10:00:00" } = {}) {
   let clock = new Date(at);
   let s = { conversations: [], mcpConnectors: { servers: [{ id: "srv", name: "Tracker", tools: [] }] }, roomGoals: [] };
   const sent = [], notes = [];
@@ -14,10 +14,26 @@ function harness({ runner = null, at = "2026-11-29T10:00:00" } = {}) {
     send: async (id, text) => { sent.push([id, text]); },
     notify: (n) => notes.push(n),
     mcpTools: (ids, who) => ids.map((id) => ({ wire: "mcp_" + id, serverId: id, who })),
+    memoryAgentContext,
     now: () => clock,
   });
   return { pa, sent, notes, state: () => s, set: (fn) => fn(s), at: (v) => { clock = new Date(v); } };
 }
+
+test("GitHub Memory Agent context is host-bound, scoped and excluded from hosted agents", async () => {
+  let bound = null;
+  const h = harness({ memoryAgentContext: ({ agent, conversation }) => bound && bound.agentId === agent.id && bound.conversationId === conversation.id ? "fixture/repo:\n- Issue title · https://github.com/fixture/repo/issues/7\n- PR title · https://github.com/fixture/repo/pull/8" : "" });
+  const agent = await h.pa.rpc("save", { name: "GitHub Memory Agent" });
+  bound = { agentId: agent.id, conversationId: agent.conversationId };
+  const local = h.pa.context({ id: agent.conversationId, agentId: agent.id });
+  assert.match(local.system, /Issue title · https:\/\/github\.com\/fixture\/repo\/issues\/7/);
+  assert.match(local.system, /PR title · https:\/\/github\.com\/fixture\/repo\/pull\/8/);
+  assert.equal(local.privateMemory, true, "scoped GitHub memory is private to the local agent turn");
+  assert.doesNotMatch(h.pa.context({ id: agent.conversationId, agentId: agent.id }, { hosted: true }).system, /fixture\/repo/);
+  assert.equal(h.pa.context({ id: agent.conversationId, agentId: "other-agent" }), null);
+  bound = null;
+  assert.doesNotMatch(h.pa.context({ id: agent.conversationId, agentId: agent.id }).system, /fixture\/repo/);
+});
 
 test("Prime always exists and can't be removed; new agents get their own conversation", async () => {
   const h = harness();

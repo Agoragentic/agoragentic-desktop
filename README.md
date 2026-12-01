@@ -5,13 +5,13 @@
 **[Download for Windows or Apple Silicon](https://agoragentic.com/desktop/)** · [Release notes](https://github.com/Agoragentic/agoragentic-desktop/releases) · [First run](#first-run) · [Build from source](#build-from-source)
 
 <picture>
-  <source media="(max-width: 600px)" srcset="assets/readme/tour/hero-mobile.webp">
-  <img src="assets/readme/tour/hero.webp" width="960" alt="Agoragentic Desktop for Windows and Apple Silicon. A scarlet macaw agent in folded-paper artwork sits beside the introduction to local agent rooms.">
+  <source media="(max-width: 600px)" srcset="assets/readme/studio/hero-mobile.webp">
+  <img src="assets/readme/studio/hero.webp" width="960" alt="Agoragentic Desktop for Windows and Apple Silicon. A scarlet macaw agent in folded-paper artwork sits beside the introduction to local agent rooms.">
 </picture>
 
 <picture>
-  <source media="(max-width: 600px)" srcset="assets/readme/tour/room-mobile.webp">
-  <img src="assets/readme/tour/room.webp" width="960" alt="Light-mode release room. Scout flags a missing test owner, Editor offers to draft the handoff, and Checker will compare the checklist with the installer receipt.">
+  <source media="(max-width: 600px)" srcset="assets/readme/studio/room-mobile.webp">
+  <img src="assets/readme/studio/room.webp" width="960" alt="Light-mode release room. Scout flags a missing test owner, Editor offers to draft the handoff, and Checker will compare the checklist with the installer receipt.">
 </picture>
 
 *The same room in Desktop’s light appearance. Choose **Settings → Desktop → Appearance** to use Light, Dark or Match system. The conversation shown here uses fictional release data.*
@@ -21,8 +21,8 @@
 On the welcome screen, choose **Set up a local model**. Expand **Customize**, choose **Use included offline starter** and start a chat. The installer includes the Prime Agent runner, llama.cpp and a small Qwen model. You can try a complete local conversation without an API key, a provider account or a separate model download. Inference on your own hardware has no per-token provider fee. Between jobs, Desktop can unload its models to give GPU memory and RAM back to other apps. [Idle model settings](#give-gpu-memory-back-between-jobs)
 
 <picture>
-  <source media="(max-width: 600px)" srcset="assets/readme/tour/local-mobile.webp">
-  <img src="assets/readme/tour/local.webp" width="960" alt="A local room agent passes its step to Prime Agent and llama.cpp. The conversation and receipts stay in the workspace on disk.">
+  <source media="(max-width: 600px)" srcset="assets/readme/studio/local-mobile.webp">
+  <img src="assets/readme/studio/local.webp" width="960" alt="A local room agent passes its step to Prime Agent and llama.cpp. The conversation and receipts stay in the workspace on disk.">
 </picture>
 
 **Try it with no connected accounts.** Ask *“Create an interactive estimate for 4 reviews at 15 minutes each, with 10 minutes of setup.”* Change the quantity in the reply from four to five. This walkthrough ran through the local Prime runtime and bundled model on Windows. [See the calculator](#talk-type-or-work-directly-in-the-answer)
@@ -35,10 +35,10 @@ For a larger local model, let setup inspect the GPU, RAM and storage, choose the
 
 ## First run
 
-| Download | What to expect in the 0.19.1 preview |
+| Download | What to expect when installing |
 | --- | --- |
 | [Windows x64](https://agoragentic.com/desktop/) | Open Setup and choose an installation folder. You can put the app and its models on different drives. The installer is unsigned and Windows may show a SmartScreen warning. |
-| [Apple Silicon · macOS 13.3 or later](https://agoragentic.com/desktop/) | Open the disk image and drag Desktop into Applications. The preview is ad-hoc signed and unnotarized. Gatekeeper may prevent it from opening. |
+| [Apple Silicon · macOS 13.3 or later](https://agoragentic.com/desktop/) | Open the disk image and drag Desktop into Applications. The stable Mac app and disk image are signed with Developer ID and notarized by Apple. |
 
 1. **Choose a model.** Quick setup inspects your hardware and offers a local download. Choose a storage folder, download the recommendation and let Desktop test a response. The included starter lets you try chat first.
 2. **Choose what to share.** Start with one repository, file or note. You can add accounts, sources and profile learning later.
@@ -49,8 +49,8 @@ For a larger local model, let setup inspect the GPU, RAM and storage, choose the
 Quick setup checks available RAM, usable GPU memory and free disk space. You can search Hugging Face for a compatible GGUF, inspect model details and choose a different drive. Desktop verifies the downloaded file and separately tests whether the runtime can produce an answer. Windows supports Vulkan and CPU inference. Apple Silicon uses Metal and unified memory.
 
 <picture>
-  <source media="(max-width: 600px)" srcset="assets/readme/tour/models-mobile.webp">
-  <img src="assets/readme/tour/models.webp" width="960" alt="Example local model selection. Search Hugging Face, choose a quantization and drive, then test a response. Qwen3 8B Q4_K_M is 4.68 GiB.">
+  <source media="(max-width: 600px)" srcset="assets/readme/studio/models-mobile.webp">
+  <img src="assets/readme/studio/models.webp" width="960" alt="Example local model selection. Search Hugging Face, choose a quantization and drive, then test a response. Qwen3 8B Q4_K_M is 4.68 GiB.">
 </picture>
 
 <details><summary>What fits on my GPU?</summary>
@@ -77,7 +77,7 @@ Under **Settings → Models → Keep local models loaded after last use**, choos
 
 **Settings → Desktop → Power saving** defaults to **Smart**. When the window is hidden or minimized, or the computer is on battery, the periodic check uses a one-minute idle threshold. Locking the screen or putting the computer to sleep triggers an immediate check for models last used at least 30 seconds ago. Choosing **Always** disables periodic unloading. Smart power saving can still unload an idle model at lock or sleep.
 
-On battery, background memory and profile learning and inbox triage wait for the charger. Your chats, agent work and scheduled jobs can still run. [Engine lifecycle](src/engine.cjs) · [Desktop power controls](src/main.cjs)
+In Smart mode, optional memory learning pauses while the workspace is hidden or minimized. On battery, background memory and profile learning and inbox triage wait for the charger. Scheduled jobs can still run. Before stopping a local engine, Desktop checks that its inference slots are idle. [Engine lifecycle](src/engine.cjs) · [Desktop power controls](src/main.cjs)
 
 [View the power-saving controls in Desktop](assets/readme/power-saving-light.webp)
 
@@ -93,8 +93,8 @@ On battery, background memory and profile learning and inbox triage wait for the
 | **An API or model server** | Select **Custom OpenAI-compatible API**. Enter the model identifier, the full chat completions URL and a key if required. Save the provider. | The server you choose handles inference. A loopback server runs on this computer. Hosted APIs may charge for usage. |
 
 <picture>
-  <source media="(prefers-reduced-motion: reduce)" srcset="assets/readme/tour/provider-still.webp">
-  <img src="assets/readme/tour/provider.gif" width="818" alt="Quick setup switches from Codex CLI to Claude Code and then enters a model ID and localhost completion URL for a custom API.">
+  <source media="(prefers-reduced-motion: reduce)" srcset="assets/readme/studio/provider-still.webp">
+  <img src="assets/readme/studio/provider.gif" width="960" alt="Quick setup switches from Codex CLI to Claude Code and then enters a model ID and localhost completion URL for a custom API.">
 </picture>
 
 <details><summary>See the complete API setup form</summary>
@@ -115,15 +115,15 @@ The **model picker in chat** also lists installed subscription runtimes, sign-in
 *“Find the release blockers, identify who can resolve each one and draft the handoff.”* Give one agent responsibility for evidence and another for the handoff. The plan names an owner and destination for each step. Change the assignments or order in chat and approve the revision you want to run. **Room activity** shows who is working, what is queued and which decisions need you.
 
 <picture>
-  <source media="(prefers-reduced-motion: reduce)" srcset="assets/readme/tour/mention-still.webp">
-  <img src="assets/readme/tour/mention.gif" width="900" alt="Typing @Sc opens the room’s agent picker. Selecting Scout addresses a draft asking for a review of the rollback receipt.">
+  <source media="(prefers-reduced-motion: reduce)" srcset="assets/readme/studio/mention-still.webp">
+  <img src="assets/readme/studio/mention.gif" width="960" alt="Typing @Sc opens the agent picker, then a draft addresses Scout to review the release notes. Nothing is sent in this demonstration.">
 </picture>
 
-Drop or paste a file into the room, inspect its preview and retry a failed attachment. Type **@** to address a room member or invoke a saved skill. For a shared plan, open **Receipts** to see when it was proposed, approved and completed. Returning after a restart takes you back to the same record. The room and profile images in this tour use fictional project data.
+Drop or paste a file into the room, inspect its preview and retry a failed attachment. Type **@** to address a room member or invoke a saved skill. For a shared plan, open **Receipts** to see when it was proposed, approved and completed. Returning after a restart takes you back to the same record. The room, plan, profile and estimate demonstrations use fictional sample data. The controls shown are captured from Desktop; the plan is edited but never approved or executed. [How this media is made](scripts/media/README.md)
 
 <picture>
-  <source media="(prefers-reduced-motion: reduce)" srcset="assets/readme/tour/plan-still.webp">
-  <img src="assets/readme/tour/plan.gif" width="868" alt="Scout and Editor own two local steps. Opening Read full instructions reveals the exact work each agent will do before approval.">
+  <source media="(prefers-reduced-motion: reduce)" srcset="assets/readme/studio/plan-still.webp">
+  <img src="assets/readme/studio/plan.gif" width="960" alt="Review two local steps, reassign the second step from Editor to Checker, then save revision 2. The edited plan still waits for approval.">
 </picture>
 
 <details><summary>See the room members and a completed plan receipt</summary>
@@ -149,35 +149,41 @@ A repo conversation starts from a baseline. **What changed?** compares newer obs
 **Preview action** shows the account, destination and content together. An edit requires a new preview. Desktop saves the provider’s receipt in chat. If delivery was interrupted and the provider’s outcome is unknown, the card says **Delivery unconfirmed** so you can inspect the destination before another send.
 
 <picture>
-  <source media="(max-width: 600px)" srcset="assets/readme/tour/sources-mobile.webp">
-  <img src="assets/readme/tour/sources.webp" width="960" alt="Choose a GitHub repository, Gmail thread or Notion page. Each source supports a specific review and approval in the room.">
+  <source media="(max-width: 600px)" srcset="assets/readme/studio/sources-mobile.webp">
+  <img src="assets/readme/studio/sources.webp" width="960" alt="Choose a GitHub repository, Gmail thread or Notion page. Each source supports a specific review and approval in the room.">
 </picture>
 
-The picker above shows an unconnected Notion account. GitHub can use a signed-in CLI. Google sign-in requires a configured Desktop OAuth client or a supported managed connection. Notion’s hosted sign-in supports reading, and appends need an integration with insert permission. The connector picker also lists other services with different read and action support. [Connection guide](docs/CONNECTORS.md)
+GitHub can use a signed-in CLI. Google sign-in requires a configured Desktop OAuth client or a supported managed connection. Notion’s hosted sign-in supports reading, and appends need an integration with insert permission. The connector picker also lists other services with different read and action support. [Connection guide](docs/CONNECTORS.md)
+
+In **Connectors → Integration directory**, search the 112 entries in the bundled Agoragentic catalog. Each guide opens at the Git revision included with your copy. Risk Fork, Micro ECF, Harness Core and the Premortem Golden Loop also have local controls you can open directly. Agents can look up the same guides with `/integrations`.
 
 ## See what your agent remembers
+
+After connecting GitHub, open **Choose repositories for Memory Agent** and select up to eight repositories. The agent opens its own chat with a briefing that links to individual issues and pull requests. While Desktop is open it checks for changes every 15 minutes. You can pause it, change the selection or forget the saved repository briefings in **Wiki → Memory**.
 
 Give the profile builder permission to learn from the sources you pick. It can use a note, a file, a link or a connected account with its own access grant. Inspect a learned fact and its evidence, correct the wording or forget it. The Library keeps notes, room pages and meeting notes available for later work. This is useful when a different agent takes over and needs the same project context.
 
 <picture>
-  <source media="(max-width: 600px)" srcset="assets/readme/tour/profile-mobile.webp">
-  <img src="assets/readme/tour/profile.webp" width="960" alt="Desktop’s light-mode profile shows Alex’s launch role and preference for concise, evidence-linked handoffs. Learned facts can be inspected, corrected or forgotten.">
+  <source media="(max-width: 600px)" srcset="assets/readme/studio/profile-mobile.webp">
+  <img src="assets/readme/studio/profile.webp" width="960" alt="Desktop’s light-mode profile shows Alex’s launch role and preference for concise, evidence-linked handoffs. Learned facts can be inspected, corrected or forgotten.">
 </picture>
 
 ## Review code before it runs
 
 Pick a trusted repository, an existing source file, a room agent and a test. The agent proposes an exact diff. Edit the proposed file in chat, then approve the revision and test command together. The receipt records the applied file hash, the hash read after the test, exit status and output. The card survives a restart. A failing test leaves the edit on disk for inspection.
 
+Code proposals use local inference by default. For a room member configured with Codex or Claude Code, you can explicitly send the objective and selected source excerpt to that provider for a proposal. Desktop shows the diff and asks for approval before changing the file.
+
 <picture>
-  <source media="(max-width: 600px)" srcset="assets/readme/tour/code-mobile.webp">
-  <img src="assets/readme/tour/code.webp" width="960" alt="A reviewed answer.js diff changes 1 to 3. Its edit receipt records passing tests and matching file hashes.">
+  <source media="(max-width: 600px)" srcset="assets/readme/studio/code-mobile.webp">
+  <img src="assets/readme/studio/code.webp" width="960" alt="A reviewed answer.js diff changes 1 to 3. Its edit receipt records passing tests and matching file hashes.">
 </picture>
 
 <details><summary>See the receipt from the sample edit</summary>
 
 <picture>
-  <source media="(max-width: 600px)" srcset="assets/readme/tour/receipt-mobile.webp">
-  <img src="assets/readme/tour/receipt.webp" width="960" alt="Detail from the edit receipt in Desktop. It records the file, hash before and after, observed hash, approved revision and test exit code zero.">
+  <source media="(max-width: 600px)" srcset="assets/readme/studio/receipt-mobile.webp">
+  <img src="assets/readme/studio/receipt.webp" width="960" alt="Detail from the edit receipt in Desktop. It records the file, hash before and after, observed hash, approved revision and test exit code zero.">
 </picture>
 
 The test runs with your local account permissions. If Desktop closes mid-operation, reopen the card to reconcile the file and test result before trying again. [Repository edit tests](tests/room-code-edit.test.cjs)
@@ -193,19 +199,19 @@ Save a successful room goal as a skill. Choose a schedule or watch a selected so
 The **Improvement lab** also lets you test a local chat instruction on examples you choose. In this example, the desired change is a handoff that names an owner and next action. You can inspect the output before adopting the revision.
 
 <picture>
-  <source media="(max-width: 600px)" srcset="assets/readme/tour/lab-mobile.webp">
-  <img src="assets/readme/tour/lab.webp" width="960" alt="A light-mode lab capture compares a handoff instruction against an example request and a required owner field.">
+  <source media="(max-width: 600px)" srcset="assets/readme/studio/lab-mobile.webp">
+  <img src="assets/readme/studio/lab.webp" width="960" alt="A light-mode lab capture compares a handoff instruction against an example request and a required owner field.">
 </picture>
 
 ## Talk, type or work directly in the answer
 
 Dictate into the message composer, then edit the transcript before sending. In Meetings you can record a session and use its notes later. Local speech setup and hosted transcription are separate choices. On a Mac, choose a local speech model under **Settings → Voice** and grant microphone access. [Mac voice setup](docs/MAC.md)
 
-A reply can also contain an interactive table, comparison chart or calculator. In this local Prime session, four 15-minute reviews plus 10 minutes of setup came to **70 minutes**. Changing the quantity to five updated the same card to **85 minutes**.
+A reply can also contain an interactive table, comparison chart or calculator. In this sample, four 15-minute reviews plus 10 minutes of setup come to **70 minutes**. Changing the quantity to five updates the same card to **85 minutes**.
 
 <picture>
-  <source media="(prefers-reduced-motion: reduce)" srcset="assets/readme/tour/estimate-still.webp">
-  <img src="assets/readme/tour/estimate.gif" width="900" alt="A generated estimate changes from four reviews and 70 minutes to five reviews and 85 minutes when the quantity changes.">
+  <source media="(prefers-reduced-motion: reduce)" srcset="assets/readme/studio/estimate-still.webp">
+  <img src="assets/readme/studio/estimate.gif" width="960" alt="A sample estimate in Desktop’s interactive answer changes from four reviews and 70 minutes to five reviews and 85 minutes when the quantity changes.">
 </picture>
 
 ## Inside the Agoragentic workspace
@@ -219,13 +225,13 @@ A reply can also contain an interactive table, comparison chart or calculator. I
 | **Connections → Tailscale** | Pair a specific room with a worker and choose whether scheduled skills may request that peer. Jobs and results can survive a restart. |
 
 <picture>
-  <source media="(max-width: 600px)" srcset="assets/readme/tour/checks-mobile.webp">
-  <img src="assets/readme/tour/checks.webp" width="960" alt="Four local project checks cover Micro ECF, Harness evidence, Risk Fork and a release-readiness premortem.">
+  <source media="(max-width: 600px)" srcset="assets/readme/studio/checks-mobile.webp">
+  <img src="assets/readme/studio/checks.webp" width="960" alt="Four local project checks cover Micro ECF, Harness evidence, Risk Fork and a release-readiness premortem.">
 </picture>
 
 ## Updates and troubleshooting
 
-- **Already on 0.18.1?** Install this preview manually once. Compatible builds check the stable channel under **Settings → About**, verify the signed manifest and package checksum, and offer to restart after active work finishes. Preview builds are distributed separately from stable updates.
+- **Already on 0.18.1?** Install the current release manually once. Compatible builds check the stable channel under **Settings → About**, verify the signed manifest and package checksum, and offer to restart after active work finishes. Preview builds are distributed separately from stable updates.
 - **Model download succeeded but chat failed?** Check the response test in Models. A completed download establishes file integrity. The model architecture and chat template still need to work with the selected runtime. The included starter is available in Quick setup.
 - **A source is visible but sending is unavailable?** Check the signed-in account, selected source and write permission. A read connection can still support a brief or a local draft. [Connector setup](docs/CONNECTORS.md)
 - **Need help or want a feature?** Include the Desktop version, platform and the step where the result differed from what you expected. [GitHub Issues](https://github.com/Agoragentic/agoragentic-desktop/issues)

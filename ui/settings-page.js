@@ -83,6 +83,7 @@ export function describeUpdate(u) {
   switch (u?.kind) {
     case "unconfigured": return "Automatic updates start once an update feed is set below.";
     case "checking": return "Checking for updates…";
+    case "no-release": return "No stable update available.";
     case "current": return "You have the latest version.";
     case "downloading": return "Downloading version " + u.version + "…";
     case "ready": return "Version " + u.version + " is downloaded and verified. Restart to install it.";

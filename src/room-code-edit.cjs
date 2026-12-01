@@ -15,7 +15,8 @@ const maxText = 64 * 1024;
 function valid(action, p) {
   if (!Object.hasOwn(routes, action) || !p || typeof p !== "object" || Array.isArray(p))
     throw Error("Unknown code edit request.");
-  const fields = routes[action];
+  const fields = action === "start" && Object.hasOwn(p, "subscriptionRuntime")
+    ? [...routes.start, "subscriptionRuntime"] : routes[action];
   if (Object.keys(p).length !== fields.length || fields.some(k => !Object.hasOwn(p, k)))
     throw Error("Invalid code edit request.");
   for (const key of fields) {
@@ -39,6 +40,10 @@ function project(state, id) {
   const p = state.workspace?.projects?.find(item => item.id === id);
   if (!p) throw Error("Choose an imported repository.");
   return p;
+}
+function codingRuntime(member) {
+  const model = member.model;
+  return model?.provider === "subscription" && ["codex", "claude"].includes(model.runtime) ? model.runtime : null;
 }
 function locate(state, c, id) {
   return inRoom(state, c).chat.messages.find(m => m.kind === "room-code-edit" && m.codeEdit.id === id)?.codeEdit;
@@ -126,7 +131,7 @@ function createRoomCodeEdits({ getState, updateState, runner, notify = () => {},
     active.set(t.id, controller);
     try {
       const signal = AbortSignal.any([controller.signal, AbortSignal.timeout(120000)]);
-      const model = await runner(signal);
+      const model = await runner(signal, t.subscriptionRuntime ? member.model : null);
       signal.throwIfAborted();
       const excerpt = t.before.slice(0, 6800);
       const answer = await model.complete([
@@ -152,10 +157,12 @@ function createRoomCodeEdits({ getState, updateState, runner, notify = () => {},
     const s = getState(), { chat, room, members } = inRoom(s, p.conversationId);
     const member = members.find(a => a.id === p.agentId);
     if (!member) throw Error("Choose an agent who belongs to this room.");
+    if (p.subscriptionRuntime && p.subscriptionRuntime !== codingRuntime(member))
+      throw Error("The agent's coding runtime changed. Reopen the edit to choose where to send the source.");
     if (!/^[a-z0-9-]{16,80}$/i.test(p.requestId)) throw Error("Invalid request identity.");
     const previous = rows(s).find(t => t.requestId === p.requestId);
     if (previous) {
-      if (["conversationId", "projectId", "source", "test", "agentId", "objective"].some(k => previous[k] !== p[k]))
+      if (["conversationId", "projectId", "source", "test", "agentId", "objective", "subscriptionRuntime"].some(k => previous[k] !== p[k]))
         throw Error("This request identity already belongs to a different edit.");
       return { id: previous.id, conversationId: chat.id };
     }
@@ -169,6 +176,7 @@ function createRoomCodeEdits({ getState, updateState, runner, notify = () => {},
       roomId: room.id, conversationId: chat.id, projectId: selected.id, projectName: selected.name,
       root: root.dir, rootIdentity: root.identity, checkout:root.checkout, agentId: member.id, agentName: member.name, objective: p.objective,
       source: p.source, before: source.text, beforeSha256: source.sha256, test: p.test, testSha256: test.sha256,
+      ...(p.subscriptionRuntime ? { subscriptionRuntime: p.subscriptionRuntime } : {}),
       command: io.testCommand(p.test,test.text) };
     transition(task, "drafting", "The room agent is drafting a change.", now);
     updateState(state => {
@@ -263,7 +271,9 @@ function createRoomCodeEdits({ getState, updateState, runner, notify = () => {},
   async function rpc(action, p) {
     valid(action, p);
     const state = getState(), context = inRoom(state, p.conversationId);
-    if (action === "files") return { ...io.listFiles(project(state, p.projectId)), members: context.members.map(({id,name}) => ({id,name})) };
+    if (action === "files") return { ...io.listFiles(project(state, p.projectId)), members: context.members.map(member => ({
+      id: member.id, name: member.name, codingRuntime: codingRuntime(member)
+    })) };
     if (action === "start") return start(p);
     const t = locate(state, p.conversationId, p.id);
     if (!t || t.revision !== p.revision) throw Error("This edit changed. Review the current revision.");

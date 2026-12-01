@@ -30,11 +30,11 @@ function fixture(t, options = {}) {
     s.conversations = [{id:"c",roomId:"r",messages:[]},{id:"else",messages:[]}];
   });
   const factory = (s = store) => createRoomCodeEdits({...s, io:options.io || io, now:options.now || Date.now,
-    notify:() => events.emit("change"), runner:async () => ({model:"fixture",runtime:"Prime Agent",
+    notify:() => events.emit("change"), runner:options.runner || (async () => ({model:"fixture",runtime:"Prime Agent",
       complete:async messages => {
         assert.equal(JSON.parse(messages[1].content).agent,"Vera");
         return JSON.stringify({find:"1",replace:"2"});
-      }})});
+      }}))});
   const engine = factory(), get = () => store.getState().conversations[0].messages.at(-1)?.codeEdit;
   const wait = async pred => {
     while (!pred(get())) await once(events,"change",{signal:AbortSignal.timeout(7000)});
@@ -45,6 +45,27 @@ function fixture(t, options = {}) {
   const action = (task, op, fields = {}) => engine.rpc(op,{conversationId:"c",id:task.id,revision:task.revision,...fields});
   return { root, repo, profile, write, store, factory, engine, wait, start, action, get };
 }
+
+test("the selected subscription drafts a diff only after explicit source sharing", async t => {
+  const selected = {provider:"subscription", runtime:"claude", model:"sonnet"};
+  const calls = [];
+  const f = fixture(t, {runner:async (_signal, model) => {
+    calls.push(model);
+    return {runtime:model?.runtime || "local", model:model?.model || "starter",
+      complete:async () => JSON.stringify({find:"1",replace:"2"})};
+  }});
+  f.store.updateState(s => { s.workspace.agents[0].model = selected; });
+  const p = {conversationId:"c",projectId:"p",agentId:"agent",source:"answer.js",
+    test:"answer.test.cjs",objective:"Change the answer",requestId:randomUUID()};
+  await assert.rejects(f.engine.rpc("start",{...p,subscriptionRuntime:"codex"}),/runtime changed/);
+  await f.engine.rpc("start",p);
+  await f.wait(x=>x?.status==="awaiting-approval");
+  assert.equal(calls[0],null);
+  await f.engine.rpc("start",{...p,requestId:randomUUID(),subscriptionRuntime:"claude"});
+  const draft = await f.wait(x=>x?.status==="awaiting-approval" && x.runtime==="claude");
+  assert.deepEqual(calls[1],selected);
+  assert.equal(draft.before,fs.readFileSync(path.join(f.repo,"answer.js"),"utf8"));
+});
 
 test("room edit requires current room member, explicit current revision, and exact source and test", async t => {
   const f = fixture(t);

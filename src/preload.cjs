@@ -44,6 +44,7 @@ for (const name of [
   "trust",
   "usage",
   "ownerMemory",
+  "memoryAgent",
   "guides",
   "schedules",
   "agentBrowser",
@@ -91,6 +92,11 @@ api.onOpenChat = (listener) => {
   const receive = (_event, id) => { if (typeof id === "string") listener(id); };
   ipcRenderer.on("desk:open-chat", receive);
   return () => ipcRenderer.removeListener("desk:open-chat", receive);
+};
+api.onOpenConnections = (listener) => {
+  const receive = () => listener();
+  ipcRenderer.on("desk:open-connections", receive);
+  return () => ipcRenderer.removeListener("desk:open-connections", receive);
 };
 api.onAgentBrowser = (listener) => {
   const receive = (_event, st) => { if (st && typeof st === "object") listener(st); };

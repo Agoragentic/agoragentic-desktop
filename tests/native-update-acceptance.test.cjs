@@ -10,6 +10,7 @@ const workflow = fs.readFileSync(path.join(root, ".github", "workflows", "deskto
 test("native update acceptance uses signed feed IPC and isolated profile", () => {
   assert.match(script, /window\.workspace\.settings\("checkUpdates"\)/);
   assert.match(script, /never exposed its signed default feed/);
+  assert.doesNotMatch(script, /window\.workspace\.settings\("setUpdates"/, "A default-feed upgrade must preserve the installed user's settings");
   assert.match(script, /window\.workspace\.settings\("restartToUpdate"\)/);
   assert.match(script, /AGORAGENTIC_DESKTOP_DATA/);
   assert.match(script, /codesign/);
