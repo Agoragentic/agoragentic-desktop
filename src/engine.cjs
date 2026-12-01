@@ -167,9 +167,15 @@ function createEngine(resources, { platform = process.platform, arch = process.a
     }
   }
   let lastUsed = 0;
+  function touch() {
+    lastUsed = Date.now();
+    // Invalidate a slot check across every use, even if its response arrives
+    // after another idle interval has elapsed.
+    generation++;
+  }
   return {
     // Marks the model as in use; unloadIfIdle frees it after a quiet period.
-    touch() { lastUsed = Date.now(); },
+    touch,
     // Frees the model (its GPU or system memory) when nothing has used it for `ms`. The next use loads it again.
     unloadIfIdle(ms) {
       const age = Date.now() - lastUsed;
@@ -201,7 +207,7 @@ function createEngine(resources, { platform = process.platform, arch = process.a
       return child && !closing ? connected : null;
     },
     connect(selection = {}) {
-      lastUsed = Date.now();
+      touch();
       const key = JSON.stringify([
         selection.modelPath || "",
         selection.modelId || "",

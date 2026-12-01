@@ -77,18 +77,25 @@ test("idle unload fails closed for empty or unknown slot responses", async (t) =
 test("idle unload rechecks a touch that arrives while slot inspection is pending", async (t) => {
   const root = fixture();
   t.after(() => fs.rmSync(root, { recursive: true, force: true }));
-  let child, releaseSlots;
+  let now = 1000;
+  t.mock.method(Date, "now", () => now);
+  let child, inspect, releaseSlots;
+  const inspectionStarted = new Promise((resolve) => { inspect = resolve; });
+  const slotResponse = new Promise((resolve) => { releaseSlots = resolve; });
   const spawnImpl = () => { child = new EventEmitter(); child.stderr = new EventEmitter(); child.exitCode = null; child.signalCode = null; child.kill = () => { child.exitCode = 0; child.emit("exit", 0, "SIGTERM"); }; return child; };
   const engine = createEngine(root, { platform: "linux", spawnImpl, fetchImpl: async (url) => {
     if (url.endsWith("/v1/models")) return { ok: true, json: async () => ({ data: [{ id: "agoragentic-starter" }] }) };
-    await new Promise((resolve) => { releaseSlots = resolve; });
+    inspect();
+    await slotResponse;
     return { ok: true, json: async () => [{ is_processing: false }] };
   } });
   await engine.connect();
-  await new Promise((resolve) => setTimeout(resolve, 5));
-  const unloading = engine.unloadIfIdle(1);
-  await new Promise((resolve) => setTimeout(resolve, 5));
+  now += 60000;
+  const unloading = engine.unloadIfIdle(60000);
+  await inspectionStarted;
   engine.touch();
+  // The computer can resume long after the status response was requested.
+  now += 60001;
   releaseSlots();
   assert.equal(await unloading, false);
   assert.equal(child.exitCode, null);
