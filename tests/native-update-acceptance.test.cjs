@@ -9,7 +9,7 @@ const workflow = fs.readFileSync(path.join(root, ".github", "workflows", "deskto
 
 test("native update acceptance uses signed feed IPC and isolated profile", () => {
   assert.match(script, /window\.workspace\.settings\("checkUpdates"\)/);
-  assert.doesNotMatch(script, /window\.workspace\.settings\("setUpdates"/, "A default-feed upgrade must preserve the installed user's settings");
+  assert.match(script, /window\.workspace\.settings\("setUpdates"/, "Candidate acceptance must set the feed through supported settings IPC");
   assert.match(script, /window\.workspace\.settings\("restartToUpdate"\)/);
   assert.match(script, /AGORAGENTIC_DESKTOP_DATA/);
   assert.match(script, /codesign/);
@@ -20,10 +20,27 @@ test("native update acceptance is dispatch-only and covers both runners", () => 
   assert.match(workflow, /workflow_dispatch:/);
   assert.match(workflow, /runs-on: windows-2022/);
   assert.match(workflow, /runs-on: macos-15/);
-  assert.match(workflow, /fetch-acceptance-installer.cjs 0\.19\.1/);
-  assert.match(workflow, /xcrun stapler validate "\$dmg"/);
+  assert.match(workflow, /fetch-acceptance-installer\.cjs \$env:DESKTOP_ACCEPT_SOURCE_VERSION/);
+  assert.match(workflow, /source_version: \["0\.19\.1", "0\.19\.2"\]/);
   assert.match(workflow, /accept-native-update\.cjs/);
   assert.doesNotMatch(workflow, /publish-site-release|--publish/);
+});
+
+test("candidate acceptance can be called with an exact GitHub release-download feed", () => {
+  assert.match(workflow, /workflow_call:/);
+  assert.match(workflow, /feed_url:/);
+  assert.match(workflow, /DESKTOP_ACCEPT_FEED:/);
+  assert.match(workflow, /inputs\.feed_url/);
+});
+
+test("stable release stages a prerelease candidate and promotes only after the reusable matrix", () => {
+  const release = fs.readFileSync(path.join(root, ".github", "workflows", "desktop-release.yml"), "utf8");
+  assert.match(release, /candidate:/);
+  assert.match(release, /--publish --prerelease/);
+  assert.match(release, /native-upgrade:/);
+  assert.match(release, /uses: \.\/\.github\/workflows\/desktop-update-acceptance\.yml/);
+  assert.match(release, /--promote --candidate-commit/);
+  assert.doesNotMatch(release, /candidate:[\s\S]{0,1200}--publish\s*$/m);
 });
 
 test("acceptance downloads use versioned native installer names", () => {
