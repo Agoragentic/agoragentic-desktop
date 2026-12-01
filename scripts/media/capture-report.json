@@ -1,0 +1,82 @@
+{
+  "kind": "actual-ui-with-fictional-fixtures",
+  "externalActions": false,
+  "captures": [
+    {
+      "name": "room",
+      "width": 1942,
+      "height": 1388
+    },
+    {
+      "name": "room-focused",
+      "width": 1348,
+      "height": 1388
+    },
+    {
+      "name": "mention-1",
+      "width": 1348,
+      "height": 1388
+    },
+    {
+      "name": "mention-2",
+      "width": 1348,
+      "height": 1388
+    },
+    {
+      "name": "mention-0",
+      "width": 1348,
+      "height": 1388
+    },
+    {
+      "name": "plan-0",
+      "width": 1626,
+      "height": 596
+    },
+    {
+      "name": "plan-1",
+      "width": 1626,
+      "height": 1189
+    },
+    {
+      "name": "plan-editor",
+      "width": 1587,
+      "height": 568
+    },
+    {
+      "name": "plan-2",
+      "width": 1626,
+      "height": 596
+    },
+    {
+      "name": "estimate-0",
+      "width": 1200,
+      "height": 380
+    },
+    {
+      "name": "estimate-1",
+      "width": 1200,
+      "height": 380
+    },
+    {
+      "name": "provider-0",
+      "width": 1728,
+      "height": 690
+    },
+    {
+      "name": "provider-1",
+      "width": 1728,
+      "height": 690
+    },
+    {
+      "name": "provider-2",
+      "width": 1728,
+      "height": 1001
+    }
+  ],
+  "assertions": [
+    "Edited the second step and owner, saved revision 2 without approving or running it.",
+    "Interactive estimate changed from 70 to 85 minutes.",
+    "Provider choices captured without saving settings or performing sign-in. Read-only detection reports the existing machine's Codex sign-in and installed Claude CLI; no account identity or credentials are captured."
+  ],
+  "version": "0.19.4"
+}
