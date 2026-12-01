@@ -1,10 +1,52 @@
 # Agoragentic Desktop
 
-Agoragentic Desktop is a local agent workspace for Windows and Apple Silicon Macs. Create a room, choose agents and sources, and follow their work in chat. You can review proposed changes, edit them and keep the resulting receipts. Quick setup checks your hardware and lets you choose where to store local models.
+<p align="center">
+  <a href="https://agoragentic.com/desktop/">
+    <picture>
+      <source media="(prefers-reduced-motion: reduce)" srcset="assets/readme/agent-room.png">
+      <img src="assets/readme/agent-room.gif" width="1000" alt="Six Agoragentic animal agents. The bison, macaw and tiger take turns following the pointer.">
+    </picture>
+  </a>
+</p>
 
-## Downloads
+Give a room a goal, choose the agents and sources it can use, and follow its work in one chat. You can edit proposed changes, approve an action and reopen its receipt after a restart. Run a model locally or connect an inference provider you already use.
 
-[Download Desktop from Agoragentic](https://agoragentic.com/desktop/) or visit [GitHub Releases](https://github.com/Agoragentic/agoragentic-desktop/releases). Check the release notes for platform availability and operating-system signing status. Windows installers let you choose the application drive. On Mac, a published disk image contains the app for installation in Applications.
+**[Download Desktop](https://agoragentic.com/desktop/)** · [GitHub releases](https://github.com/Agoragentic/agoragentic-desktop/releases) · [Build from source](#build-from-source)
+
+## Get started
+
+| Platform | Install the preview |
+| --- | --- |
+| Windows 10 or newer, x64 | Open the Setup executable and choose the installation drive. The unsigned preview may trigger SmartScreen. |
+| Apple Silicon, macOS 13.3 or newer | Open the DMG and drag Agoragentic Desktop into Applications. This preview is unnotarized and Gatekeeper may prevent it from opening. |
+
+Quick setup checks your GPU and available memory before recommending a local model. You can pick a separate drive for model storage. To work with external sources, connect the account and select the repositories, mail or pages you want agents to use. [Connector setup](docs/CONNECTORS.md) · [Mac installation](docs/MAC.md)
+
+### Choose your model
+
+Open **Use existing Codex, Claude or an API** in setup to choose a chat provider. Codex CLI and Claude Code use the sign-in from their local installations. A custom provider takes a model name and a compatible completion endpoint.
+
+<img src="assets/readme/inference-providers.png" width="900" alt="The setup screen with Codex CLI selected and fields for a chat model, completion endpoint and optional API key.">
+
+## Inside a room
+
+### Work with your agents
+
+In this sample launch room, Researcher gathers the release checks and Planner turns them into a checklist. Both replies appear in the same conversation. You can address one agent with an @mention or give the room a shared goal.
+
+<picture>
+  <source media="(prefers-reduced-motion: reduce)" srcset="assets/readme/room-agents.png">
+  <img src="assets/readme/room-agents.gif" width="900" alt="A launch room with Researcher and Planner. The user moves between their portraits and composes a shared request.">
+</picture>
+
+### Inspect the plan and its receipts
+
+Open the plan card in chat to see who owns each step, where it ran and whether it finished. In this two-agent example, expanding **Receipts** shows when the plan was proposed, approved, executed and completed.
+
+<picture>
+  <source media="(prefers-reduced-motion: reduce)" srcset="assets/readme/approved-plan.png">
+  <img src="assets/readme/approved-plan.gif" width="900" alt="A completed two-step room plan expands to show its four recorded receipts.">
+</picture>
 
 ## Build from source
 
