@@ -32,6 +32,7 @@ const { createProviders, PROVIDERS } = require("./providers.cjs");
 const { openStore } = require("./store.cjs");
 const { createEngine } = require("./engine.cjs");
 const { createChat, normalizeEndpoint, query, localPresentation } = require("./chat.cjs");
+const { voiceConversationContext } = require("./voice-context.cjs");
 const { createMarket } = require("./market.cjs");
 const { createProjects } = require("./projects.cjs");
 
@@ -1026,12 +1027,7 @@ async function start() {
     context:(conversationId)=>{
       const st=store.getState(),c=st.conversations.find(x=>x.id===conversationId);
       const agent=c?personalAgents?.context(c,{hosted:true}):null;
-      const lines=[agent?agent.system:"You are the voice assistant in Agoragentic Desktop."];
-      if(c&&!c.roomId&&!c.agentInbox){
-        const recent=c.messages.filter(m=>(m.role==="user"||m.role==="assistant")&&!m.privateWork&&!m.source&&!m.profileUsed&&typeof m.content==="string").slice(-6);
-        if(recent.length)lines.push("The conversation so far (most recent last):\n"+recent.map(m=>(m.role==="user"?"User: ":"You: ")+m.content.replace(/\s+/g," ").slice(0,400)).join("\n"));
-      }
-      return lines.join("\n");
+      return voiceConversationContext(c, agent?.system);
     },
     save:(conversationId,turns,meta)=>store.updateState(s=>{
       const c=s.conversations.find(x=>x.id===conversationId);if(!c)return;

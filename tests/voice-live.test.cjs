@@ -2,6 +2,7 @@
 const test = require("node:test");
 const assert = require("node:assert/strict");
 const { createVoiceLive } = require("../src/voice-live.cjs");
+const { voiceConversationContext } = require("../src/voice-context.cjs");
 
 class FakeSocket {
   static last;
@@ -35,6 +36,19 @@ test("the key is checked and stored encrypted; a call needs one", async () => {
   assert.equal(h.state().voice.xaiKey, "enc:xai-" + "k".repeat(30));
   await assert.rejects(h.v.rpc("setPrefs", { voice: "robot" }), /listed voices/);
   assert.equal((await h.v.rpc("setPrefs", { voice: "eve", speed: 1.2 })).voice, "eve");
+});
+
+test("hosted voice context excludes private memory and keeps public conversation", () => {
+  const context = voiceConversationContext({ messages: [
+    { role: "assistant", privateMemory: true, content: "Private GitHub briefing" },
+    { role: "assistant", privateMemory: true, content: "Derived private answer" },
+    { role: "user", content: "Public request" },
+    { role: "assistant", content: "Public answer" },
+  ] }, "Hosted voice agent");
+  assert.match(context, /Hosted voice agent/);
+  assert.match(context, /Public request/);
+  assert.match(context, /Public answer/);
+  assert.doesNotMatch(context, /Private GitHub briefing|Derived private answer/);
 });
 
 test("a call configures xAI like Linger, streams audio both ways and saves the words", async () => {
