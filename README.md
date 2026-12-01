@@ -145,6 +145,8 @@ In **Connectors → Integration directory**, search the 112 entries in the bundl
 
 ## See what your agent remembers
 
+After connecting GitHub, open **Choose repositories for Memory Agent** and select up to eight repositories. The agent opens its own chat with a briefing that links to individual issues and pull requests. While Desktop is open it checks for changes every 15 minutes. You can pause it, change the selection or forget the saved repository briefings in **Wiki → Memory**.
+
 Give the profile builder permission to learn from the sources you pick. It can use a note, a file, a link or a connected account with its own access grant. Inspect a learned fact and its evidence, correct the wording or forget it. The Library keeps notes, room pages and meeting notes available for later work. This is useful when a different agent takes over and needs the same project context.
 
 <img src="assets/readme/agent-profile-light.webp" width="900" alt="A fictional launch lead’s profile shows their preferred handoff style, experience, source controls and an Edit profile action.">
