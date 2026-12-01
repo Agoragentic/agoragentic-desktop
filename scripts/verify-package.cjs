@@ -108,7 +108,7 @@ function verifyPackage(appDir,source,{signed=false}={}) {
   const notice="licenses/OpenIntelligentUI-LICENSE.txt";
   if(!fs.readFileSync(path.join(mac ? resources : appDir,notice)).equals(fs.readFileSync(path.join(source,notice))))throw Error("OpenIntelligentUI license differs from source.");
   for(const name of MOVED_FONT_LICENSES){
-    const packaged=path.join(resources,"licenses","fonts",name), staged=path.join(source,"ui",name);
+    const packaged=path.join(mac ? resources : appDir,"licenses","fonts",name), staged=path.join(source,"ui",name);
     if(!fs.existsSync(packaged) || !fs.readFileSync(packaged).equals(fs.readFileSync(staged)))throw Error("Font license differs from source: "+name);
   }
   return {files,sourceFiles,version:expectedVersion,platform:mac?"darwin":"win32",asarSha256:hash(archive)};
