@@ -6,7 +6,7 @@ const fs = require("node:fs");
 const crypto = require("node:crypto");
 const path = require("node:path");
 const { execFileSync, spawnSync } = require("node:child_process");
-const { releaseCommand } = require("./publish-release.cjs");
+const { releaseCommand, readTagVerificationKey } = require("./publish-release.cjs");
 const root = path.resolve(__dirname, "..");
 const pkg = require("../package.json");
 const SITE = "https://agoragentic.com/desktop/releases";
@@ -57,9 +57,7 @@ function main() {
   // A local fixture can supply its own key pair. Only the key shipped at the
   // existing public version tag is authoritative for an upload.
   const publicKeyPem = publish
-    ? execFileSync(gh, ["api", "-H", "Accept: application/vnd.github.raw+json",
-        `repos/${REPO}/contents/src/update-public-key.pem?ref=desktop-v${version}`],
-        { encoding: "utf8", maxBuffer: 65536 })
+    ? readTagVerificationKey(gh, REPO, version)
     : fs.readFileSync(path.join(root, "src", "update-public-key.pem"), "utf8");
   const { files } = validateSiteSet({ version, folder, windowsBeta, publicKeyPem });
   if (!publish) { console.log("Dry run. Site feed is signed and validated; add --publish to upload to " + REPO + "."); return; }

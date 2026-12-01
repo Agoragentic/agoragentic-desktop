@@ -23,6 +23,14 @@ const argv = process.argv.slice(2);
 const arg = (name) => { const i = argv.indexOf("--" + name); return i >= 0 ? argv[i + 1] : undefined; };
 const fail = (msg) => { console.error(msg); process.exit(1); };
 
+// The owner of a local checkout can change its public key. For a public
+// upload, trust the key shipped in the remote version tag.
+function readTagVerificationKey(gh, repo, version) {
+  return execFileSync(gh, ["api", "-H", "Accept: application/vnd.github.raw+json",
+    `repos/${repo}/contents/src/update-public-key.pem?ref=desktop-v${version}`],
+    { encoding: "utf8", maxBuffer: 65536 });
+}
+
 // The gh release command for these files (exported for tests). A release is never changed after it is out: people
 // may already have downloaded it, so publishing the same version twice is refused (raise the version instead).
 function releaseCommand({ repo, version, files, notes = "", notesFile = "", draft = false, latest = true, target = "", prerelease = false }) {
@@ -121,10 +129,12 @@ function main() {
   const manifest = JSON.parse(fs.readFileSync(path.join(out, "manifest.json"), "utf8"));
   const manifestBytes = fs.readFileSync(path.join(out, "manifest.json"));
   const signature = fs.readFileSync(path.join(out, "manifest.json.sig"), "utf8");
-  const publicKeyPem = fs.readFileSync(path.join(root, "src", "update-public-key.pem"), "utf8");
+  const gh = ghBinary();
+  const publicKeyPem = argv.includes("--publish")
+    ? readTagVerificationKey(gh, repo, pkg.version)
+    : fs.readFileSync(path.join(root, "src", "update-public-key.pem"), "utf8");
   const problem = checkRelease({ repo, version: pkg.version, updateFeed: pkg.agoragentic?.updateFeed, manifest, manifestBytes, signature, publicKeyPem, files, strict: true });
   if (problem) fail(problem);
-  const gh = ghBinary();
   // Dry runs must be usable offline. Only a real publish requires GitHub auth and a
   // positive public-repository check; this prevents accidentally publishing customer code.
   if (!argv.includes("--publish")) {
@@ -150,4 +160,4 @@ function main() {
   console.log("\nPublished desktop-v" + pkg.version + " to https://github.com/" + repo + "/releases. Installed copies pick it up within an hour.");
 }
 if (require.main === module) main();
-module.exports = { releaseCommand, checkRelease, stableVersion, compareVersions };
+module.exports = { readTagVerificationKey, releaseCommand, checkRelease, stableVersion, compareVersions };
