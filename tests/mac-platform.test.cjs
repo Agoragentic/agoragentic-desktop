@@ -443,11 +443,13 @@ test("mac packaging signs the speech addon before ASAR and excludes only its kno
 });
 
 test("stable Mac child signing uses electron-builder's temporary keychain", () => {
-  const hook = fs.readFileSync(path.join(__dirname, "..", "scripts", "mac-before-pack.cjs"), "utf8");
+  const hook = fs.readFileSync(path.join(__dirname, "..", "build", "mac-before-pack.cjs"), "utf8");
   assert.match(hook, /codeSigningInfo\.value/);
   assert.match(hook, /findIdentity\(\"Developer ID Application\"/);
   assert.match(hook, /--keychain/);
   assert.match(hook, /--timestamp/);
+  assert.match(hook, /packager\.projectDir/);
+  assert.match(hook, /Arch\.arm64/);
   assert.match(hook, /no Developer ID Application identity/);
 });
 

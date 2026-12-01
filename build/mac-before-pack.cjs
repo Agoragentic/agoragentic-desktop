@@ -2,6 +2,7 @@
 const fs = require("node:fs");
 const path = require("node:path");
 const { execFileSync } = require("node:child_process");
+const { Arch } = require("builder-util");
 const { findIdentity } = require("app-builder-lib/out/codeSign/macCodeSign");
 
 module.exports = async function beforePack(context) {
@@ -12,7 +13,8 @@ module.exports = async function beforePack(context) {
   if (!identity || !(identity.hash || identity.name)) {
     throw new Error("CSC_LINK was supplied but no Developer ID Application identity was found in electron-builder's temporary keychain.");
   }
-  const root = path.join(context.appDir, "node_modules", `sherpa-onnx-darwin-${context.arch === 3 ? "arm64" : "x64"}`);
+  const arch = context.arch === Arch.arm64 ? "arm64" : "x64";
+  const root = path.join(context.packager.projectDir, "node_modules", `sherpa-onnx-darwin-${arch}`);
   if (!fs.existsSync(root)) return;
   for (const name of fs.readdirSync(root, { recursive: true })) {
     const file = path.join(root, name);
