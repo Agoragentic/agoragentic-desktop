@@ -119,10 +119,28 @@ test("promotion route reads remote metadata, downloads bytes, rechecks latest, t
     const notesFile = path.join(shim, "RELEASE.md");
     fs.writeFileSync(notesFile, "# Agoragentic Desktop " + version + "\n\nQualified native upgrade release.\n");
     const fake = path.join(shim, "fake-gh.cjs");
-    fs.writeFileSync(fake, `const fs=require("node:fs"),path=require("node:path"); const a=process.argv.slice(2); fs.appendFileSync(process.env.LOG,a.join(" ")+"\\n"); if(a[0]==="api"&&a.some(x=>x.includes("git/ref/tags/desktop-v0.20.0"))){console.log(JSON.stringify({object:{type:"commit",sha:process.env.COMMIT}}));} else if(a[0]==="api"&&a.some(x=>x.includes("contents/src/update-public-key.pem?ref=desktop-v0.20.0"))){process.stdout.write(process.env.KEY);} else if(a[0]==="api"&&a.some(x=>x.includes("releases/latest"))){if(process.env.LATEST_ERROR){process.exit(1);} console.log(process.env.LATEST||"desktop-v0.19.9");} else if(a[0]==="release"&&a[1]==="view"){console.log(process.env.RELEASE);} else if(a[0]==="release"&&a[1]==="download"){const d=a[a.indexOf("--dir")+1]; fs.mkdirSync(d,{recursive:true}); for(const n of fs.readdirSync(process.env.SOURCE)) fs.copyFileSync(path.join(process.env.SOURCE,n),path.join(d,n));} else if(a[0]==="release"&&a[1]==="edit"){fs.writeFileSync(process.env.EDITED,"yes");}`);
+    fs.writeFileSync(fake, `const fs=require("node:fs"),path=require("node:path");
+      const a=process.argv.slice(2), advanced=process.env.LOG+".latest";
+      fs.appendFileSync(process.env.LOG,a.join(" ")+"\\n");
+      if(a[0]==="api"&&a.some(x=>x.includes("git/ref/tags/desktop-v0.20.0"))){
+        console.log(JSON.stringify({object:{type:"commit",sha:process.env.COMMIT}}));
+      } else if(a[0]==="api"&&a.some(x=>x.includes("contents/src/update-public-key.pem?ref=desktop-v0.20.0"))){
+        process.stdout.write(process.env.KEY);
+      } else if(a[0]==="api"&&a.some(x=>x.includes("releases/latest"))){
+        if(process.env.LATEST_ERROR){process.exit(1);}
+        console.log(fs.existsSync(advanced)?fs.readFileSync(advanced,"utf8"):process.env.LATEST);
+      } else if(a[0]==="release"&&a[1]==="view"){
+        console.log(process.env.RELEASE);
+      } else if(a[0]==="release"&&a[1]==="download"){
+        const d=a[a.indexOf("--dir")+1]; fs.mkdirSync(d,{recursive:true});
+        for(const n of fs.readdirSync(process.env.SOURCE)) fs.copyFileSync(path.join(process.env.SOURCE,n),path.join(d,n));
+        if(process.env.LATEST_AFTER_DOWNLOAD)fs.writeFileSync(advanced,process.env.LATEST_AFTER_DOWNLOAD);
+      } else if(a[0]==="release"&&a[1]==="edit"){
+        fs.writeFileSync(process.env.EDITED,"yes");
+      }`);
     const cmd = [process.execPath, fake];
     const edited = path.join(shim, "edited");
-    const savedEnv = Object.fromEntries(["LOG", "COMMIT", "KEY", "RELEASE", "SOURCE", "EDITED", "LATEST", "LATEST_ERROR"].map((name) => [name, process.env[name]]));
+    const savedEnv = Object.fromEntries(["LOG", "COMMIT", "KEY", "RELEASE", "SOURCE", "EDITED", "LATEST", "LATEST_ERROR", "LATEST_AFTER_DOWNLOAD"].map((name) => [name, process.env[name]]));
     Object.assign(process.env, { LOG: log, COMMIT: commit, KEY: keyPem, RELEASE: JSON.stringify(release), SOURCE: source, EDITED: edited, LATEST: "desktop-v0.19.2" });
     promoteCandidate({ gh: cmd, repo: REPO, version, commit, receiptsFolder: receipts, folder: path.join(shim, "downloaded"), notesFile });
     const calls = fs.readFileSync(log, "utf8").trim().split(/\r?\n/);
@@ -134,6 +152,11 @@ test("promotion route reads remote metadata, downloads bytes, rechecks latest, t
     assert.ok(calls.at(-1).startsWith("release edit"));
     assert.ok(calls.at(-1).includes("--notes-file " + notesFile));
     assert.equal(fs.readFileSync(edited, "utf8"), "yes");
+    process.env.LATEST_AFTER_DOWNLOAD = "desktop-v0.19.3";
+    assert.throws(() => promoteCandidate({ gh: cmd, repo: REPO, version, commit, receiptsFolder: receipts, folder: path.join(shim, "downloaded"), notesFile }), /Latest changed during validation/);
+    assert.equal(fs.readFileSync(log, "utf8").split(/\r?\n/).filter(line => line.startsWith("release edit")).length, 1, "a newly required baseline must prevent a second edit");
+    delete process.env.LATEST_AFTER_DOWNLOAD;
+    fs.unlinkSync(log + ".latest");
     for (const platform of ["win32", "darwin"]) {
       const receipt = JSON.parse(fs.readFileSync(path.join(receipts, platform + "-0.19.1.json")));
       receipt.from = "0.20.1";

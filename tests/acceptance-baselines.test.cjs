@@ -13,6 +13,13 @@ test("baseline rule deduplicates current Latest and caps future coverage at thre
   assert.throws(() => supportedBaselines("desktop-main"), /stable semver/);
 });
 
+test("manual acceptance of published Latest tests only older installations", () => {
+  assert.deepEqual(supportedBaselines("0.19.2", { beforeVersion: "0.19.2" }), ["0.19.1"]);
+  assert.deepEqual(supportedBaselines("0.19.5", { beforeVersion: "0.19.6" }), ["0.19.1", "0.19.2", "0.19.5"]);
+  assert.throws(() => supportedBaselines("0.19.5", { beforeVersion: "0.19.2" }), /older than Latest/);
+  assert.throws(() => supportedBaselines("0.19.1", { beforeVersion: "0.19.1" }), /No supported older/);
+});
+
 test("promotion rejects receipts that omit the newly advanced prior stable", () => {
   const folder = fs.mkdtempSync(path.join(os.tmpdir(), "agora-baseline-receipts-"));
   try {

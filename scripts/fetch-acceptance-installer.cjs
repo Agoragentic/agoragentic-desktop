@@ -30,8 +30,7 @@ async function versionedManifest(version, { fetchImpl = fetch, publicKeyPem = fs
   const bytes = Buffer.from(await body.arrayBuffer());
   return { manifest: verifyManifest(bytes, await signature.text(), publicKeyPem), bytes };
 }
-async function download(version, dest, { fetchImpl = fetch, publicKeyPem } = {}) {
-  const platform = process.platform;
+async function download(version, dest, { fetchImpl = fetch, publicKeyPem, platform = process.platform } = {}) {
   const name = installerName(version, platform);
   const url = site + "/" + version + "/" + name;
   let expected = priorHashes[platform], size;

@@ -117,18 +117,20 @@ function downloadCandidateSet(gh, repo, version, folder) {
   ghRun(gh, ["release", "download", tag, "--repo", repo, "--dir", folder, "--pattern", "manifest.json", "--pattern", "manifest.json.sig", "--pattern", "Agoragentic-Desktop-*", "--clobber"], { stdio: "inherit" });
 }
 
-function verifyLatestBeforePromotion(gh, repo, version) {
+function verifyLatestBeforePromotion(gh, repo, version, acceptedSources) {
   let latest;
   try { latest = String(ghRun(gh, ["api", "repos/" + repo + "/releases/latest", "--jq", ".tag_name"], { encoding: "utf8" })).trim().replace(/^desktop-v/, ""); }
   catch (error) {
     const detail = String(error.stderr || error.message || error);
-    if (/404|not found/i.test(detail)) return;
+    if (!acceptedSources && /404|not found/i.test(detail)) return;
     fail("Could not verify the current latest release; refusing to promote: " + detail.trim());
   }
   if (!latest) fail("The current latest release did not return a version.");
   const ordering = compareVersions(version, latest);
   if (ordering === null || ordering <= 0)
     fail("Refusing to promote " + version + " over current latest " + latest + ".");
+  if (acceptedSources && supportedBaselines(latest).some(source => !acceptedSources.includes(source)))
+    fail("Latest changed during validation; required upgrade baselines were not accepted: " + latest + ".");
 }
 
 function promoteCandidate({ gh, repo = REPO, version, commit, receiptsFolder, folder, notesFile }) {
@@ -146,7 +148,7 @@ function promoteCandidate({ gh, repo = REPO, version, commit, receiptsFolder, fo
   const result = validateCandidatePromotion({ repo, version, commit, release, manifest, publicKeyPem, folder: downloadFolder, receiptsFolder, sources });
   // Re-read latest immediately before the state-changing edit. A different
   // candidate may have completed its matrix while this candidate was running.
-  verifyLatestBeforePromotion(gh, repo, version);
+  verifyLatestBeforePromotion(gh, repo, version, sources);
   validatePromotionNotes({ notesFile, version });
   ghRun(gh, promotionCommand({ repo, version, notesFile }), { stdio: "inherit" });
   return result;

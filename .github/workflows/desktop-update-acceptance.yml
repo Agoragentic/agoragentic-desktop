@@ -41,7 +41,7 @@ jobs:
         run: |
           set -euo pipefail
           latest="$(gh api repos/Agoragentic/agoragentic-desktop/releases/latest --jq .tag_name)"
-          versions="$(node scripts/acceptance-baselines.cjs --latest "${latest#desktop-v}")"
+          versions="$(node scripts/acceptance-baselines.cjs --latest "${latest#desktop-v}" --before "$EXPECTED_VERSION")"
           echo "source_versions=$versions" >> "$GITHUB_OUTPUT"
 
   windows:
