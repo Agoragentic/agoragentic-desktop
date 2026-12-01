@@ -4,7 +4,7 @@ const assert = require("node:assert/strict");
 const { createTelegram } = require("../src/telegram.cjs");
 const { createMcpConnectors } = require("../src/mcp-connectors.cjs");
 
-test("only the paired chat reaches Prime; pairing needs the one-time code in a private chat", async () => {
+test("only the paired chat reaches Prime; pairing needs the one-time code in a private chat", async (t) => {
   const state = {},
     sentToTelegram = [],
     toPrime = [];
@@ -30,6 +30,7 @@ test("only the paired chat reaches Prime; pairing needs the one-time code in a p
       return { json: async () => ({ ok: true, result: {} }) };
     },
   });
+  t.after(() => tg.stop());
   const st = await tg.rpc("setToken", {
     token: "123456789:AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA",
   });
@@ -62,10 +63,9 @@ test("only the paired chat reaches Prime; pairing needs the one-time code in a p
   );
   assert.ok(!sentToTelegram.some((m) => m.chat_id === 10 || m.chat_id === 5));
   await assert.rejects(tg.rpc("setToken", { token: "nope" }), /BotFather/);
-  tg.stop();
 });
 
-test("remote approval review is opt-in, private-chat bound, and runs only the exact current browser request", async () => {
+test("remote approval review is opt-in, private-chat bound, and runs only the exact current browser request", async (t) => {
   const state = { conversations: [{ id: "prime-chat", messages: [] }] }, sent = [], ran = [];
   let clock = Date.parse("2026-12-01T12:00:00Z");
   const mcp = createMcpConnectors({
@@ -97,6 +97,7 @@ test("remote approval review is opt-in, private-chat bound, and runs only the ex
       return { json: async () => ({ ok: true, result: {} }) };
     },
   });
+  t.after(() => tg.stop());
   const status = await tg.rpc("setToken", {
     token: "123456789:AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA",
   });
@@ -119,49 +120,50 @@ test("remote approval review is opt-in, private-chat bound, and runs only the ex
   assert.deepEqual(ran, [["click", { page: "https://example.test/work", button: "Continue", agentId: "agent-7" }]]);
   await tg.handle(msg(7, "/approve " + pending));
   assert.match(sent.at(-1).text, /stale|unsupported|already handled/i);
-  tg.stop();
 });
 
-test("remote approval can deny a supported browser target without exposing form values", async () => {
+test("remote approval can deny a supported browser target without exposing form values", async (t) => {
   const state = {}, sent = [], decisions = [];
-  const pending = { id: "44444444-4444-4444-8444-444444444444", serverId: "builtin:browser", serverName: "Browser", tool: "click", agentId: "agent-8", agentName: "Orbit", conversationId: "prime-chat", created: new Date().toISOString(), args: { page: "https://example.test/release", button: "Cancel", agentId: "agent-8" } };
+  let pending;
   const tg = createTelegram({
     getState: () => state, updateState: (f) => f(state), encrypt: (x) => "e:" + x, decrypt: (x) => x.slice(2), send: async () => "ok",
     approvalConversationId: async () => "prime-chat",
     approvalReview: { snapshot: async () => ({ pending: [pending] }), decide: async (id, approve) => { decisions.push([id, approve]); return { status: "denied" }; } },
     fetchImpl: async (url, opts) => { const method = url.split("/").pop(); const body = JSON.parse(opts.body); if (method === "getMe") return { json: async () => ({ ok: true, result: { username: "review_bot" } }) }; if (method === "getUpdates") return { json: async () => ({ ok: true, result: [] }) }; sent.push({ method, ...body }); return { json: async () => ({ ok: true, result: {} }) }; },
   });
+  t.after(() => tg.stop());
   const st = await tg.rpc("setToken", { token: "123456789:AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA" });
   await tg.handle({ update_id: 1, message: { chat: { id: 7, type: "private" }, from: { username: "owner" }, text: "/start " + st.pairing.code } });
   await tg.rpc("setApprovalReview", { enabled: true });
+  pending = { id: "44444444-4444-4444-8444-444444444444", serverId: "builtin:browser", serverName: "Browser", tool: "click", agentId: "agent-8", agentName: "Orbit", conversationId: "prime-chat", created: new Date().toISOString(), args: { page: "https://example.test/release", button: "Cancel", agentId: "agent-8" } };
   await tg.handle({ update_id: 2, message: { chat: { id: 7, type: "private" }, from: { username: "owner" }, text: "/deny " + pending.id } });
   assert.deepEqual(decisions, [[pending.id, false]]);
   assert.match(sent.at(-1).text, /Denied: Browser · click/);
-  tg.stop();
 });
 
-test("remote approval rejects connector payloads, forms, and unsafe browser URLs", async () => {
+test("remote approval rejects connector payloads, forms, and unsafe browser URLs", async (t) => {
   const state = {}, sent = [];
-  const pending = [
-    { id: "55555555-5555-4555-8555-555555555555", serverId: "builtin:browser", serverName: "Browser", tool: "click", agentId: "agent-9", agentName: "Orbit", conversationId: "prime-chat", created: new Date().toISOString(), args: { page: "https://example.test/?secret=do-not-show", button: "Continue", agentId: "agent-9" } },
-    { id: "66666666-6666-4666-8666-666666666666", serverId: "builtin:browser", serverName: "Browser", tool: "click", agentId: "agent-9", agentName: "Orbit", conversationId: "prime-chat", created: new Date().toISOString(), args: { page: "https://example.test/form", button: "Submit", form: { email: "private@example.test" }, agentId: "agent-9" } },
-    { id: "77777777-7777-4777-8777-777777777777", serverId: "random-connector-uuid", serverName: "Notion", tool: "create_page", agentName: "Orbit", conversationId: "prime-chat", created: new Date().toISOString(), args: { title: "Private content" } },
-  ];
+  let pending;
   const tg = createTelegram({
     getState: () => state, updateState: (f) => f(state), encrypt: (x) => "e:" + x, decrypt: (x) => x.slice(2), send: async () => "ok",
     approvalConversationId: async () => "prime-chat", approvalReview: { snapshot: async () => ({ pending }), decide: async () => ({ status: "completed" }) },
     fetchImpl: async (url, opts) => { const method = url.split("/").pop(); const body = JSON.parse(opts.body); if (method === "getMe") return { json: async () => ({ ok: true, result: { username: "review_bot" } }) }; if (method === "getUpdates") return { json: async () => ({ ok: true, result: [] }) }; sent.push({ method, ...body }); return { json: async () => ({ ok: true, result: {} }) }; },
   });
+  t.after(() => tg.stop());
   const st = await tg.rpc("setToken", { token: "123456789:AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA" });
   await tg.handle({ update_id: 1, message: { chat: { id: 7, type: "private" }, from: { username: "owner" }, text: "/start " + st.pairing.code } });
   await tg.rpc("setApprovalReview", { enabled: true });
+  pending = [
+    { id: "55555555-5555-4555-8555-555555555555", serverId: "builtin:browser", serverName: "Browser", tool: "click", agentId: "agent-9", agentName: "Orbit", conversationId: "prime-chat", created: new Date().toISOString(), args: { page: "https://example.test/?secret=do-not-show", button: "Continue", agentId: "agent-9" } },
+    { id: "66666666-6666-4666-8666-666666666666", serverId: "builtin:browser", serverName: "Browser", tool: "click", agentId: "agent-9", agentName: "Orbit", conversationId: "prime-chat", created: new Date().toISOString(), args: { page: "https://example.test/form", button: "Submit", form: { email: "private@example.test" }, agentId: "agent-9" } },
+    { id: "77777777-7777-4777-8777-777777777777", serverId: "random-connector-uuid", serverName: "Notion", tool: "create_page", agentName: "Orbit", conversationId: "prime-chat", created: new Date().toISOString(), args: { title: "Private content" } },
+  ];
   await tg.handle({ update_id: 2, message: { chat: { id: 7, type: "private" }, from: { username: "owner" }, text: "/approvals" } });
   assert.match(sent.at(-1).text, /No supported approvals/);
   assert.doesNotMatch(sent.at(-1).text, /secret|private@example|Private content/);
-  tg.stop();
 });
 
-test("re-pairing rotates the approval window and does not expose prior requests", async () => {
+test("re-pairing rotates the approval window and does not expose prior requests", async (t) => {
   const state = {},
     sent = [];
   let clock = Date.parse("2026-12-01T12:00:00Z");
@@ -200,6 +202,7 @@ test("re-pairing rotates the approval window and does not expose prior requests"
       return { json: async () => ({ ok: true, result: {} }) };
     },
   });
+  t.after(() => tg.stop());
   let st = await tg.rpc("setToken", {
     token: "123456789:AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA",
   });
@@ -220,5 +223,4 @@ test("re-pairing rotates the approval window and does not expose prior requests"
   await tg.rpc("setApprovalReview", { enabled: true });
   await tg.handle(msg(9, "/approvals"));
   assert.match(sent.at(-1).text, /No supported approvals|stale|off/);
-  tg.stop();
 });
