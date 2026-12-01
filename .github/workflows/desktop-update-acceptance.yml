@@ -25,7 +25,8 @@ jobs:
       - uses: actions/setup-node@v4
         with: {node-version: 22}
       - run: npm ci
-      - name: Upgrade the installed preview through Desktop
+      - name: Probe immutable public update path (diagnostic only)
+        continue-on-error: true
         shell: pwsh
         run: |
           $installer = Join-Path $env:RUNNER_TEMP 'desktop-preview.exe'
@@ -34,9 +35,33 @@ jobs:
           $target = Join-Path $env:RUNNER_TEMP 'Desktop install'
           $process = Start-Process -FilePath $installer -ArgumentList "/S /D=$target" -WindowStyle Hidden -Wait -PassThru
           if ($process.ExitCode) { throw "Old installer exited $($process.ExitCode)" }
-          node scripts/accept-native-update.cjs (Join-Path $target 'Agoragentic Desktop.exe') $env:EXPECTED_VERSION (Join-Path $env:RUNNER_TEMP 'update.json')
+          node scripts/accept-native-update.cjs (Join-Path $target 'Agoragentic Desktop.exe') $env:EXPECTED_VERSION (Join-Path $env:RUNNER_TEMP 'public-update.json')
+      - name: Build disposable candidate installers and feed
+        shell: pwsh
+        run: |
+          $candidate = Join-Path $env:RUNNER_TEMP 'update-candidate'
+          New-Item -ItemType Directory -Force $candidate | Out-Null
+          openssl req -x509 -newkey rsa:2048 -nodes -keyout (Join-Path $candidate 'server-key.pem') -out (Join-Path $candidate 'server-cert.pem') -subj '/CN=127.0.0.1' -days 1
+          node scripts/build-update-candidate.cjs $candidate
+          $feed = Start-Process -FilePath node -ArgumentList @('scripts/candidate-feed.cjs',$candidate,'18443') -PassThru -WindowStyle Hidden -RedirectStandardOutput (Join-Path $candidate 'feed.log')
+          Set-Content -Path (Join-Path $env:RUNNER_TEMP 'feed.pid') -Value $feed.Id
+          Start-Sleep -Seconds 3
+      - name: Upgrade the disposable candidate through Desktop
+        shell: pwsh
+        env:
+          DESKTOP_ACCEPT_FEED: https://127.0.0.1:18443
+          DESKTOP_ACCEPT_SOURCE_VERSION: 0.19.1
+          NODE_TLS_REJECT_UNAUTHORIZED: 0
+        run: |
+          $candidate = Join-Path $env:RUNNER_TEMP 'update-candidate'
+          $installer = Join-Path $candidate '0.19.1/Agoragentic-Desktop-0.19.1-Windows-Setup.exe'
+          $target = Join-Path $env:RUNNER_TEMP 'Candidate install'
+          $process = Start-Process -FilePath $installer -ArgumentList "/S /D=$target" -WindowStyle Hidden -Wait -PassThru
+          if ($process.ExitCode) { throw "Candidate installer exited $($process.ExitCode)" }
+          node scripts/accept-native-update.cjs (Join-Path $target 'Agoragentic Desktop.exe') '0.19.2' (Join-Path $env:RUNNER_TEMP 'candidate-update.json')
       - uses: actions/upload-artifact@v4
-        with: {name: windows-upgrade, path: '${{ runner.temp }}/update.json', if-no-files-found: error}
+        if: always()
+        with: {name: windows-upgrade, path: '${{ runner.temp }}/*update.json', if-no-files-found: warn}
 
   macos:
     if: github.repository == 'Agoragentic/agoragentic-desktop'

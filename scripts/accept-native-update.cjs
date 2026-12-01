@@ -7,7 +7,36 @@ const { execFileSync } = require("node:child_process");
 const { setTimeout: sleep } = require("node:timers/promises");
 const { _electron } = require("playwright-core");
 const asar = require("@electron/asar");
-const site = "https://agoragentic.com/desktop/releases";
+const site = process.env.DESKTOP_ACCEPT_FEED || "https://agoragentic.com/desktop/releases";
+const sourceVersion = process.env.DESKTOP_ACCEPT_SOURCE_VERSION || "0.19.1";
+
+function failureEvidence(exe, expected, receipt, error) {
+  const appDir = path.dirname(exe);
+  const resources = process.platform === "win32" ? path.join(appDir, "resources") : path.resolve(appDir, "../Resources");
+  let asarVersion = null;
+  try { asarVersion = JSON.parse(asar.extractFile(path.join(resources, "app.asar"), "package.json")).version; } catch {}
+  let processes = [];
+  try {
+    if (process.platform === "win32") {
+      const raw = execFileSync("powershell.exe", ["-NoProfile", "-NonInteractive", "-Command",
+        "Get-CimInstance Win32_Process -Filter \\\"Name='Agoragentic Desktop.exe'\\\" | Select-Object ProcessId,ExecutablePath,CommandLine | ConvertTo-Json -Compress"], { encoding: "utf8" });
+      processes = raw.trim() ? JSON.parse(raw) : [];
+      if (!Array.isArray(processes)) processes = [processes];
+      processes = processes.map(({ ProcessId, ExecutablePath }) => ({ pid: ProcessId, path: ExecutablePath }));
+    }
+  } catch {}
+  let installed = null;
+  try {
+    if (process.platform === "win32") {
+      const raw = execFileSync("powershell.exe", ["-NoProfile", "-NonInteractive", "-Command",
+        "$rows=Get-ChildItem 'HKCU:\\Software\\Microsoft\\Windows\\CurrentVersion\\Uninstall' -ErrorAction SilentlyContinue | ForEach-Object { Get-ItemProperty $_.PSPath -ErrorAction SilentlyContinue } | Where-Object { $_.DisplayName -eq 'Agoragentic Desktop' } | Select-Object DisplayName,DisplayVersion,InstallLocation; $rows | ConvertTo-Json -Compress"], { encoding: "utf8" });
+      installed = raw.trim() ? JSON.parse(raw) : null;
+    }
+  } catch {}
+  const result = { ok: false, error: String(error?.message || error), expected, exe, appDir, asarVersion, processes, installed, capturedAt: new Date().toISOString() };
+  try { fs.writeFileSync(receipt, JSON.stringify(result, null, 2)); } catch {}
+  return result;
+}
 
 function mainProcesses(exe) {
   if (process.platform === "win32") {
@@ -51,7 +80,7 @@ async function accept(exe, expected, receipt) {
   try {
     const page = await desktop.firstWindow();
     const from = await desktop.evaluate(({app}) => ({version:app.getVersion(), profile:app.getPath("userData")}));
-    if (from.version !== "0.19.1" || path.resolve(from.profile) !== path.resolve(profile)) throw Error("Unexpected source version or profile.");
+    if (from.version !== sourceVersion || path.resolve(from.profile) !== path.resolve(profile)) throw Error("Unexpected source version or profile.");
     const conversation = await page.evaluate(() => window.workspace.chat("new"));
     // The updater is initialized after the first renderer window. Wait for its
     // signed feed state instead of reading the transient idle placeholder.
@@ -97,4 +126,7 @@ async function accept(exe, expected, receipt) {
     console.log(JSON.stringify(result));
   } finally { await desktop?.close().catch(()=>{}); }
 }
-if (require.main === module) accept(...process.argv.slice(2)).catch(e=>{console.error(e.message);process.exitCode=1;});
+if (require.main === module) {
+  const args = process.argv.slice(2);
+  accept(...args).catch(e=>{ failureEvidence(args[0], args[1], args[2], e); console.error(e.message); process.exitCode=1; });
+}
