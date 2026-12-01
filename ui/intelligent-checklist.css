@@ -1,0 +1,25 @@
+.intelligent-generated-surface { max-width: 780px; }
+.intelligent-generated-surface .intelligent-answer {
+  margin: 6px 0 0; padding: 0; overflow: hidden;
+  background: #111b2b; border: 1px solid #354359; border-radius: 12px;
+}
+.intelligent-generated-surface .intelligent-answer-heading {
+  padding: 13px 16px; margin: 0; background: #172132; border-bottom: 1px solid #2c394d;
+}
+.intelligent-generated-surface .intelligent-answer-heading strong { font: 600 16px/1.4 "Space Grotesk", Inter, sans-serif; }
+.intelligent-checklist-count { flex: none; color: #efad91; font: 550 12px/1.4 "JetBrains Mono", monospace; }
+.intelligent-checklist-list { display: grid; list-style: none; padding: 4px 16px; margin: 0; }
+.intelligent-checklist-list li + li { border-top: 1px solid #293547; }
+.intelligent-checklist-item {
+  display: flex; align-items: baseline; gap: 12px; padding: 11px 2px;
+  color: #e0e6ee; font: 400 14px/1.55 Inter, sans-serif; overflow-wrap: anywhere; cursor: pointer;
+}
+.intelligent-checklist-item:hover { color: white; }
+.intelligent-checklist-item input { width: 15px; height: 15px; flex: none; margin: 0; align-self: flex-start; margin-top: 3px; accent-color: #ef946e; }
+.intelligent-checklist-item input:checked + span { color: #98a6b9; text-decoration: line-through; }
+.intelligent-generated-surface .intelligent-answer-source { padding: 7px 16px; font-size: 11px; color: #a7b4c5; }
+.intelligent-generated-surface .intelligent-answer-table-scroll { border: 0; border-radius: 0; scrollbar-width: none; }
+.intelligent-generated-surface td { overflow-wrap: anywhere; }
+.intelligent-original { margin-top: 7px; color: #bbc6d6; font-size: 12px; }
+.intelligent-original summary { padding: 4px 2px; width: fit-content; cursor: pointer; }
+.intelligent-original .intelligent-answer-copy { font-size: 13px; }

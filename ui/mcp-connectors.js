@@ -1,0 +1,216 @@
+// Custom connectors: add any MCP server by URL or by the command that starts it, choose Allow / Ask first / Off
+// for each tool, and give it to agents on the Agents page.
+const el = (tag, cls, text) => {
+  const n = document.createElement(tag);
+  if (cls) n.className = cls;
+  if (text !== undefined) n.textContent = text;
+  return n;
+};
+const button = (text, run, cls = "btn") => {
+  const b = el("button", cls, text);
+  b.type = "button";
+  b.onclick = run;
+  return b;
+};
+const POLICY = { allow: "Allow", ask: "Ask first", off: "Off" };
+
+export async function mountCustomConnectors(root, app) {
+  const section = el("section", "mcp-connectors");
+  section.setAttribute("aria-labelledby", "mcp-connectors-title");
+  root.append(section);
+  const status = el("p", "agents-status");
+  status.setAttribute("role", "status");
+  const run = async (work, done) => {
+    status.textContent = "";
+    try { const out = await work(); if (done) status.textContent = done; return out; }
+    catch (e) { status.textContent = e.message; }
+  };
+
+  async function render(adding = false) {
+    const snap = await app.mcpConnectors("snapshot");
+    section.replaceChildren();
+    const head = el("div", "mcp-head");
+    const t = el("div");
+    const h = el("h2", "", "Custom connectors"); h.id = "mcp-connectors-title";
+    t.append(h, el("p", "muted", "Connect any MCP server, by URL or by the command that starts it on this PC. Then pick which agents can use it on the Agents page."));
+    head.append(t);
+    if (!adding) head.append(button("Add connector", () => render(true), "btn"));
+    section.append(head, status);
+    if (adding) section.append(form());
+    const gh = snap.servers.find((x) => x.github);
+    section.append(githubCard(gh));
+
+    for (const s of snap.servers) {
+      const card = el("article", "mcp-card");
+      card.dataset.serverId = s.id;
+      const top = el("div", "mcp-card-top");
+      const where = s.transport === "http" ? s.url : [s.command, ...(s.args || [])].join(" ");
+      const name = el("div");
+      name.append(el("strong", "", s.name), el("span", "muted mcp-where", where));
+      const badge = el("span", "mcp-state " + (s.status === "error" ? "is-error" : "is-ok"), s.status === "error" ? "Can't connect" : (s.tools || []).length + " tools");
+      top.append(name, badge);
+      card.append(top);
+      if (s.error) card.append(el("p", "mcp-error", s.error));
+      if (s.envNames?.length) card.append(el("p", "muted", "Environment: " + s.envNames.join(", ") + " (stored encrypted)"));
+      if (s.hasToken) card.append(el("p", "muted", "Access token stored encrypted."));
+      const list = el("ul", "mcp-tools");
+      for (const tool of s.tools || []) {
+        const li = el("li");
+        const label = el("div");
+        label.append(el("code", "", tool.name), tool.readOnly ? el("span", "mcp-ro", "read-only") : "", el("span", "muted", tool.description || ""));
+        const sel = el("select");
+        sel.setAttribute("aria-label", "Policy for " + tool.name);
+        for (const [v, l] of Object.entries(POLICY)) { const o = el("option", "", l); o.value = v; sel.append(o); }
+        sel.value = tool.policy;
+        sel.onchange = () => run(() => app.mcpConnectors("setPolicy", { id: s.id, tool: tool.name, policy: sel.value }), tool.name + ": " + POLICY[sel.value] + ".");
+        li.append(label, sel);
+        list.append(li);
+      }
+      card.append(list);
+      const actions = el("div", "agent-card-actions");
+      actions.append(button("Refresh", async () => { await run(() => app.mcpConnectors("refresh", { id: s.id }), "Refreshed."); await render(); }),
+        button("Remove", async () => { if (!confirm("Remove " + s.name + "? Agents lose access to its tools.")) return; await run(() => app.mcpConnectors("remove", { id: s.id }), "Removed."); await render(); }, "btn ghost"));
+      card.append(actions);
+      section.append(card);
+    }
+    if (snap.log?.length) {
+      const d = el("details", "mcp-log");
+      d.append(el("summary", "", "Recent tool calls"));
+      const ul = el("ul");
+      for (const l of snap.log.slice(0, 15)) ul.append(el("li", "", new Date(l.at).toLocaleString() + " · " + (l.agentName ? l.agentName + " · " : "") + l.server + " · " + l.tool + " · " + l.result + (l.error ? " (" + l.error + ")" : "")));
+      d.append(ul);
+      section.append(d);
+    }
+  }
+
+  // Guided GitHub setup: GitHub's token page opens pre-filled; the person creates the token there and pastes it here.
+  function githubCard(existing) {
+    const card = el("article", "mcp-github");
+    card.setAttribute("aria-label", "GitHub for Prime");
+    card.append(el("strong", "", existing ? "GitHub is connected for Prime" : "Connect GitHub for Prime"));
+    card.append(el("p", "muted", existing
+      ? "Prime can read repositories, issues and pull requests. Creating or changing anything asks you first. Paste a new token below to replace it."
+      : "Lets Prime read and write your repositories, issues and pull requests. Reading runs on its own; anything that writes asks you first."));
+    const steps = el("ol", "mcp-steps");
+    const s1 = el("li");
+    const owner = Object.assign(el("input"), { placeholder: "Your username or an organization (optional)", maxLength: 39 });
+    owner.setAttribute("aria-label", "Token owner");
+    s1.append(el("span", "", "Open GitHub. The token's name, expiry (90 days) and permissions are filled in. Pick the repositories, then select Generate token."), owner,
+      button("Open GitHub to create the token", () => run(() => app.mcpConnectors("openGithubTokenPage", { owner: owner.value.trim() }), "GitHub opened in your browser.")));
+    const s2 = el("li");
+    const token = Object.assign(el("input"), { type: "password", placeholder: "github_pat_…", autocomplete: "off" });
+    token.setAttribute("aria-label", "GitHub token");
+    const connect = button(existing ? "Replace token" : "Connect", async () => {
+      connect.disabled = true; connect.textContent = "Connecting…";
+      const out = await run(() => app.mcpConnectors("addGithub", { token: token.value }));
+      token.value = "";
+      if (out) { await render(); status.textContent = "GitHub connected with " + out.tools.length + " tools and given to Prime."; }
+      else { connect.disabled = false; connect.textContent = existing ? "Replace token" : "Connect"; }
+    }, "btn primary");
+    s2.append(el("span", "", "Copy the token and paste it here. It's stored encrypted on this PC."), token, connect);
+    steps.append(s1, s2);
+    card.append(steps);
+    return card;
+  }
+
+  function form() {
+    const f = el("form", "agent-editor");
+    f.setAttribute("aria-label", "Add custom connector");
+    const field = (label, input, hint) => { const l = el("label", "agent-field"); l.append(el("span", "", label), input); if (hint) l.append(el("small", "muted", hint)); f.append(l); return l; };
+    const name = Object.assign(el("input"), { required: true, maxLength: 80, placeholder: "Linear, Sentry, my notes server…" });
+    field("Name", name);
+    const kind = el("div", "mcp-kind");
+    kind.setAttribute("role", "radiogroup");
+    kind.setAttribute("aria-label", "Connection type");
+    const radio = (value, text, checked) => { const r = el("input"); r.type = "radio"; r.name = "mcp-kind"; r.value = value; r.checked = checked; const l = el("label", "agents-inline"); l.append(r, document.createTextNode(" " + text)); kind.append(l); return r; };
+    const httpR = radio("http", "URL", true);
+    radio("command", "Command on this PC", false);
+    f.append(kind);
+    const url = Object.assign(el("input"), { placeholder: "https://mcp.example.com/mcp", type: "url" });
+    const token = Object.assign(el("input"), { type: "password", placeholder: "Optional", autocomplete: "off" });
+    const cmd = Object.assign(el("input"), { placeholder: "npx -y @modelcontextprotocol/server-filesystem C:\\Notes" });
+    const cwd = Object.assign(el("input"), { placeholder: "Optional" });
+    const env = Object.assign(el("textarea"), { rows: 2, placeholder: "API_KEY=…  (one per line, optional)" });
+    const httpFields = [field("Server URL", url), field("Access token", token, "Sent as a Bearer token. Stored encrypted.")];
+    const cmdFields = [field("Command", cmd, "Runs on this PC without a shell, only when an agent uses it. Only add commands you trust."), field("Working folder", cwd), field("Environment variables", env, "Stored encrypted.")];
+    const sync = () => { const http = httpR.checked; for (const x of httpFields) x.hidden = !http; for (const x of cmdFields) x.hidden = http; };
+    kind.onchange = sync; sync();
+    const actions = el("div", "agent-card-actions");
+    const submit = el("button", "btn primary", "Connect"); submit.type = "submit";
+    actions.append(submit, button("Cancel", () => render()));
+    f.append(actions);
+    f.onsubmit = async (e) => {
+      e.preventDefault();
+      submit.disabled = true; submit.textContent = "Connecting…";
+      const out = await run(() => app.mcpConnectors("add", { name: name.value, transport: httpR.checked ? "http" : "command", url: url.value, token: token.value, command: cmd.value, cwd: cwd.value, env: env.value }));
+      submit.disabled = false; submit.textContent = "Connect";
+      if (out) { await render(); status.textContent = out.name + " connected with " + out.tools.length + " tools."; }
+    };
+    queueMicrotask(() => name.focus());
+    return f;
+  }
+
+  await render();
+}
+
+// Approval cards for Ask-first tool calls an agent made in this conversation.
+export async function appendMcpApprovals(container, app, conversationId, onDone) {
+  const { pending } = await app.mcpConnectors("snapshot", { conversationId });
+  for (const p of pending) {
+    const card = el("div", "mcp-approval");
+    card.dataset.pendingId = p.id;
+    card.setAttribute("role", "group");
+    card.setAttribute("aria-label", "Approve " + p.tool);
+    card.append(el("strong", "", (p.agentName || "An agent") + (p.serverId === "builtin:x402" ? " wants to pay from your wallet" : p.serverId === "builtin:browser" ? " needs your OK in the Agent browser" : " wants to use " + p.serverName + " · " + p.tool)));
+    // A marketplace purchase reads as a sentence: what, from whom, for how much (who gets paid is fixed on approval).
+    if (p.serverId === "builtin:market" && p.args?.provider_name) {
+      const usd = (v) => "$" + Number(v || 0).toFixed(Number(v) < 1 ? 3 : 2);
+      card.append(el("p", "mcp-buy", "Buy “" + p.args.task + "” from " + p.args.provider_name + (p.args.seller ? " (" + p.args.seller + ")" : "") + " for " + usd(p.args.price_usdc) + ", at most " + usd(p.args.max_cost_usd) + ". Only this provider can be paid."));
+      const details = el("details", "mcp-args-details"); details.append(el("summary", "", "Inputs sent"), el("pre", "mcp-args", JSON.stringify(p.args.input || {}, null, 2)));
+      card.append(details);
+    } else if (p.serverId === "builtin:x402" && p.args?.url) {
+      // A wallet payment reads as a sentence: how much, in what, to whom, for which address. Your wallet app asks again.
+      let host = p.args.url; try { host = new URL(p.args.url).host; } catch {}
+      const amt = Number(p.args.amountUsd || 0), short = (a) => String(a || "").slice(0, 6) + "…" + String(a || "").slice(-4);
+      card.append(el("p", "mcp-buy", "Pay $" + (amt < 0.01 ? amt.toFixed(4) : amt.toFixed(2)) + " USDC on " + (p.args.networkName || "Base") + " to " + short(p.args.payTo) + " for " + host + ". Your wallet app asks you to sign after you approve here."));
+      const details = el("details", "mcp-args-details"); details.append(el("summary", "", "Address"), el("pre", "mcp-args", p.args.url));
+      card.append(details);
+    } else if (p.serverId === "builtin:browser" && p.args?.page) {
+      // A browser step reads as what you'd see: the button, the site, and what the form will send.
+      let host = p.args.page; try { host = new URL(p.args.page).host; } catch {}
+      const what = p.tool === "sign_in" ? "Sign in with your saved login on " + host
+        : p.tool === "submit_form" ? "Submit “" + (p.args.text || "") + "” in “" + (p.args.field || "the form") + "” on " + host
+        : "Press “" + (p.args.button || "a button") + "” on " + host;
+      card.append(el("p", "mcp-buy", what));
+      const form = p.args.form && Object.entries(p.args.form);
+      if (form?.length) {
+        const list = el("dl", "mcp-form");
+        for (const [k, v] of form) list.append(el("dt", "", k), el("dd", "", v || "—"));
+        card.append(list);
+      }
+      const details = el("details", "mcp-args-details"); details.append(el("summary", "", "Page"), el("pre", "mcp-args", p.args.page));
+      card.append(details);
+    } else {
+      const pre = el("pre", "mcp-args", JSON.stringify(p.args, null, 2));
+      card.append(pre);
+    }
+    if (p.why) card.append(el("p", "muted mcp-why", "Why it's asking: " + p.why + "."));
+    const actions = el("div", "agent-card-actions");
+    const decide = (action, extra = {}) => async () => {
+      for (const b of actions.querySelectorAll("button")) b.disabled = true;
+      try { await app.mcpConnectors(action, { pendingId: p.id, ...extra }); } catch (e) { app.notify?.(e.message); }
+      onDone?.();
+    };
+    actions.append(button("Approve once", decide("approve"), "btn primary"));
+    if (!String(p.serverId).startsWith("builtin:")) {
+      const always = button("Always allow " + p.tool, decide("approve", { always: true }), "btn ghost");
+      always.title = "Runs this now, and from now on " + p.serverName + " · " + p.tool + " runs without asking, for every agent. Change it in Connections.";
+      actions.append(always);
+    }
+    actions.append(button("Decline", decide("deny"), "btn ghost"));
+    const age = Date.now() - Date.parse(p.created);
+    card.append(el("p", "muted mcp-why", (p.serverId === "builtin:browser" ? "Runs in the Agent browser, only if it's still on the same page. " : "Sends these inputs to " + p.serverName + ". ") + "Expires " + (age > 20 * 3600000 ? "soon" : "in a day") + "."));
+    card.append(actions);
+    container.append(card);
+  }
+}

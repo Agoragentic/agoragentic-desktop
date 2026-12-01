@@ -1,0 +1,208 @@
+const PROVIDERS = [
+  {
+    id: "notion",
+    label: "Notion",
+    method: "Hosted MCP OAuth",
+    scopes: "Pages and workspace context",
+    help: "Ready to connect through Notion's hosted authorization.",
+  },
+  {
+    id: "github",
+    label: "GitHub",
+    method: "Device flow or GitHub CLI",
+    scopes: "Profile and read-only public context",
+    help: "Uses the existing GitHub CLI when available, otherwise an approved OAuth client.",
+  },
+  {
+    id: "google",
+    label: "Google",
+    method: "Desktop OAuth + PKCE",
+    scopes: "Profile, Gmail read-only, Drive metadata read-only",
+    help: "Import a Google Desktop client JSON once; secrets remain in the host vault.",
+  },
+];
+const make = (tag, className, text) => {
+  const element = document.createElement(tag);
+  if (className) element.className = className;
+  if (text !== undefined) element.textContent = text;
+  return element;
+};
+function field(label, name, type = "text") {
+  const wrapper = make("label", "field", label);
+  const input = make("input");
+  input.name = name;
+  input.type = type;
+  wrapper.append(input);
+  return { wrapper, input };
+}
+export async function mountAccountOnboarding(root, app, { onConnected } = {}) {
+  root.replaceChildren();
+  const panel = make("section", "panel account-onboarding");
+  panel.append(
+    make("h2", "section-title", "Connect accounts"),
+    make(
+      "p",
+      "muted",
+      "Optional account connections power read-only imports and agent tools. Credentials are never shipped with the app, and browser approval is always explicit.",
+    ),
+  );
+  const cards = make("div", "account-cards");
+  panel.append(cards);
+  root.append(panel);
+  let timer;
+  let refreshing = false;
+  const controls = new Map();
+  const call = (action, payload) => {
+    if (typeof app.accounts !== "function")
+      return Promise.reject(new Error("Account connections are unavailable."));
+    return app.accounts(action, payload);
+  };
+  function updateCard(provider, snapshot = {}) {
+    const item = controls.get(provider.id);
+    if (!item) return;
+    const connected =
+      snapshot.connected === true || snapshot.status === "connected";
+    const pending =
+      snapshot.status === "pending" || snapshot.status === "authorizing";
+    item.status.textContent = connected
+      ? `Connected${snapshot.account?.login ? ` as ${snapshot.account.login}` : snapshot.account?.email ? ` as ${snapshot.account.email}` : ""}`
+      : pending
+        ? `Waiting for browser approval${snapshot.userCode ? ` · code ${snapshot.userCode}` : ""}`
+        : snapshot.error || snapshot.status || "Not connected";
+    item.status.className = `status account-status ${connected ? "success" : pending ? "pending" : ""}`;
+    item.connect.disabled = pending;
+    item.disconnect.hidden = !connected && !pending;
+    item.cancel.hidden = !pending;
+    item.connect.textContent = connected
+      ? "Reconnect"
+      : provider.id === "notion"
+        ? "Connect Notion"
+        : "Connect in browser";
+    item.cliHint.hidden = !(provider.id === "github" && !snapshot.configured);
+    if (snapshot.clientId && document.activeElement !== item.clientId)
+      item.clientId.value = snapshot.clientId;
+  }
+  async function refresh() {
+    if (refreshing) return;
+    refreshing = true;
+    try {
+      const snapshot = await call("snapshot");
+      for (const provider of PROVIDERS)
+        updateCard(provider, snapshot?.[provider.id] || {});
+    } catch (error) {
+      for (const item of controls.values())
+        item.status.textContent = error.message;
+    } finally {
+      refreshing = false;
+    }
+  }
+  for (const provider of PROVIDERS) {
+    const card = make("article", "card account-card");
+    card.append(
+      make("h3", "", provider.label),
+      make("p", "muted", provider.help),
+    );
+    const details = make("dl", "account-details");
+    details.append(
+      make("dt", "", "Method"),
+      make("dd", "", provider.method),
+      make("dt", "", "Scopes"),
+      make("dd", "", provider.scopes),
+    );
+    card.append(details);
+    const status = make("p", "status account-status", "Checking status…");
+    const cliHint = make(
+      "p",
+      "muted account-cli-hint",
+      "GitHub CLI was not confirmed yet; Connect will let the host choose the configured method.",
+    );
+    cliHint.hidden = true;
+    card.append(status, cliHint);
+    const form = make("form", "account-config");
+    form.dataset.provider = provider.id;
+    const client = field(
+      provider.id === "github"
+        ? "OAuth client ID (optional with GitHub CLI)"
+        : "Client ID",
+      "clientId",
+    );
+    const secret = field(
+      "Client secret (stored encrypted locally)",
+      "clientSecret",
+      "password",
+    );
+    const json = make("textarea", "field");
+    json.name = "clientJson";
+    json.placeholder = "Google Desktop client JSON (optional)";
+    json.hidden = provider.id !== "google";
+    const redirect = field(
+      "Registered localhost callback (optional)",
+      "redirectUri",
+    );
+    redirect.wrapper.hidden = provider.id !== "google";
+    const save = make("button", "btn", "Save configuration");
+    save.type = "submit";
+    if (provider.id === "notion") {
+      client.wrapper.hidden = true;
+      secret.wrapper.hidden = true;
+      save.hidden = true;
+    }
+    form.append(client.wrapper, secret.wrapper, json, redirect.wrapper, save);
+    card.append(form);
+    const actions = make("div", "row");
+    const connect = make("button", "btn", "Connect in browser");
+    connect.type = "button";
+    const cancel = make("button", "btn", "Cancel");
+    cancel.type = "button";
+    const disconnect = make("button", "btn", "Disconnect");
+    disconnect.type = "button";
+    actions.append(connect, cancel, disconnect);
+    card.append(actions);
+    cards.append(card);
+    controls.set(provider.id, {
+      status,
+      connect,
+      cancel,
+      disconnect,
+      cliHint,
+      clientId: client.input,
+    });
+    form.addEventListener("submit", async (event) => {
+      event.preventDefault();
+      try {
+        const data = Object.fromEntries(new FormData(form));
+        await call("configure", { provider: provider.id, ...data });
+        secret.input.value = "";
+        json.value = "";
+        await refresh();
+      } catch (error) {
+        app.notify?.(error.message);
+        status.textContent = error.message;
+      }
+    });
+    connect.addEventListener("click", async () => {
+      try {
+        await call("connect", { provider: provider.id });
+        await refresh();
+        onConnected?.(provider.id);
+      } catch (error) {
+        app.notify?.(error.message);
+        status.textContent = error.message;
+      }
+    });
+    cancel.addEventListener("click", async () => {
+      await call("cancel", { provider: provider.id });
+      await refresh();
+    });
+    disconnect.addEventListener("click", async () => {
+      await call("disconnect", { provider: provider.id });
+      await refresh();
+    });
+  }
+  await refresh();
+  timer = setInterval(() => {
+    if (!root.isConnected) return clearInterval(timer);
+    refresh().catch(() => {});
+  }, 2500);
+  return { refresh: () => refresh(), close: () => clearInterval(timer) };
+}

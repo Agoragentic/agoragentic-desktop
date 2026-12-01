@@ -1,0 +1,46 @@
+// Settings → Schedules (Nod): what runs on its own, from chat. Run now, pause, remove, the projected monthly cost, and
+// ideas drawn from requests you've made on several days.
+const el = (tag, cls, text) => {
+  const n = document.createElement(tag);
+  if (cls) n.className = cls;
+  if (text !== undefined) n.textContent = text;
+  return n;
+};
+const btn = (text, cls, run) => { const b = el("button", cls, text); b.type = "button"; b.onclick = run; return b; };
+
+export async function mountSchedules(host, app) {
+  if (typeof app.schedules !== "function") { host.append(el("p", "muted", "Schedules are unavailable here.")); return; }
+  const card = el("div", "settings-card schedules-card");
+  const status = el("p", "status"); status.setAttribute("role", "status");
+  host.append(card);
+  let data;
+  const act = async (fn) => { try { data = await fn(); draw(); } catch (e) { status.textContent = e.message; } };
+  function draw() {
+    card.replaceChildren(el("p", "muted", "Say “… every weekday at 8” in any chat, or press Schedule it under a check, and it runs on its own in that chat. A scheduled run isn't counted as your request, so anything set to ask first still asks you."), status);
+    if (!data.schedules.length) card.append(el("p", "muted", "Nothing is scheduled."));
+    for (const s of data.schedules) {
+      const row = el("div", "owner-memory-note" + (s.enabled ? "" : " is-tentative"));
+      row.append(el("strong", "", s.prompt), el("p", "muted", s.label + (s.enabled && s.nextAt ? " · next " + new Date(s.nextAt).toLocaleString([], { weekday: "short", hour: "numeric", minute: "2-digit" }) : s.enabled ? "" : " · paused") +
+        " · " + (s.cost.perMonth ? "about $" + s.cost.perMonth.toFixed(2) + " a month" : s.cost.runsPerMonth + " runs a month, no extra cost") +
+        (s.lastRun ? " · last run " + s.lastRun.result + (s.lastRun.error ? ": " + s.lastRun.error : "") : "")));
+      const actions = el("div", "owner-memory-actions");
+      const run = btn("Run now", "btn ghost", async () => { run.disabled = true; run.setAttribute("aria-busy", "true"); await act(async () => { await app.schedules("runNow", { id: s.id }); return app.schedules("list"); }); });
+      actions.append(run,
+        btn("Open chat", "btn ghost", () => app.openChat?.(s.conversationId)),
+        btn(s.enabled ? "Pause" : "Resume", "btn ghost", () => act(() => app.schedules("setEnabled", { id: s.id, enabled: !s.enabled }))),
+        btn("Remove", "btn ghost", () => act(() => app.schedules("remove", { id: s.id }))));
+      row.append(actions);
+      card.append(row);
+    }
+    if (data.ideas.length) {
+      card.append(el("h3", "", "Ideas from your requests"));
+      for (const i of data.ideas) {
+        const row = el("div", "owner-memory-note is-tentative");
+        row.append(el("p", "", "You asked “" + i.prompt + "” on " + i.days + " different days. Do it " + i.suggestion + "?"),
+          btn("Schedule it", "btn primary", () => act(async () => { await app.schedules("create", { conversationId: i.conversationId, prompt: i.prompt, kind: "weekdays", hour: 8, minute: 0 }); return app.schedules("list"); })));
+        card.append(row);
+      }
+    }
+  }
+  await act(() => app.schedules("list"));
+}

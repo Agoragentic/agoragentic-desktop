@@ -1,0 +1,114 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <meta
+      http-equiv="Content-Security-Policy"
+      content="default-src 'none'; script-src 'self'; style-src 'self'; img-src 'self' blob:; media-src blob:; font-src 'self'; connect-src 'none'; object-src 'none'; base-uri 'none'; form-action 'none'"
+    />
+    <title>Agoragentic Desktop</title>
+    <script src="theme-boot.js"></script>
+    <link rel="icon" href="brand.png" />
+    <link rel="stylesheet" href="style.css" />
+    <link rel="stylesheet" href="setup.css" />
+    <link rel="stylesheet" href="library.css" />
+    <link rel="stylesheet" href="connections.css" />
+    <link rel="stylesheet" href="knowledge.css" />
+    <link rel="stylesheet" href="profile.css" />
+    <link rel="stylesheet" href="agents.css" />
+    <link rel="stylesheet" href="search.css" />
+    <link rel="stylesheet" href="autopilot.css" />
+    <link rel="stylesheet" href="account-onboarding.css" />
+    <link rel="stylesheet" href="connected-apps.css" />
+    <link rel="stylesheet" href="follow-up.css" />
+    <link rel="stylesheet" href="workspace-shell.css" />
+    <link rel="stylesheet" href="tailnet-access.css" />
+    <link rel="stylesheet" href="delegated-step.css" />
+    <link rel="stylesheet" href="intelligent-answer.css" />
+    <link rel="stylesheet" href="scenario-calculator.css" />
+    <link rel="stylesheet" href="room-plan.css" />
+    <link rel="stylesheet" href="conversation-controls.css" />
+    <link rel="stylesheet" href="conversation-context.css" />
+    <link rel="stylesheet" href="project-note.css" />
+    <link rel="stylesheet" href="code-edit.css" />
+    <link rel="stylesheet" href="room-activity.css" />
+    <link rel="stylesheet" href="room-mentions.css" />
+    <link rel="stylesheet" href="room-attachments.css" />
+    <link rel="stylesheet" href="intelligent-checklist.css" />
+    <link rel="stylesheet" href="conversation-studio.css" />
+    <link rel="stylesheet" href="design-system.css" />
+    <link rel="stylesheet" href="updates.css" />
+    <link rel="stylesheet" href="platform-mac.css" />
+    <link rel="stylesheet" href="theme-light.css" />
+    <link rel="stylesheet" href="theme-light-tuning.css" />
+  </head>
+  <body>
+    <div id="shell" class="booting">
+      <aside class="sidebar sidebar-rail">
+        <div class="brand">
+          <img src="brand.png" alt="" />
+          <div>
+            <b>agora<span>gentic</span></b
+            ><small>Desktop</small>
+          </div>
+        </div>
+        <button id="rail-toggle" class="rail-toggle" type="button" aria-label="Expand sidebar" aria-expanded="false" title="Expand sidebar"></button>
+        <!-- Four places, as in Linger: Messages, Library, Wiki and Connectors. -->
+        <nav aria-label="Workspace">
+          <button data-page="chat" data-tip="Messages" aria-label="Messages"><i class="nav-symbol nav-symbol--chat" aria-hidden="true">◫</i><span>Messages</span></button>
+          <button data-page="knowledge" data-tip="Library" aria-label="Library"><i class="nav-symbol nav-symbol--knowledge" aria-hidden="true">▤</i><span>Library</span></button>
+          <button data-page="profile" data-tip="Wiki" aria-label="Wiki"><i class="nav-symbol nav-symbol--profile" aria-hidden="true">◉</i><span>Wiki</span></button>
+          <button data-page="connections" data-tip="Connectors" aria-label="Connectors"><i class="nav-symbol nav-symbol--connections" aria-hidden="true">⇄</i><span>Connectors</span></button>
+        </nav>
+        <div class="side-foot">
+          <button data-page="settings" data-tip="Settings" aria-label="Settings">
+            <i class="nav-symbol nav-symbol--settings" aria-hidden="true">⚙</i><span>Settings</span>
+          </button>
+          <!-- Account menu: who you are, this version and its updates, and the rest of the workspace. -->
+          <details id="workspace-tools" class="account-menu"><summary title="Account and workspace" aria-label="Account and workspace"><span class="account-avatar" aria-hidden="true">Y</span></summary><div class="workspace-tools-flyout" role="menu" aria-label="Account and workspace">
+            <div class="account-head"><span class="account-avatar" aria-hidden="true">Y</span><div><strong id="account-name">You</strong><small id="account-version" class="muted">Agoragentic Desktop</small></div></div>
+            <p id="account-update" class="account-update" hidden></p>
+            <div class="account-group" role="group" aria-label="Agents and work">
+              <button data-page="agents">Agents</button><button data-page="autopilot">Agent activity</button><button data-page="goals">Prime goals</button>
+              <button data-page="rooms">Rooms &amp; library</button><button data-page="projects">Projects &amp; agents</button>
+            </div>
+            <div class="account-group" role="group" aria-label="More">
+              <button id="open-agent-browser" type="button">Agent browser</button><button data-page="market">Marketplace</button>
+              <button data-page="assistant">Assistant tools</button><button data-page="ecosystem">Agoragentic tools</button><button data-page="lab">Improvement lab</button>
+            </div>
+          </div></details>
+        </div>
+      </aside>
+      <aside id="message-column" class="message-column" aria-label="Messages">
+        <div class="workspace-wordmark" aria-label="Agoragentic Desktop">agora<span>gentic</span></div>
+        <div class="recent-header">
+          <span>Messages</span
+          ><button id="add-chat" aria-label="New conversation">+</button>
+        </div>
+        <label class="history-search"><span class="sr-only">Filter conversations</span><input id="history-filter" type="search" placeholder="Filter conversations" autocomplete="off" /></label>
+        <nav id="quick-access" class="quick-access" aria-label="Quick access">
+          <h3 class="rail-heading">Quick access</h3>
+          <div id="quick-prime"></div>
+          <button id="quick-notes" class="quick-row" type="button" data-pocket-toggle aria-expanded="false" title="Pocket notes (Ctrl Shift N)"><span class="quick-face quick-icon" aria-hidden="true">✎</span><span class="quick-label">Pocket notes</span></button>
+          <div class="quick-row-wrap"><button id="quick-meetings" class="quick-row" type="button"><span class="quick-face quick-icon" aria-hidden="true">◉</span><span class="quick-label">Meetings</span></button><button id="quick-record" class="quick-mini" type="button" aria-label="Record a meeting" title="Record a meeting"><span class="rec-dot" aria-hidden="true"></span>Record</button></div>
+          <div id="work-inbox-slot"></div>
+        </nav>
+        <div id="history" tabindex="0" role="region" aria-label="Conversation history"></div>
+      </aside>
+      <main>
+        <header class="topline"><button id="list-toggle" class="btn" aria-controls="message-column" aria-expanded="false">Messages</button>
+          <span
+            >Workspace <b>/</b> <strong id="crumb">Messages</strong></span
+          ><button id="workspace-search" class="workspace-search">
+          Search workspace <kbd>Ctrl K</kbd>
+        </button><span class="local-badge"><i></i>Local desktop</span>
+        </header>
+        <div id="content" tabindex="0" role="region" aria-label="Workspace content"></div>
+      </main>
+    </div>
+    <div id="notice" role="status" aria-live="polite" hidden></div>
+    <script src="app.js" type="module"></script>
+    <div id="agent-browser-pill" class="agent-browser-pill" role="status" aria-live="polite" hidden><span class="agent-browser-dot" aria-hidden="true"></span><span class="agent-browser-title"></span><button type="button" data-act="show">Watch</button><button type="button" data-act="close" aria-label="Close agent browser">✕</button></div>
+  </body>
+</html>

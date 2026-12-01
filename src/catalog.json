@@ -1,0 +1,52 @@
+[
+  {
+    "id": "qwen25-1.5b-q4km",
+    "label": "Qwen2.5 1.5B Instruct · Q4_K_M",
+    "repo": "Qwen/Qwen2.5-1.5B-Instruct-GGUF",
+    "revision": "91cad51170dc346986eccefdc2dd33a9da36ead9",
+    "file": "qwen2.5-1.5b-instruct-q4_k_m.gguf",
+    "sha256": "6a1a2eb6d15622bf3c96857206351ba97e1af16c30d7a74ee38970e434e9407e",
+    "bytes": 1117320736,
+    "license": "apache-2.0"
+  },
+  {
+    "id": "qwen25-3b-q4km",
+    "label": "Qwen2.5 3B Instruct · Q4_K_M",
+    "repo": "Qwen/Qwen2.5-3B-Instruct-GGUF",
+    "revision": "7dabda4d13d513e3e842b20f0d435c732f172cbe",
+    "file": "qwen2.5-3b-instruct-q4_k_m.gguf",
+    "sha256": "626b4a6678b86442240e33df819e00132d3ba7dddfe1cdc4fbb18e0a9615c62d",
+    "bytes": 2104932768,
+    "license": "other"
+  },
+  {
+    "id": "qwen3-4b-q4km",
+    "label": "Qwen3 4B · Q4_K_M",
+    "repo": "Qwen/Qwen3-4B-GGUF",
+    "revision": "bc640142c66e1fdd12af0bd68f40445458f3869b",
+    "file": "Qwen3-4B-Q4_K_M.gguf",
+    "sha256": "7485fe6f11af29433bc51cab58009521f205840f5b4ae3a32fa7f92e8534fdf5",
+    "bytes": 2497280256,
+    "license": "apache-2.0"
+  },
+  {
+    "id": "qwen3-8b-q4km",
+    "label": "Qwen3 8B · Q4_K_M",
+    "repo": "Qwen/Qwen3-8B-GGUF",
+    "revision": "7c41481f57cb95916b40956ab2f0b139b296d974",
+    "file": "Qwen3-8B-Q4_K_M.gguf",
+    "sha256": "d98cdcbd03e17ce47681435b5150e34c1417f50b5c0019dd560e4882c5745785",
+    "bytes": 5027783488,
+    "license": "apache-2.0"
+  },
+  {
+    "id": "qwen3-14b-q4km",
+    "label": "Qwen3 14B · Q4_K_M",
+    "repo": "Qwen/Qwen3-14B-GGUF",
+    "revision": "530227a7d994db8eca5ab5ced2fb692b614357fd",
+    "file": "Qwen3-14B-Q4_K_M.gguf",
+    "sha256": "500a8806e85ee9c83f3ae08420295592451379b4f8cf2d0f41c15dffeb6b81f0",
+    "bytes": 9001752960,
+    "license": "apache-2.0"
+  }
+]

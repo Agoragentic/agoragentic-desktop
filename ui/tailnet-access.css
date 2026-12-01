@@ -1,0 +1,8 @@
+.tailnet-access { max-width: 760px; }
+.tailnet-access .tailnet-status { color: var(--text, #e7edf7); font-weight: 600; }
+.tailnet-access .tailnet-detail { min-height: 1.3em; }
+.tailnet-rooms { margin-top: 14px; border: 0; padding: 0; }
+.tailnet-rooms legend { padding: 0; font-size: 13px; font-weight: 600; }
+.tailnet-room { display: flex; align-items: center; gap: 10px; padding: 9px 12px; border: 1px solid var(--line, #2f3d55); border-radius: 8px; background: var(--surface-2, #10192b); }
+.tailnet-room input { accent-color: var(--accent, #f07a58); }
+.tailnet-room span { margin-left: auto; }

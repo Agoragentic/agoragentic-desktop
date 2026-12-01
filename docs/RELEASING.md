@@ -1,0 +1,25 @@
+# Desktop releases
+
+Agoragentic Desktop is built from [the public Desktop repository](https://github.com/Agoragentic/agoragentic-desktop). The Agoragentic site serves the download page at `/desktop/`. Release files belong on GitHub Releases. Keep working profiles, test data and private keys out of Git.
+
+## Build and test
+
+Use Node.js 22 or later, npm and Rust. Run `npm ci` and `node --test tests/*.test.cjs`. On Windows run `npm run package:win`. On an Apple Silicon Mac run `bash scripts/package-mac.sh arm64`. Each packaging command verifies the archive against the source and launches the app with a disposable profile. The Mac build also mounts the DMG and launches its app. Detailed Mac requirements are in [MAC.md](MAC.md).
+
+Push a feature branch matching `codex/desktop-distribution-*`, push to `main`, or dispatch **Desktop release** to run both native builds. A branch build saves the verified files as workflow artifacts. It does not publish them to the update feed.
+
+## Publish a stable version
+
+1. Update the version in `package.json` and its lockfile. Commit and merge the tested source into the public repository's `main`.
+2. Configure the Windows certificate and password with repository secrets `WINDOWS_CSC_LINK` and `WINDOWS_CSC_KEY_PASSWORD`. Set repository variable `DESKTOP_WINDOWS_PUBLISHER` to the certificate's common name.
+3. Configure the Developer ID Application certificate and its password in `MACOS_CSC_LINK` and `MACOS_CSC_KEY_PASSWORD`. Set `APPLE_ID`, `APPLE_APP_SPECIFIC_PASSWORD`, and repository variable `DESKTOP_APPLE_TEAM`. The release build verifies the bundle signature, team, notarization and mounted disk image.
+4. Store the Ed25519 private key matching `src/update-public-key.pem` in the protected `desktop-production` environment secret `DESKTOP_UPDATE_KEY_PEM`. Configure environment protection and restrict release tags to maintainers. An SSH key used to sign Git commits serves a different purpose. Keep the original update key in protected offline storage.
+5. Push the tag `desktop-v<version>` at the tested commit. The workflow checks its ancestry and version, builds both platforms, and publishes the versioned installer, DMG, Mac update archive, signed manifest and detached signature. Release versions are immutable.
+
+The browser starts a download from `https://agoragentic.com/desktop/releases/<version>/<filename>`. The website redirects that request to the release asset. The signed manifest binds a size and SHA-256 digest to each immutable URL. Preview artifacts are identified in their release notes. The automatic update feed selects stable releases.
+
+## Existing installations
+
+The packaged app checks `https://agoragentic.com/desktop/releases/manifest.json` one minute after launch and hourly thereafter while automatic checks are enabled. It verifies the detached manifest signature and the download, then offers **Restart to update**. Active work finishes first. Users can also check under **Settings → About**.
+
+Installations that predate the updater or its public key need a one-time manual upgrade into their existing application folder. Keep the same app identity and data location when upgrading. Subsequent compatible installs can use the update feed. Portable or unwritable installations can follow the download link.

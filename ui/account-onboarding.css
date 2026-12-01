@@ -1,0 +1,39 @@
+.account-cards {
+  display: grid;
+  gap: 0.8rem;
+}
+.account-card {
+  display: grid;
+  gap: 0.55rem;
+}
+.account-card h3 {
+  margin: 0;
+}
+.account-details {
+  display: grid;
+  grid-template-columns: max-content 1fr;
+  gap: 0.2rem 0.8rem;
+  margin: 0;
+}
+.account-details dt {
+  color: #aeb9ca;
+}
+.account-details dd {
+  margin: 0;
+}
+.account-status.pending {
+  color: #f6c56f;
+}
+.account-status.success {
+  color: #87d7a0;
+}
+.account-config {
+  display: grid;
+  gap: 0.55rem;
+}
+.account-config textarea {
+  min-height: 4.5rem;
+}
+.account-cli-hint {
+  margin: 0;
+}

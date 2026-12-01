@@ -1,0 +1,165 @@
+name: Desktop release
+
+# Branch builds qualify native installers. Only a stable version tag on main can publish.
+on:
+  push:
+    branches: [main, "codex/desktop-distribution-*"]
+    tags: ["desktop-v*"]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: desktop-release-${{ github.ref }}
+  cancel-in-progress: false
+
+jobs:
+  prepare:
+    if: github.repository == 'Agoragentic/agoragentic-desktop'
+    runs-on: ubuntu-24.04
+    outputs:
+      version: ${{ steps.version.outputs.version }}
+      project: ${{ steps.version.outputs.project }}
+      publish: ${{ steps.version.outputs.publish }}
+    steps:
+      - uses: actions/checkout@v4
+        with: {fetch-depth: 0, persist-credentials: false}
+      - id: version
+        shell: bash
+        run: |
+          set -euo pipefail
+          project=apps/agoragentic-desktop
+          if [[ ! -f "$project/package.json" ]]; then project=.; fi
+          cd "$project"
+          version="$(node -p 'require("./package.json").version')"
+          [[ "$(node -p 'require("./package.json").name')" == agoragentic-desktop ]]
+          [[ "$version" =~ ^(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)$ ]]
+          publish=false
+          if [[ "$GITHUB_EVENT_NAME" == push && "$GITHUB_REF" == refs/tags/* ]]; then
+            [[ "$GITHUB_REF_NAME" == "desktop-v$version" ]]
+            git merge-base --is-ancestor HEAD refs/remotes/origin/main
+            publish=true
+          fi
+          echo "project=$project" >> "$GITHUB_OUTPUT"
+          echo "version=$version" >> "$GITHUB_OUTPUT"
+          echo "publish=$publish" >> "$GITHUB_OUTPUT"
+
+  windows:
+    needs: prepare
+    runs-on: windows-2022
+    defaults:
+      run:
+        working-directory: ${{ needs.prepare.outputs.project }}
+    steps:
+      - uses: actions/checkout@v4
+        with: {persist-credentials: false}
+      - uses: actions/setup-node@v4
+        with: {node-version: 22}
+      - run: npm ci
+      - run: node --test tests/*.test.cjs
+      - name: Package and launch the Windows app
+        shell: pwsh
+        env:
+          CSC_LINK: ${{ needs.prepare.outputs.publish == 'true' && secrets.WINDOWS_CSC_LINK || '' }}
+          CSC_KEY_PASSWORD: ${{ needs.prepare.outputs.publish == 'true' && secrets.WINDOWS_CSC_KEY_PASSWORD || '' }}
+          DESKTOP_WINDOWS_PUBLISHER: ${{ vars.DESKTOP_WINDOWS_PUBLISHER }}
+          DESKTOP_APPLE_TEAM: ${{ vars.DESKTOP_APPLE_TEAM }}
+          PUBLISH: ${{ needs.prepare.outputs.publish }}
+        run: |
+          if ($env:PUBLISH -eq 'true') {
+            if ([bool]$env:CSC_LINK -ne [bool]$env:DESKTOP_WINDOWS_PUBLISHER) { throw 'Configure the Windows certificate and publisher together.' }
+            node scripts/configure-release.cjs
+            if ($LASTEXITCODE) {exit $LASTEXITCODE}
+          } else {
+            Remove-Item Env:CSC_LINK, Env:CSC_KEY_PASSWORD -ErrorAction SilentlyContinue
+          }
+          ./scripts/package-win.ps1
+          if ($env:PUBLISH -eq 'true' -and $env:CSC_LINK) {
+            $sig=Get-AuthenticodeSignature -LiteralPath 'release/Agoragentic-Desktop-${{ needs.prepare.outputs.version }}-Windows-Setup.exe'
+            if ($sig.Status -ne 'Valid' -or $sig.SignerCertificate.GetNameInfo('SimpleName',$false) -cne $env:DESKTOP_WINDOWS_PUBLISHER) { throw 'Unexpected Windows installer signature.' }
+          }
+      - uses: actions/upload-artifact@v4
+        with:
+          name: desktop-windows
+          path: ${{ needs.prepare.outputs.project }}/release/Agoragentic-Desktop-${{ needs.prepare.outputs.version }}-Windows-Setup.exe
+          if-no-files-found: error
+          retention-days: 7
+
+  macos:
+    needs: prepare
+    runs-on: macos-15
+    defaults:
+      run:
+        working-directory: ${{ needs.prepare.outputs.project }}
+    steps:
+      - uses: actions/checkout@v4
+        with: {persist-credentials: false}
+      - uses: actions/setup-node@v4
+        with: {node-version: 22}
+      - run: npm ci
+      - run: node --test tests/mac-platform.test.cjs tests/updater.test.cjs tests/updates-from-releases.test.cjs
+      - name: Package and launch the Apple Silicon disk image
+        env:
+          CSC_LINK: ${{ needs.prepare.outputs.publish == 'true' && secrets.MACOS_CSC_LINK || '' }}
+          CSC_KEY_PASSWORD: ${{ needs.prepare.outputs.publish == 'true' && secrets.MACOS_CSC_KEY_PASSWORD || '' }}
+          APPLE_ID: ${{ needs.prepare.outputs.publish == 'true' && secrets.APPLE_ID || '' }}
+          APPLE_APP_SPECIFIC_PASSWORD: ${{ needs.prepare.outputs.publish == 'true' && secrets.APPLE_APP_SPECIFIC_PASSWORD || '' }}
+          APPLE_TEAM_ID: ${{ vars.DESKTOP_APPLE_TEAM }}
+          DESKTOP_APPLE_TEAM: ${{ vars.DESKTOP_APPLE_TEAM }}
+          DESKTOP_WINDOWS_PUBLISHER: ${{ vars.DESKTOP_WINDOWS_PUBLISHER }}
+          PUBLISH: ${{ needs.prepare.outputs.publish }}
+        run: |
+          set -euo pipefail
+          [[ "$(uname -m)" == arm64 ]]
+          if [[ "$PUBLISH" == true ]]; then
+            : "${CSC_LINK:?Developer ID certificate required}" "${APPLE_ID:?Apple ID required}" "${APPLE_APP_SPECIFIC_PASSWORD:?Apple notarization required}"
+            node scripts/configure-release.cjs
+          else
+            unset CSC_LINK CSC_KEY_PASSWORD
+          fi
+          bash scripts/package-mac.sh arm64
+      - uses: actions/upload-artifact@v4
+        with:
+          name: desktop-macos
+          path: |
+            ${{ needs.prepare.outputs.project }}/release/Agoragentic-Desktop-${{ needs.prepare.outputs.version }}-macos-arm64.app.tar.gz
+            ${{ needs.prepare.outputs.project }}/release/Agoragentic-Desktop-${{ needs.prepare.outputs.version }}-macos-arm64.dmg
+          if-no-files-found: error
+          retention-days: 7
+
+  release:
+    needs: [prepare, windows, macos]
+    if: needs.prepare.outputs.publish == 'true'
+    runs-on: ubuntu-24.04
+    environment: desktop-production
+    permissions:
+      contents: write
+    defaults:
+      run:
+        working-directory: ${{ needs.prepare.outputs.project }}
+    steps:
+      - uses: actions/checkout@v4
+        with: {persist-credentials: false}
+      - uses: actions/setup-node@v4
+        with: {node-version: 22}
+      - uses: actions/download-artifact@v4
+        with:
+          pattern: desktop-*
+          path: ${{ needs.prepare.outputs.project }}/release
+          merge-multiple: true
+      - name: Publish the verified set to the website download store
+        env:
+          DESKTOP_UPDATE_KEY_PEM: ${{ secrets.DESKTOP_UPDATE_KEY_PEM }}
+          GH_TOKEN: ${{ github.token }}
+          DESKTOP_WINDOWS_PUBLISHER: ${{ vars.DESKTOP_WINDOWS_PUBLISHER }}
+          DESKTOP_APPLE_TEAM: ${{ vars.DESKTOP_APPLE_TEAM }}
+        run: |
+          set -euo pipefail
+          : "${DESKTOP_UPDATE_KEY_PEM:?Update signing key required}"
+          node scripts/configure-release.cjs
+          umask 077
+          key="$RUNNER_TEMP/desktop-update.pem"
+          trap 'rm -f "$key"' EXIT
+          printf '%s\n' "$DESKTOP_UPDATE_KEY_PEM" > "$key"
+          node scripts/publish-site-release.cjs --key "$key" --publish

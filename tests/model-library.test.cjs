@@ -1,0 +1,213 @@
+"use strict";
+const test = require("node:test"),
+  assert = require("node:assert/strict");
+const fs = require("node:fs/promises"),
+  path = require("node:path"),
+  crypto = require("node:crypto");
+const {
+  CATALOG,
+  createModelLibrary,
+  cleanDirectory,
+} = require("../src/model-library.cjs");
+const {
+  parseVulkanDevices,
+  inspectHardware,
+  recommendModel,
+} = require("../src/hardware.cjs");
+const parent = path.resolve(__dirname, "..");
+const blob = Buffer.from("GGUF fixture data");
+const sha = crypto.createHash("sha256").update(blob).digest("hex"),
+  revision = "a".repeat(40);
+const spec = {
+  id: "fixture",
+  label: "Fixture",
+  repo: "test/model",
+  revision,
+  file: "demo.gguf",
+  sha256: sha,
+  bytes: blob.length,
+  sizeMiB: blob.length / 1048576,
+};
+async function fixture(t, fetchImpl = async () => new Response(blob)) {
+  const dir = await fs.mkdtemp(path.join(parent, ".smoke-model-"));
+  t.after(() => fs.rm(dir, { recursive: true, force: true }));
+  let state = {},
+    chosen = dir,
+    connections = [];
+  const options = {
+    defaultDirectory: dir,
+    catalog: [spec],
+    getState: () => structuredClone(state),
+    updateState: (f) => {
+      const n = structuredClone(state);
+      f(n);
+      state = n;
+    },
+    pickFolder: async () => chosen,
+    fetchImpl,
+    hardware: async () => ({
+      ramMiB: 16000,
+      availableRamMiB: 4500,
+      backend: "vulkan",
+      vulkanDevice: { index: 1, freeMiB: 11000 },
+    }),
+    engine: {
+      connect: async (s) => {
+        connections.push(s);
+        return s;
+      },
+    },
+  };
+  const lib = createModelLibrary(options);
+  return {
+    dir,
+    lib,
+    state: () => state,
+    choose: (d) => {
+      chosen = d;
+    },
+    connections,
+    options,
+  };
+}
+test("GPU recommendation budgets available discrete VRAM, CPU RAM and target storage", () => {
+  assert.ok(
+    CATALOG.every(
+      (s) =>
+        /^[a-f0-9]{64}$/.test(s.sha256) && /^[a-f0-9]{40}$/.test(s.revision),
+    ),
+  );
+  const devices = parseVulkanDevices(
+    "Vulkan0: Intel UHD (16000 MiB, 15000 MiB free)\nVulkan1: RTX 4080 (11995 MiB, 11227 MiB free)",
+  );
+  const hw = {
+    ramMiB: 32386,
+    availableRamMiB: 5329,
+    backend: "vulkan",
+    vulkanDevice: devices[1],
+  };
+  assert.equal(recommendModel(hw, CATALOG).id, "qwen3-14b-q4km");
+  assert.equal(
+    recommendModel({ ...hw, backend: "cpu", availableRamMiB: 1000 }, CATALOG),
+    null,
+  );
+  assert.equal(recommendModel(hw, CATALOG, 200), null);
+  assert.throws(() => cleanDirectory("relative"));
+});
+test("hardware selects discrete Vulkan even when Intel advertises more shared VRAM", async () => {
+  if (process.platform !== "win32") return;
+  const h = await inspectHardware({
+    vulkanBinary: "fixture",
+    execFileImpl: (cmd, args, opt, done) =>
+      done(
+        null,
+        cmd === "fixture"
+          ? "Vulkan0: Intel UHD (16000 MiB, 15000 MiB free)\nVulkan1: NVIDIA RTX 4080 (11995 MiB, 11227 MiB free)"
+          : "[]",
+        "",
+      ),
+  });
+  assert.equal(h.vulkanDevice.index, 1);
+  assert.equal(h.backend, "vulkan");
+  assert.ok(h.availableRamMiB > 0);
+});
+test("successful transfer, verify, explicit activation, restart and new drive", async (t) => {
+  let calls = 0;
+  const f = await fixture(t, async () => {
+    calls++;
+    return new Response(blob);
+  });
+  assert.equal((await f.lib("download", { id: "fixture" })).verified, true);
+  assert.equal(f.state().modelLibrary.selected, undefined);
+  assert.equal((await f.lib("download", { id: "fixture" })).reused, true);
+  assert.equal(calls, 1);
+  await f.lib("select", { id: "fixture" });
+  f.choose(path.join(f.dir, "other"));
+  await f.lib("chooseDirectory");
+  const restarted = createModelLibrary(f.options);
+  await restarted.connect();
+  assert.equal(f.connections[0].device, "Vulkan1");
+  assert.equal(f.connections[0].modelPath, path.join(f.dir, "demo.gguf"));
+  await fs.writeFile(path.join(f.dir, "demo.gguf"), Buffer.alloc(blob.length));
+  await assert.rejects(createModelLibrary(f.options).connect(), /SHA-256/);
+});
+test("Hub file metadata pins a selectable file and survives restart", async (t) => {
+  const f = await fixture(t, async (url) =>
+    String(url).includes("/api/models/")
+      ? Response.json({
+          sha: revision,
+          siblings: [
+            {
+              rfilename: "safe/model.gguf",
+              size: blob.length,
+              lfs: { sha256: sha },
+            },
+            { rfilename: "../escape.gguf", size: 4, lfs: { sha256: sha } },
+            {
+              rfilename: "model-00001-of-00002.gguf",
+              size: 5,
+              lfs: { sha256: sha },
+            },
+            { rfilename: "mmproj-Q8.gguf", size: 6, lfs: { sha256: sha } },
+          ],
+        })
+      : new Response(blob),
+  );
+  const found = await f.lib("files", { repo: "test/model" });
+  assert.equal(found.length, 1);
+  await f.lib("download", { id: found[0].id });
+  await f.lib("select", { id: found[0].id });
+  assert.equal(
+    (await createModelLibrary(f.options)("list")).catalog.some(
+      (x) => x.id === found[0].id && x.installed,
+    ),
+    true,
+  );
+  await assert.rejects(f.lib("files", { repo: "../bad" }));
+  await assert.rejects(f.lib("connect"));
+});
+test("digest mismatch and outside-host redirect never publish files", async (t) => {
+  const f = await fixture(
+    t,
+    async () => new Response(Buffer.alloc(blob.length)),
+  );
+  await assert.rejects(f.lib("download", { id: "fixture" }), /SHA-256/);
+  const bad = createModelLibrary({
+    ...f.options,
+    fetchImpl: async () =>
+      new Response(null, {
+        status: 302,
+        headers: { location: "https://example.org/file" },
+      }),
+  });
+  await assert.rejects(bad("download", { id: "fixture" }), /host/);
+  assert.deepEqual(await fs.readdir(f.dir), []);
+  assert.equal(f.state().modelLibrary, undefined);
+});
+test("cancel releases transfer lock and cleans unpublished bytes", async (t) => {
+  const f = await fixture(
+    t,
+    async (_url, { signal }) =>
+      new Promise((_, reject) =>
+        signal.addEventListener("abort", () => reject(signal.reason), {
+          once: true,
+        }),
+      ),
+  );
+  const attempt = f.lib("download", { id: "fixture", operationId: "mine" });
+  const rejected = assert.rejects(attempt, /cancel/i);
+  for (
+    let i = 0;
+    i < 100 && !(await f.lib("status", { operationId: "mine" })).active;
+    i++
+  )
+    await new Promise((r) => setTimeout(r, 5));
+  assert.equal(
+    (await f.lib("status", { operationId: "mine" })).total,
+    blob.length,
+  );
+  await assert.rejects(f.lib("download", { id: "fixture" }), /progress/);
+  await f.lib("cancel", { operationId: "mine" });
+  await rejected;
+  assert.deepEqual(await fs.readdir(f.dir), []);
+});

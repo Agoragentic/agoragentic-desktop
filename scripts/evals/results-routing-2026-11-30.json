@@ -1,0 +1,153 @@
+{
+  "kind": "routing (rules only)",
+  "total": 24,
+  "decidedByRules": 8,
+  "rulesCorrect": 8,
+  "rulesWrong": [],
+  "rows": [
+    {
+      "text": "hey there!",
+      "expect": "quick",
+      "got": "model decides",
+      "by": null
+    },
+    {
+      "text": "thanks, that helps",
+      "expect": "quick",
+      "got": "model decides",
+      "by": null
+    },
+    {
+      "text": "good morning",
+      "expect": "quick",
+      "got": "quick",
+      "by": "rule"
+    },
+    {
+      "text": "ok cool",
+      "expect": "quick",
+      "got": "model decides",
+      "by": null
+    },
+    {
+      "text": "what's the capital of Australia?",
+      "expect": "quick",
+      "got": "model decides",
+      "by": null
+    },
+    {
+      "text": "how many minutes are in a day?",
+      "expect": "quick",
+      "got": "model decides",
+      "by": null
+    },
+    {
+      "text": "what does HTTP stand for?",
+      "expect": "quick",
+      "got": "model decides",
+      "by": null
+    },
+    {
+      "text": "give me a synonym for happy",
+      "expect": "quick",
+      "got": "model decides",
+      "by": null
+    },
+    {
+      "text": "is it rude to reply-all to a company announcement?",
+      "expect": "quick",
+      "got": "model decides",
+      "by": null
+    },
+    {
+      "text": "convert 5 miles to km",
+      "expect": "quick",
+      "got": "model decides",
+      "by": null
+    },
+    {
+      "text": "what time zone is Tokyo in?",
+      "expect": "quick",
+      "got": "model decides",
+      "by": null
+    },
+    {
+      "text": "spell 'necessary'",
+      "expect": "quick",
+      "got": "model decides",
+      "by": null
+    },
+    {
+      "text": "Write a Python function that merges two sorted lists and add tests",
+      "expect": "work",
+      "got": "work",
+      "by": "rule"
+    },
+    {
+      "text": "Plan a 3-day launch checklist for a desktop app release",
+      "expect": "work",
+      "got": "work",
+      "by": "rule"
+    },
+    {
+      "text": "Compare SQLite and Postgres for a local-first app and recommend one",
+      "expect": "work",
+      "got": "work",
+      "by": "rule"
+    },
+    {
+      "text": "Why does my React component re-render twice in development?",
+      "expect": "work",
+      "got": "model decides",
+      "by": null
+    },
+    {
+      "text": "Draft a polite email declining a meeting and proposing next week",
+      "expect": "work",
+      "got": "model decides",
+      "by": null
+    },
+    {
+      "text": "Refactor this function to remove the nested loops and explain the complexity",
+      "expect": "work",
+      "got": "work",
+      "by": "rule"
+    },
+    {
+      "text": "Summarize the attached contract and list the risky clauses",
+      "expect": "work",
+      "got": "model decides",
+      "by": null
+    },
+    {
+      "text": "Design a database schema for a recipe app with tags and ratings",
+      "expect": "work",
+      "got": "work",
+      "by": "rule"
+    },
+    {
+      "text": "Debug: TypeError cannot read properties of undefined reading 'map' in my list component",
+      "expect": "work",
+      "got": "model decides",
+      "by": null
+    },
+    {
+      "text": "Write a cover letter for a senior designer role at a fintech company",
+      "expect": "work",
+      "got": "model decides",
+      "by": null
+    },
+    {
+      "text": "Analyze the pros and cons of moving our team to a 4-day week",
+      "expect": "work",
+      "got": "work",
+      "by": "rule"
+    },
+    {
+      "text": "Create a study plan for learning Rust in 6 weeks",
+      "expect": "work",
+      "got": "work",
+      "by": "rule"
+    }
+  ]
+}

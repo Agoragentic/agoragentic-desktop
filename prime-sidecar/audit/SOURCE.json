@@ -1,0 +1,18 @@
+{
+  "upstream": "https://github.com/PrimeIntellect-ai/prime-agent",
+  "upstream_commit": "033eea1705c5ae953fe7cd7a5e7e7c45317e0dfe",
+  "license": "MIT",
+  "version": "0.10.5",
+  "source_modules_reviewed": [
+    "crates/pa-core/src/autonomous/mod.rs",
+    "crates/pa-core/src/autonomous/driver.rs",
+    "crates/pa-types/src/goal.rs"
+  ],
+  "embedded_rules": [
+    "bounded turn and elapsed-time limits",
+    "bounded estimated output accounting",
+    "goal validation",
+    "typed stop, checkpoint, and child receipts"
+  ],
+  "boundary": "Agoragentic supplies this desktop goal controller. The independent prime-agent-loop directory embeds the upstream pa-agent inference and tool loop."
+}

@@ -1,0 +1,21 @@
+.intelligent-answer { margin-top: 12px; padding: 14px 16px; border: 1px solid #314a68; border-radius: 12px; background: #101d31; }
+.intelligent-answer-copy { white-space: pre-wrap; overflow-wrap: anywhere; }
+.intelligent-answer-heading { display: flex; align-items: center; justify-content: space-between; gap: 12px; margin-bottom: 10px; }
+.intelligent-answer-heading strong { font: 650 14px/1.25 "Space Grotesk", Inter, sans-serif; }
+.intelligent-answer-heading input { max-width: 180px; padding: 6px 9px; font-size: 12px; }
+.intelligent-answer-table-scroll { overflow: auto; max-width: 100%; border: 1px solid #2a405d; border-radius: 9px; scrollbar-width: thin; }
+.intelligent-answer-table-scroll:focus-visible { outline: 2px solid var(--focus, #74d6ff); outline-offset: 2px; }
+.intelligent-answer table { width: 100%; border-collapse: collapse; font-size: 12px; }
+.intelligent-answer caption { text-align: left; padding: 8px 10px; color: #9fb2c8; }
+.intelligent-answer th, .intelligent-answer td { padding: 8px 10px; border-top: 1px solid #243a56; text-align: left; vertical-align: top; }
+.intelligent-answer th { color: #dfe9f5; background: #14243b; }
+.intelligent-answer-sort { border: 0; padding: 0; background: transparent; color: inherit; font: inherit; text-align: left; }
+.intelligent-answer-sort:hover { color: var(--ink); }
+.intelligent-answer-source { display: block; color: #8295ad; font-size: 11px; }
+.intelligent-bar-list { display: grid; gap: 9px; list-style: none; padding: 0; margin: 0; }
+.intelligent-bar-list li { display: grid; grid-template-columns: minmax(90px, .3fr) minmax(120px, 1fr) auto; align-items: center; gap: 10px; font-size: 12px; }
+.intelligent-bar-track { width: 100%; height: 10px; background: #1c304b; border: 0; border-radius: 999px; overflow: hidden; }
+.intelligent-bar-track::-webkit-meter-bar { background: #1c304b; border: 0; border-radius: 999px; }
+.intelligent-bar-track::-webkit-meter-optimum-value, .intelligent-bar-track::-webkit-meter-suboptimum-value, .intelligent-bar-track::-webkit-meter-even-less-good-value { background: linear-gradient(90deg, var(--ink), #ff956f); border-radius: inherit; }
+.intelligent-answer-control { min-height: 0; padding: 3px 0; border: 0; background: transparent; color: inherit; }
+@media (max-width: 680px) { .intelligent-answer-heading { align-items: flex-start; flex-direction: column; } .intelligent-answer-heading input { max-width: none; width: 100%; } .intelligent-bar-list li { grid-template-columns: 80px minmax(80px, 1fr) auto; } }

@@ -1,0 +1,24 @@
+.attachment-materials, .message-attachments { display:flex; flex-wrap:wrap; align-items:flex-start; gap:6px; }
+.attachment-materials { max-height:20vh; overflow:auto; scrollbar-width:thin; margin:0 0 7px; }
+.attachment-materials[hidden] { display:none; }
+.attachment-card, .message-attachments .attachment-file { min-width:0; max-width:100%; border:1px solid var(--chat-line,#344155); border-radius:9px; background:#142034; }
+.attachment-card { display:flex; align-items:start; }
+.attachment-file { min-width:0; color:#dae2ed; }
+.attachment-file summary { cursor:pointer; display:flex; align-items:center; gap:6px; min-height:31px; padding:4px 8px; }
+.attachment-file summary:hover, .attachment-file summary:focus-visible { background:#233148; border-radius:8px; }
+.attachment-file strong, .attachment-progress strong { font-size:12px; font-weight:550; overflow:hidden; text-overflow:ellipsis; white-space:nowrap; }
+.attachment-file svg { width:15px; height:15px; flex:none; color:#d19c86; }
+.attachment-size, .attachment-status { color:#aebbcf; font-size:11px; }
+.attachment-content { padding:4px 8px 8px; color:#cbd6e7; font-size:12px; overflow-wrap:anywhere; }
+.attachment-content:empty { display:none; }
+.attachment-preview-text { margin:0; white-space:pre-wrap; overflow-wrap:anywhere; max-height:12vh; overflow:auto; scrollbar-width:thin; }
+.attachment-preview-image { display:block; max-height:14vh; max-width:min(100%,320px); object-fit:contain; }
+.attachment-progress { display:grid; gap:2px; padding:5px 8px; }
+.attachment-remove, .attachment-retry { min-height:30px; padding:2px 8px; background:transparent; border:0; border-radius:6px; color:#becadd; cursor:pointer; }
+.attachment-remove:hover, .attachment-retry:hover { background:#25364d; color:white; }
+.attachment-failed { border-color:#90674d; }
+.attachment-choose { display:inline-flex; gap:5px; align-items:center; }
+.attachment-choose svg { width:15px; height:15px; }
+.room-drop-active { outline:2px dashed #eca07f; outline-offset:3px; }
+.message-attachments, .room-message-refs { margin-top:8px; }
+.room-message-refs { display:flex; flex-wrap:wrap; gap:8px; color:#aebbd0; font-size:11px; }

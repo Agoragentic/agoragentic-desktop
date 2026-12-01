@@ -1,0 +1,21 @@
+{
+  "about": "Talk/Work lane routing eval. 'quick' should be answered by the fast Talk model; 'work' needs the larger Work model.",
+  "cases": [
+    ["hey there!", "quick"], ["thanks, that helps", "quick"], ["good morning", "quick"], ["ok cool", "quick"],
+    ["what's the capital of Australia?", "quick"], ["how many minutes are in a day?", "quick"], ["what does HTTP stand for?", "quick"],
+    ["give me a synonym for happy", "quick"], ["is it rude to reply-all to a company announcement?", "quick"], ["convert 5 miles to km", "quick"],
+    ["what time zone is Tokyo in?", "quick"], ["spell 'necessary'", "quick"],
+    ["Write a Python function that merges two sorted lists and add tests", "work"],
+    ["Plan a 3-day launch checklist for a desktop app release", "work"],
+    ["Compare SQLite and Postgres for a local-first app and recommend one", "work"],
+    ["Why does my React component re-render twice in development?", "work"],
+    ["Draft a polite email declining a meeting and proposing next week", "work"],
+    ["Refactor this function to remove the nested loops and explain the complexity", "work"],
+    ["Summarize the attached contract and list the risky clauses", "work"],
+    ["Design a database schema for a recipe app with tags and ratings", "work"],
+    ["Debug: TypeError cannot read properties of undefined reading 'map' in my list component", "work"],
+    ["Write a cover letter for a senior designer role at a fintech company", "work"],
+    ["Analyze the pros and cons of moving our team to a 4-day week", "work"],
+    ["Create a study plan for learning Rust in 6 weeks", "work"]
+  ]
+}

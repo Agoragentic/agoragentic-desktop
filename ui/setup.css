@@ -1,0 +1,23 @@
+.setup-view { max-width: 760px; width:100%; padding:clamp(28px,8vh,86px) clamp(20px,5vw,56px) 30px; }
+.setup-page { margin:auto; }
+.setup-welcome { margin:0 0 25px; }
+.setup-welcome img { display:block; margin:0 0 18px; }
+.setup-welcome h1 { font-size:clamp(30px,4vw,43px); line-height:1.08; margin:0 0 10px; }
+.setup-lede { color:var(--muted); margin:0; font-size:16px; }
+.setup-quick { padding:clamp(18px,3vw,28px); }
+.setup-quick h2 { margin:0 0 10px; font-size:21px; }
+.setup-quick p { margin:5px 0; }
+.setup-location { overflow-wrap:anywhere; }
+.setup-quick .setup-primary { display:block; margin-top:20px; min-width:148px; }
+.setup-quick progress { width:100%; margin-top:14px; accent-color:#e8613a; }
+.setup-quick [hidden] { display:none; }
+.setup-progress:not(:empty) { margin-top:12px; }
+.setup-customize { margin:12px 0; }
+.setup-customize > summary { font-size:15px; }
+.setup-customize summary { color:var(--muted); cursor:pointer; padding:12px 0; font-weight:550; }
+.setup-customize fieldset { min-width:0; padding:0 0 14px; border:0; }
+.setup-customize fieldset > details { border-top:1px solid var(--line); margin:12px 0; }
+.setup-customize .field { margin:8px 0; }
+.setup-actions { display:flex; flex-wrap:wrap; gap:8px; margin:8px 0; }
+.setup-customize .model-library { margin-top:6px; }
+@media(max-height:620px) { .setup-view {padding-top:20px;} .setup-welcome img {height:36px;width:36px;margin-bottom:10px;} }

@@ -1,0 +1,23 @@
+.room-activity { margin:0 0 5px; color:var(--chat-muted); flex:none; }
+.room-activity > summary { display:flex; align-items:center; gap:8px; min-height:32px; width:100%; cursor:pointer; list-style:none; border-radius:7px; padding:4px 8px; font:500 12px/1.4 Inter,sans-serif; }
+.room-activity > summary:hover { background:#142032; }
+.room-activity > summary > svg { width:15px; height:15px; color:#ed967a; }
+.room-activity-label { color:#d0d9e6; }
+.room-activity-glance { margin-left:auto; }
+.room-activity > summary::after { content:""; width:6px; height:6px; border-right:1.5px solid currentColor; border-bottom:1.5px solid currentColor; transform:rotate(45deg); margin:0 4px 3px; }
+.room-activity[open] > summary::after { transform:rotate(225deg); margin-top:5px; }
+.room-activity .room-working { display:inline-flex; align-items:center; gap:5px; min-height:0; color:#94d6bb; }
+.room-activity .room-working:empty { display:none; }
+.room-activity .room-working .agent-avatar { width:22px; height:22px; }
+.room-activity-body { max-height:min(35vh,300px); overflow:auto; scrollbar-width:none; padding:2px 10px 10px; border:1px solid var(--chat-line); border-radius:10px; background:#101a2b; }
+.room-activity-body h3 { margin:10px 0 3px; font:600 12px/1.4 Inter,sans-serif; color:#bcc8d8; }
+.room-task-row { display:grid; grid-template-columns:28px minmax(0,1fr) auto; align-items:start; gap:9px; padding:8px 0; }
+.room-task-row+.room-task-row { border-top:1px solid #233047; }
+.room-task-row .agent-avatar { width:28px; height:28px; }
+.room-task-copy { font:400 12px/1.4 Inter,sans-serif; min-width:0; }
+.room-task-copy b { color:var(--chat-fg); }
+.room-task-type { color:#a2afc4; margin-left:6px; }
+.room-task-copy p { margin:2px 0 0; color:#c0cad9; overflow-wrap:anywhere; }
+.room-task-state { font:500 11px/1.4 Inter,sans-serif; color:#bfcadd; }
+.room-task-state[data-active=true] { color:#94d6bb; }
+.room-activity-empty { font-size:12px; margin:10px 0 4px; }

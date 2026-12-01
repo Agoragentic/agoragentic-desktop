@@ -1,0 +1,24 @@
+.project-note-card { width:min(100%,780px); max-width:100%; padding:16px; border:1px solid var(--chat-line,#31425a); border-radius:13px; background:#111c2c; overflow-wrap:anywhere; }
+.project-note-card h3 { margin:8px 0 4px; font-size:17px; line-height:1.4; }
+.note-meta, .note-actions, .note-source { display:flex; flex-wrap:wrap; align-items:center; gap:8px; }
+.note-meta { font-size:12px; color:#c9d5e4; justify-content:space-between; }
+.note-state { color:#efb196; font-size:12px; }
+.note-actions { margin:8px 0; }
+.note-fold { padding:4px 0; font-size:12px; }
+.note-fold summary { cursor:pointer; color:#bacbe1; padding:4px 0; }
+.note-caption { display:block; font-size:12px; margin:9px 0 1px; }
+.note-destination, .note-digest, .note-preview { font:12px/1.5 "JetBrains Mono",Consolas,monospace; white-space:pre-wrap; overflow-wrap:anywhere; margin:3px 0; }
+.note-editor { display:block; width:100%; min-height:98px; margin:7px 0; resize:vertical; }
+.note-preview { max-height:30vh; overflow:auto; }
+.note-latest { font-size:13px; color:#c7d6e7; }
+.note-sources { border:1px solid var(--chat-line,#324258); border-radius:8px; }
+.note-sources legend,.note-source { padding:4px; font-size:13px; }
+.note-source input[type=checkbox] { width:auto; }
+.project-note-form { max-width:34em; }
+.note-actions:empty,.project-note-card .status:empty { display:none; }
+.project-note-card .note-editor, .project-note-card .note-preview { scrollbar-width:none; }
+.project-note-card .note-editor::-webkit-scrollbar, .project-note-card .note-preview::-webkit-scrollbar { display:none; }
+.project-note-card .note-actions .conversation-action--primary { background:#ee8b66; color:#1b1516; border:1px solid #ee8b66; border-radius:8px; font-weight:650; padding:7px 12px; }
+.project-note-card .note-actions .conversation-action--primary:hover { background:#f5a284; }
+.project-note-card .note-actions button:disabled { opacity:.5; }
+.project-note-card .note-actions button:focus-visible, .project-note-card summary:focus-visible { outline:2px solid #ffb095; outline-offset:2px; }

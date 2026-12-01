@@ -1,0 +1,532 @@
+"use strict";
+const fs = require("node:fs");
+const fsp = require("node:fs/promises");
+const path = require("node:path");
+const { createHash, randomUUID } = require("node:crypto");
+const { setTimeout: sleep } = require("node:timers/promises");
+const { inspectHardware, recommendModel, gpuOf, deviceFor, withGpuReserve } = require("./hardware.cjs");
+const { engineLayout } = require("./platform.cjs");
+const MiB = 1048576;
+const CATALOG = Object.freeze(
+  require("./catalog.json").map((x) =>
+    Object.freeze({ ...x, sizeMiB: x.bytes / MiB }),
+  ),
+);
+const safeRepo = (s) =>
+  typeof s === "string" &&
+  /^[\w-][\w.-]*\/[\w-][\w.-]*$/.test(s) &&
+  !s.includes("..") &&
+  s.length <= 180;
+const validFile = (s) =>
+  typeof s === "string" &&
+  s.length <= 240 &&
+  s
+    .split("/")
+    .every((p) => /^[\w-][\w.-]{0,120}$/.test(p) && !p.includes("..")) &&
+  /\.gguf$/i.test(s) &&
+  !/(?:mmproj|[-.]\d{5}-of-\d{5})/i.test(s);
+function cleanDirectory(dir) {
+  if (typeof dir !== "string" || !path.isAbsolute(dir))
+    throw Error("Choose an absolute model-library folder.");
+  const resolved = path.resolve(dir);
+  for (let curr = resolved; ; curr = path.dirname(curr)) {
+    if (fs.existsSync(curr) && fs.lstatSync(curr).isSymbolicLink())
+      throw Error("Choose a model folder without reparse points.");
+    if (curr === path.dirname(curr)) break;
+  }
+  return resolved;
+}
+async function hashFile(file, signal, report) {
+  const hash = createHash("sha256");
+  let done = 0;
+  for await (const data of fs.createReadStream(file, {
+    highWaterMark: 2 * MiB,
+    signal,
+  })) {
+    hash.update(data);
+    done += data.length;
+    report?.(done);
+  }
+  return hash.digest("hex");
+}
+async function fetchModel(fetchImpl, source, range, signal) {
+  let url = new URL(source);
+  for (let i = 0; i < 6; i++) {
+    if (
+      url.protocol !== "https:" ||
+      url.username ||
+      url.password ||
+      url.port ||
+      !(
+        url.hostname === "huggingface.co" ||
+        url.hostname.endsWith(".huggingface.co") ||
+        url.hostname.endsWith(".hf.co")
+      )
+    )
+      throw Error("Unexpected Hugging Face download host.");
+    signal.throwIfAborted();
+    const res = await fetchImpl(url, {
+      headers: range ? { Range: range } : {},
+      redirect: "manual",
+      signal,
+    });
+    if ([301, 302, 303, 307, 308].includes(res.status)) {
+      const location = res.headers.get("location");
+      await res.body?.cancel?.();
+      if (!location) throw Error("Missing model download location.");
+      url = new URL(location, url);
+      continue;
+    }
+    return res;
+  }
+  throw Error("Too many model download redirects.");
+}
+async function transfer(spec, temp, fetchImpl, controller, report) {
+  const size = spec.bytes,
+    step = 16 * MiB,
+    signal = controller.signal;
+  const file = await fsp.open(temp, "wx");
+  let next = 0,
+    finished = 0;
+  const url =
+    "https://huggingface.co/" +
+    spec.repo +
+    "/resolve/" +
+    spec.revision +
+    "/" +
+    spec.file.split("/").map(encodeURIComponent).join("/");
+  const progress = new Map();
+  function update() {
+    report(finished + [...progress.values()].reduce((n, v) => n + v, 0));
+  }
+  async function worker() {
+    while (next < size) {
+      signal.throwIfAborted();
+      const start = next;
+      next += step;
+      const end = Math.min(size, next) - 1;
+      for (let attempt = 0; ; attempt++) {
+        let received = 0;
+        const attemptCtrl = new AbortController();
+        try {
+          const combined = AbortSignal.any([
+            signal,
+            attemptCtrl.signal,
+            AbortSignal.timeout(120000),
+          ]);
+          const range = size > step ? "bytes=" + start + "-" + end : null;
+          const res = await fetchModel(
+            fetchImpl,
+            url + (range ? "?slice=" + start + "&attempt=" + attempt : ""),
+            range,
+            combined,
+          );
+          if (
+            !res.ok ||
+            !res.body ||
+            (range &&
+              (res.status !== 206 ||
+                res.headers.get("content-range") !==
+                  "bytes " + start + "-" + end + "/" + size))
+          )
+            throw Error(
+              "Hugging Face returned unexpected download data (HTTP " +
+                res.status +
+                ").",
+            );
+          for await (const block of res.body) {
+            combined.throwIfAborted();
+            if (received + block.length > end - start + 1)
+              throw Error("Model transfer exceeded its pinned size.");
+            let offset = 0;
+            while (offset < block.length) {
+              const wrote = await file.write(
+                block,
+                offset,
+                block.length - offset,
+                start + received + offset,
+              );
+              if (!wrote.bytesWritten)
+                throw Error("Could not write model file.");
+              offset += wrote.bytesWritten;
+            }
+            received += block.length;
+            progress.set(start, received);
+            update();
+          }
+          if (received !== end - start + 1)
+            throw Error("Model transfer ended before the pinned size.");
+          progress.delete(start);
+          finished += received;
+          update();
+          break;
+        } catch (e) {
+          attemptCtrl.abort();
+          progress.delete(start);
+          signal.throwIfAborted();
+          if (
+            attempt >= 3 ||
+            /unexpected .*host|exceeded its pinned size|ENOSPC|EACCES/i.test(
+              e.message,
+            )
+          )
+            throw e;
+          await sleep(500 * 2 ** attempt, undefined, { signal });
+        }
+      }
+    }
+  }
+  try {
+    const outcomes = await Promise.allSettled(
+      Array.from({ length: Math.min(4, Math.ceil(size / step)) }, () =>
+        worker().catch((e) => {
+          if (!signal.aborted) controller.abort(e);
+          throw e;
+        }),
+      ),
+    );
+    const failure = outcomes.find((o) => o.status === "rejected");
+    if (failure) throw signal.reason || failure.reason;
+    await file.sync();
+  } finally {
+    await file.close();
+  }
+}
+function createModelLibrary({
+  getState,
+  updateState,
+  pickFolder,
+  defaultDirectory,
+  engine,
+  resources,
+  fetchImpl = fetch,
+  hardware = () =>
+    inspectHardware({
+      // Windows lists Vulkan cards with the bundled Vulkan build; macOS reads the Apple GPU from the system.
+      vulkanBinary:
+        resources && engineLayout(resources).gpu?.backend === "vulkan" ? engineLayout(resources).gpu.binary : undefined,
+    }),
+  catalog = CATALOG,
+}) {
+  const discovered = new Map(),
+    statCache = new Map();
+  let op;
+  const state = () => getState().modelLibrary || {};
+  const root = () => cleanDirectory(state().directory || defaultDirectory);
+  const installed = () => state().models || {};
+  const lookup = (id) =>
+    catalog.find((x) => x.id === id) || discovered.get(id) || installed()[id];
+  function present(item) {
+    return (
+      !!item?.path &&
+      fs.existsSync(item.path) &&
+      fs.lstatSync(item.path).isFile()
+    );
+  }
+  function checkPath(item) {
+    if (
+      !present(item) ||
+      path.dirname(item.path) !== cleanDirectory(path.dirname(item.path))
+    )
+      throw Error(
+        "The verified model file is unavailable on its original drive.",
+      );
+    return item.path;
+  }
+  async function confirmFile(item, signal, report) {
+    const filename = checkPath(item),
+      s = await fsp.stat(filename);
+    if (s.size !== item.bytes) throw Error("The model file size has changed.");
+    const marker = [item.sha256, s.size, s.mtimeMs, s.ctimeMs].join("/");
+    if (statCache.get(filename) !== marker) {
+      if ((await hashFile(filename, signal, report)) !== item.sha256)
+        throw Error("Model SHA-256 verification failed.");
+      statCache.set(filename, marker);
+    }
+  }
+  async function metadata(route) {
+    const res = await fetchImpl("https://huggingface.co/api/models" + route, {
+      redirect: "error",
+      signal: AbortSignal.timeout(20000),
+    });
+    if (!res.ok) throw Error("Hugging Face returned HTTP " + res.status + ".");
+    return res.json();
+  }
+  async function download(id, operationId = randomUUID()) {
+    if (op) throw Error("A model transfer is already in progress.");
+    const spec = lookup(id);
+    if (!spec)
+      throw Error("Choose a model from the catalog or search results.");
+    const dir = root();
+    await fsp.mkdir(dir, { recursive: true });
+    cleanDirectory(dir);
+    if (op) throw Error("A model transfer is already in progress.");
+    const localName = catalog.some((c) => c.id === id)
+      ? spec.file
+      : spec.sha256.slice(0, 16) + "-" + path.posix.basename(spec.file);
+    const current = installed()[id];
+    const target = present(current) ? current.path : path.join(dir, localName);
+    const temp = path.join(dir, "." + randomUUID() + ".partial");
+    const controller = new AbortController(),
+      signal = controller.signal;
+    op = {
+      operationId,
+      id,
+      controller,
+      bytes: 0,
+      total: spec.bytes,
+      phase: "Verifying",
+    };
+    const report = (n) => {
+      op.bytes = n;
+    };
+    try {
+      const entry = { ...spec, path: target };
+      let reused = false;
+      if (fs.existsSync(target)) {
+        await confirmFile(entry, signal, report);
+        reused = true;
+      } else {
+        const disk = await fsp.statfs(dir);
+        if (disk.bavail * disk.bsize < spec.bytes + 256 * MiB)
+          throw Error(
+            "The model drive needs " +
+              ((spec.bytes + 256 * MiB) / MiB / 1024).toFixed(1) +
+              " GiB free.",
+          );
+        op.phase = "Downloading";
+        await transfer(spec, temp, fetchImpl, controller, report);
+        op.phase = "Verifying";
+        report(0);
+        if ((await hashFile(temp, signal, report)) !== spec.sha256)
+          throw Error("Model SHA-256 verification failed.");
+        signal.throwIfAborted();
+        try {
+          await fsp.link(temp, target);
+        } catch (error) {
+          if (
+            process.platform !== "win32" ||
+            !["EPERM", "ENOTSUP", "EINVAL", "ENOSYS"].includes(error.code)
+          )
+            throw error;
+          const exec = require("node:util").promisify(
+            require("node:child_process").execFile,
+          );
+          await exec(
+            "powershell.exe",
+            [
+              "-NoProfile",
+              "-NonInteractive",
+              "-Command",
+              "$ErrorActionPreference='Stop'; [IO.File]::Move($env:AGORA_MODEL_TEMP,$env:AGORA_MODEL_FINAL)",
+            ],
+            {
+              windowsHide: true,
+              env: {
+                ...process.env,
+                AGORA_MODEL_TEMP: temp,
+                AGORA_MODEL_FINAL: target,
+              },
+            },
+          );
+        }
+        const s = await fsp.stat(target);
+        statCache.set(
+          target,
+          [spec.sha256, s.size, s.mtimeMs, s.ctimeMs].join("/"),
+        );
+      }
+      signal.throwIfAborted();
+      updateState((s) => {
+        s.modelLibrary ??= {};
+        s.modelLibrary.models ??= {};
+        s.modelLibrary.models[id] = {
+          ...entry,
+          verifiedAt: new Date().toISOString(),
+        };
+      });
+      return { id, path: target, bytes: spec.bytes, verified: true, reused };
+    } finally {
+      await fsp.rm(temp, { force: true }).catch(() => {});
+      op = undefined;
+    }
+  }
+  async function rpc(action, p = {}) {
+    const dir = root();
+    if (action === "list") {
+      const items = new Map(
+        [...catalog, ...Object.values(installed())].map((x) => [x.id, x]),
+      );
+      let freeDiskMiB;
+      try {
+        const disk = await fsp.statfs(
+          fs.existsSync(dir) ? dir : path.dirname(dir),
+        );
+        freeDiskMiB = Math.floor((disk.bavail * disk.bsize) / MiB);
+      } catch {
+        freeDiskMiB = null;
+      }
+      return {
+        directory: dir,
+        running: engine.current?.()?.model || null,
+        freeDiskMiB,
+        selected: state().selected || "",
+        catalog: [...items.values()].map((x) => ({
+          ...x,
+          installed: present(installed()[x.id]),
+        })),
+      };
+    }
+    if (action === "load") {
+      // Load an on-disk model into memory now. Chat keeps using the selected model and reloads it when needed.
+      if (!installed()[p.id]) throw Error("Download this model before loading it.");
+      const live = await rpc.connect({ id: p.id });
+      return { running: live?.model || p.id };
+    }
+    if (action === "unload") {
+      await engine.unload();
+      return { unloaded: true };
+    }
+    if (action === "hardware") return hardware();
+    if (action === "recommend") {
+      await fsp.mkdir(dir, { recursive: true });
+      const disk = await fsp.statfs(dir);
+      return recommendModel(
+        await hardware(),
+        catalog.map((x) => ({ ...x, installed: present(installed()[x.id]) })),
+        (disk.bavail * disk.bsize) / MiB,
+      );
+    }
+    if (action === "chooseDirectory") {
+      if (op) throw Error("Finish or cancel the active transfer first.");
+      const pick = await pickFolder();
+      if (!pick) return { cancelled: true };
+      const directory = cleanDirectory(pick);
+      await fsp.mkdir(directory, { recursive: true });
+      await fsp.access(directory, fs.constants.W_OK);
+      updateState((s) => {
+        s.modelLibrary ??= {};
+        s.modelLibrary.directory = directory;
+      });
+      return { directory };
+    }
+    if (action === "search") {
+      const q = String(p.query || "")
+        .trim()
+        .slice(0, 120);
+      if (!q) return [];
+      const entries = await metadata(
+        "?filter=gguf&limit=20&search=" + encodeURIComponent(q),
+      );
+      return entries
+        .filter((x) => safeRepo(x.id) && !x.private && !x.gated)
+        .map((x) => ({ repo: x.id }));
+    }
+    if (action === "files") {
+      if (!safeRepo(p.repo)) throw Error("Invalid Hugging Face repository.");
+      const m = await metadata("/" + p.repo + "?blobs=true");
+      if (m.private || m.gated || !/^[a-f0-9]{40}$/.test(m.sha))
+        throw Error("Choose a public, ungated GGUF repository.");
+      const specs = [];
+      for (const x of m.siblings || []) {
+        if (
+          !validFile(x.rfilename) ||
+          !/^[a-f0-9]{64}$/.test(x.lfs?.sha256) ||
+          !Number.isSafeInteger(x.size) ||
+          x.size <= 0
+        )
+          continue;
+        const s = {
+          id: "hf-" + x.lfs.sha256,
+          repo: p.repo,
+          revision: m.sha,
+          file: x.rfilename,
+          bytes: x.size,
+          sizeMiB: x.size / MiB,
+          sha256: x.lfs.sha256,
+          label: p.repo + " · " + x.rfilename,
+          license: String(m.cardData?.license || "See publisher model card"),
+        };
+        discovered.set(s.id, s);
+        specs.push(s);
+        if (specs.length >= 160) break;
+      }
+      return specs;
+    }
+    if (action === "download") return download(p.id, p.operationId);
+    if (action === "status") {
+      const match = op && (!p.operationId || op.operationId === p.operationId);
+      return match
+        ? {
+            active: true,
+            operationId: op.operationId,
+            id: op.id,
+            bytes: op.bytes,
+            total: op.total,
+            phase: op.phase,
+          }
+        : { active: false };
+    }
+    if (action === "cancel") {
+      if (!op || op.operationId !== p.operationId) return { cancelled: false };
+      op.controller.abort(new Error("Transfer cancelled."));
+      return { cancelled: true };
+    }
+    if (action === "select") {
+      const item = installed()[p.id];
+      await confirmFile(item);
+      updateState((s) => {
+        s.modelLibrary.selected = item.id;
+      });
+      return { id: item.id };
+    }
+    throw Error("Unknown model-library action.");
+  }
+  // Say what's actually short: how much is free, what the model needs, and whether it's this app or other programs.
+  function memoryShort(h, item, live) {
+    const gb = (mib) => (mib / 1024).toFixed(1) + " GB";
+    const free = h.availableRamMiB ?? h.ramMiB, need = item.bytes / MiB + 1600;
+    const who = live ? "Another model is loaded in this app; it unloads when idle, or " : "Other programs are using most of your memory; ";
+    const freeText = Number.isFinite(free) ? gb(free) : "too little";
+    // On a graphics card the model goes to its memory, but loading still needs some free RAM.
+    if (gpuOf(h) && free < 1300) return "Not enough free memory to start " + (item.name || item.id) + ": loading it needs at least 1.3 GB of free RAM and " + freeText + " is free. " + who + "close some apps and try again.";
+    return "Not enough free memory to load " + (item.name || item.id) + ": it needs about " + gb(need) + " and " + freeText + " is free. " + who + "close some apps or choose a smaller model.";
+  }
+  // Where and how a library model would run (GPU or CPU), without loading it. `reserveMiB` keeps GPU memory free for
+  // another model already resident (the other lane).
+  rpc.plan = async ({ id, reserveMiB = 0, preferCpu = false } = {}) => {
+    const item = installed()[id];
+    if (!item) throw Error("That model isn't downloaded.");
+    await confirmFile(item);
+    const h = await hardware();
+    const gpu = withGpuReserve(h, reserveMiB);
+    const fitsGPU = !preferCpu && gpu && recommendModel(gpu, [item]);
+    if (fitsGPU) return { modelPath: item.path, modelId: item.id, backend: h.backend, device: deviceFor(h), sizeMiB: item.bytes / MiB };
+    if (!recommendModel({ ...h, backend: "cpu" }, [item])) throw Error("Available memory is below the estimated model requirement. Choose a smaller model.");
+    return { modelPath: item.path, modelId: item.id, backend: "cpu", sizeMiB: item.bytes / MiB };
+  };
+  rpc.connect = async ({ id } = {}) => {
+    const item = installed()[id || state().selected];
+    await confirmFile(item);
+    const live = engine.current?.();
+    if (live?.model === item.id) { engine.touch?.(); return live; }
+    const h = await hardware();
+    const fitsGPU = gpuOf(h) && recommendModel(h, [item]);
+    const fitsCPU = recommendModel({ ...h, backend: "cpu" }, [item]);
+    if (!fitsGPU && !fitsCPU) throw Error(memoryShort(h, item, live));
+    if (!fitsGPU)
+      return engine.connect({
+        modelPath: item.path,
+        modelId: item.id,
+        backend: "cpu",
+      });
+    return engine.connect({
+      modelPath: item.path,
+      modelId: item.id,
+      backend: h.backend,
+      device: deviceFor(h),
+    });
+  };
+  return rpc;
+}
+module.exports = { createModelLibrary, CATALOG, cleanDirectory, transfer, hashFile };

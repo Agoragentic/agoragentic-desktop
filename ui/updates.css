@@ -1,0 +1,56 @@
+/* Updates, as Linger shows them: a red dot on the avatar while an update is ready (or available to download), the
+   account menu's "Agoragentic Desktop X is ready to install" with a Restart to Update button, and a card while
+   Desktop closes for the installer and reopens on the new version. */
+#workspace-tools > summary { position: relative; }
+#workspace-tools.has-update > summary::after {
+  content: "";
+  position: absolute;
+  top: 1px;
+  right: 1px;
+  width: 9px;
+  height: 9px;
+  border-radius: 50%;
+  background: #e5484d;
+  box-shadow: 0 0 0 2px var(--rail, #0c1222);
+  pointer-events: none;
+}
+.account-update { margin: 2px 6px 4px; padding: 0 2px; background: none; color: inherit; font-size: 13px; line-height: 1.4; }
+.account-restart {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  width: calc(100% - 12px);
+  margin: 2px 6px 6px;
+  padding: 8px 10px;
+  border: 0;
+  border-radius: 8px;
+  background: rgb(255 255 255 / 7%);
+  color: inherit;
+  font: 500 13px Inter, sans-serif;
+  text-align: left;
+  cursor: pointer;
+}
+.account-restart:hover, .account-restart:focus-visible { background: rgb(255 255 255 / 12%); }
+.account-restart:disabled { opacity: 0.6; cursor: default; }
+.account-restart svg { width: 15px; height: 15px; flex: none; }
+
+.updating-veil {
+  position: fixed;
+  inset: 0;
+  z-index: 1000;
+  display: grid;
+  place-items: center;
+  background: rgb(6 10 20 / 72%);
+  backdrop-filter: blur(4px);
+}
+.updating-card {
+  width: min(380px, calc(100vw - 48px));
+  padding: 28px 26px 24px;
+  border-radius: 14px;
+  background: #111a2e;
+  box-shadow: 0 0 0 1px rgb(255 255 255 / 8%), 0 18px 48px rgb(0 0 0 / 45%);
+  text-align: center;
+}
+.updating-card img { width: 44px; height: 44px; border-radius: 10px; }
+.updating-card h2 { margin: 14px 0 6px; font: 600 17px Inter, sans-serif; }
+.updating-card p { margin: 0; color: #aab4c4; font-size: 13px; line-height: 1.5; }

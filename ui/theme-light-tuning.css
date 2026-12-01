@@ -1,0 +1,9 @@
+/* Hand-tuned light-mode fixes, on top of the generated ui/theme-light.css. */
+:root[data-theme="light"] { --focus-ring: 0 0 0 2px #ffffff, 0 0 0 4px rgba(232, 97, 58, 0.7); }
+/* Text on the orange primary buttons stays dark-on-orange in dark mode; in light mode white reads better. */
+:root[data-theme="light"] .btn.primary { color: #ffffff; }
+/* The chat home banner is a dark photo in both themes: its words stay light. */
+:root[data-theme="light"] .chat-page .workroom-intro .empty-title { color: #faf6f2; }
+:root[data-theme="light"] .chat-page .workroom-intro .empty-description { color: rgba(250, 246, 242, 0.8); }
+/* Primary buttons keep their orange fill and white label everywhere. */
+:root[data-theme="light"] .btn.primary { background: var(--accent); border-color: var(--accent); color: #ffffff; }

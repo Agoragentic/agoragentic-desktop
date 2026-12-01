@@ -1,0 +1,78 @@
+/* Profile, Wiki and Learning (0.19) */
+.user-profile-page { display:grid; gap:16px; max-width:1100px; }
+.profile-tabs { display:flex; gap:22px; border-bottom:1px solid #26344b; }
+.profile-tab { background:transparent; border:0; border-bottom:2px solid transparent; padding:8px 0 10px; margin-bottom:-1px; color:#8fa0b8; font:600 18px "Space Grotesk",Inter,sans-serif; cursor:pointer; min-height:0; box-shadow:none; }
+.profile-tab:hover { color:#e7edf6; }
+.profile-tab[aria-selected="true"] { color:#fff; border-bottom-color:#e8613a; }
+.profile-tab:focus-visible { outline:2px solid #e8613a; outline-offset:3px; }
+.profile-status:empty { display:none; }
+.profile-view[hidden] { display:none; }
+.profile-onboard { display:grid; gap:12px; padding:20px 22px; border-radius:14px; background:linear-gradient(120deg,#2a1a17 0%,#16223a 60%); border:1px solid #5b3426; margin-bottom:18px; }
+.profile-onboard h2 { margin:0; font:600 18px "Space Grotesk",Inter,sans-serif; }
+.profile-onboard p { margin:0; font-size:13px; line-height:1.55; }
+.profile-onboard-sources { display:grid; grid-template-columns:repeat(auto-fill,minmax(240px,1fr)); gap:6px; }
+.profile-onboard-source, .profile-source { display:flex; align-items:center; gap:8px; padding:7px 10px; border-radius:8px; background:#121c2f; border:1px solid #26344b; font-size:13px; cursor:pointer; }
+.profile-onboard .btn.primary { justify-self:start; }
+.profile-source-tile { display:inline-grid; place-items:center; flex:none; width:22px; height:22px; border-radius:6px; font:700 10px Inter,sans-serif; color:#fff; }
+.profile-layout { display:grid; grid-template-columns:minmax(0,1fr) 300px; gap:28px; align-items:start; }
+.profile-main { display:grid; gap:10px; min-width:0; }
+.profile-section-head { display:flex; align-items:baseline; justify-content:space-between; }
+.profile-main h2 { margin:0; font:600 20px "Space Grotesk",Inter,sans-serif; color:#f1f5fb; }
+.profile-subhead { margin-top:18px !important; }
+.profile-background { margin:0; font-size:15px; line-height:1.7; color:#dbe4f0; }
+.profile-timeline { display:grid; gap:0; }
+.profile-timeline-row { display:grid; grid-template-columns:120px minmax(0,1fr); gap:20px; padding:14px 0; border-top:1px solid #1e2a3e; }
+.profile-when { color:#8fa0b8; font-size:14px; }
+.profile-what { display:grid; gap:3px; min-width:0; }
+.profile-org strong { font-size:15px; color:#f1f5fb; }
+.profile-role { font-size:14px; color:#dbe4f0; }
+.profile-what p { margin:2px 0 0; font-size:13.5px; line-height:1.55; }
+.profile-highlights { margin:4px 0 0; padding-left:16px; font-size:13px; color:#a9b6c9; display:grid; gap:2px; }
+.profile-row-actions { display:flex; gap:12px; margin-top:4px; opacity:0; transition:opacity .12s; }
+.profile-timeline-row:hover .profile-row-actions, .profile-timeline-row:focus-within .profile-row-actions { opacity:1; }
+.profile-row-actions textarea { flex:1; }
+.user-profile-page .profile-link { background:transparent; border:0; padding:0; color:#ed997e; font:600 12.5px Inter,sans-serif; cursor:pointer; min-height:0; box-shadow:none; }
+.user-profile-page .profile-link:hover { text-decoration:underline; }
+.profile-owner { position:sticky; top:12px; display:grid; gap:10px; justify-items:center; padding:20px; background:#111a2b; border:1px solid #26344b; border-radius:14px; }
+.profile-owner-name { font:600 15px Inter,sans-serif; color:#f1f5fb; }
+.profile-avatar { display:grid; place-items:center; width:64px; height:64px; border-radius:16px; background:#1d2a40; color:#ffb79c; font:600 22px "Space Grotesk",sans-serif; }
+.profile-owner-facts { justify-self:stretch; display:grid; grid-template-columns:96px minmax(0,1fr); gap:8px 12px; margin:6px 0 0; font-size:13px; }
+.profile-owner-facts dt { color:#8597b0; }
+.profile-owner-facts dd { margin:0; color:#e2e8f0; overflow-wrap:anywhere; }
+.profile-owner-label { justify-self:stretch; font-size:13px; color:#8597b0; }
+.profile-source-tiles { justify-self:stretch; display:flex; flex-wrap:wrap; gap:4px; }
+.user-profile-page .profile-source-add { width:22px; height:22px; padding:0; border-radius:6px; background:#1d2a40; border:1px dashed #3a4c68; color:#c3cfdf; cursor:pointer; min-height:0; line-height:1; box-shadow:none; }
+.profile-owner-edit { justify-self:stretch; display:grid; gap:8px; }
+.profile-warning { margin:0; font-size:12px; color:#f2c27a; text-align:center; }
+.wiki-grid { display:grid; grid-template-columns:minmax(0,1fr) 380px; gap:28px; }
+.wiki-col { display:grid; gap:24px; align-content:start; min-width:0; }
+.wiki-section { display:grid; gap:10px; }
+.wiki-section h2 { margin:0; font:600 18px "Space Grotesk",Inter,sans-serif; color:#f1f5fb; }
+.wiki-section-head { display:flex; align-items:baseline; justify-content:space-between; }
+.wiki-daily { display:grid; gap:6px; max-width:380px; padding:16px 18px; border-radius:14px; background:#111a2b; border:1px solid #26344b; }
+.wiki-daily strong { font-size:14.5px; line-height:1.45; color:#f1f5fb; }
+.wiki-daily ul { margin:0; padding-left:16px; font-size:13px; color:#c6d0dd; display:grid; gap:3px; }
+.wiki-daily-date { font-size:12px; color:#8597b0; }
+.wiki-label { margin-top:6px; font:600 11px Inter,sans-serif; letter-spacing:.06em; text-transform:uppercase; color:#8597b0; }
+.wiki-cards { display:grid; grid-template-columns:repeat(auto-fill,minmax(180px,1fr)); gap:10px; }
+.wiki-people { display:grid; grid-template-columns:repeat(2,minmax(0,1fr)); gap:10px; }
+.wiki-list { display:grid; gap:8px; }
+.user-profile-page .wiki-card { display:flex; gap:10px; text-align:left; padding:14px; border-radius:12px; background:#111a2b; border:1px solid #26344b; color:#e2e8f0; cursor:pointer; min-height:0; box-shadow:none; font:inherit; }
+.user-profile-page .wiki-card:hover, .user-profile-page .wiki-card:focus-visible { border-color:#e8613a; outline:none; }
+.wiki-card--cards { min-height:110px; align-items:flex-start; }
+.wiki-card--people { flex-direction:column; align-items:center; text-align:center; }
+.wiki-card--list { align-items:center; padding:10px 12px; }
+.wiki-card-text { display:grid; gap:4px; min-width:0; }
+.wiki-card--people .wiki-card-text { justify-items:center; }
+.wiki-card-text strong { font-size:14px; color:#f1f5fb; overflow-wrap:anywhere; }
+.wiki-card-text small { font-size:12px; }
+.wiki-initials { display:grid; place-items:center; width:36px; height:36px; border-radius:50%; background:#1b2c4a; color:#9cc3ff; font:600 12.5px Inter,sans-serif; }
+.wiki-company-icon { display:grid; place-items:center; width:30px; height:30px; border-radius:8px; background:#1d2a40; color:#a9bad2; font-size:14px; }
+.wiki-empty { margin:0; font-size:13px; }
+.wiki-entry-dialog { max-width:520px; display:grid; gap:10px; color:#e2e8f0; background:#131d30; border:1px solid #38465c; border-radius:14px; padding:20px; }
+.wiki-entry-dialog::backdrop { background:#060b15b8; }
+.wiki-entry-dialog h2 { margin:0; font:600 20px "Space Grotesk",sans-serif; }
+.wiki-entry-dialog p { margin:0; line-height:1.55; }
+@media (max-width:1000px) { .profile-layout, .wiki-grid { grid-template-columns:1fr; } .profile-owner { position:static; } }
+.user-profile-page .profile-tabs .profile-tab { background:transparent; border:0; border-bottom:2px solid transparent; border-radius:0; padding:8px 0 10px; }
+.user-profile-page .profile-tabs .profile-tab[aria-selected="true"] { border-bottom-color:#e8613a; }

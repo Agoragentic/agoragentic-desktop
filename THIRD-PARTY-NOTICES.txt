@@ -1,0 +1,67 @@
+Agoragentic Desktop includes these components in its Windows distribution.
+
+Electron 45.5.0 and Chromium
+https://github.com/electron/electron/releases/tag/v45.5.0
+See LICENSE.electron.txt and LICENSES.chromium.html in the app folder.
+
+llama.cpp, build b12818 (Windows x64 CPU and Vulkan)
+https://github.com/ggml-org/llama.cpp/tree/b12818
+MIT license. See resources/starter/licenses/llama.cpp-LICENSE.txt.
+The OpenMP runtime license is included in resources/starter/licenses and resources/starter/vulkan.
+Optional models downloaded from Hugging Face are stored separately on the drive selected by the operator. Each model has its own publisher and license.
+
+Qwen2.5-0.5B-Instruct-GGUF, Q4_K_M, from Qwen
+https://huggingface.co/Qwen/Qwen2.5-0.5B-Instruct-GGUF/tree/9217f5db79a29953eb74d5343926648285ec7e67
+Apache License 2.0. Model weights are redistributed unmodified.
+See resources/starter/licenses/Qwen-LICENSE.txt.
+
+Inter, Space Grotesk and JetBrains Mono are distributed under the SIL Open Font License 1.1.
+https://github.com/google/fonts/tree/main/ofl/inter
+https://github.com/google/fonts/tree/main/ofl/spacegrotesk
+https://github.com/google/fonts/tree/main/ofl/jetbrainsmono
+See the separate font license files in licenses/fonts.
+
+Agoragentic Risk Fork classification and decision verification
+https://github.com/Agoragentic/agoragentic-integrations/tree/c307403b0a3993f2bdb048d04217426bebeaa8ea/risk-fork
+MIT license. The unmodified classifier, canonicalization, constants, admission evidence helper, validation utility and LICENSE are included under src/risk-fork.
+
+Agoragentic Micro ECF 0.1.5, ECF Core 1.5.1 and Harness Core 0.4.2
+https://github.com/rhein1/agoragentic-micro-ecf
+https://github.com/rhein1/agoragentic-ecf-core
+https://github.com/rhein1/agoragentic-harness-core
+Apache License 2.0. The official npm packages and their LICENSE files are included in the application archive.
+
+Agoragentic Memory service modules and license
+https://github.com/rhein1/agoragentic-memory/tree/3c2f17d82476d22996377ea7c07cb601ed625483
+Apache License 2.0. The selected unmodified modules, LICENSE and NOTICE are in src/official-memory. Each local installation creates its own database.
+
+Model Context Protocol TypeScript SDK 1.32.2
+https://github.com/modelcontextprotocol/typescript-sdk
+MIT license. The npm package, its dependencies and their licenses are included in the application archive.
+
+The Agoragentic mark is the Agoragentic site favicon at https://agoragentic.com/favicon.png.
+
+Pi agent core and model adapter 1.5.2
+https://github.com/earendil-works/pi/tree/b4afdddf44e059c67ccf5097e5317d913521b470
+The app includes the MIT-licensed SDK. See licenses/Pi-LICENSE.txt.
+
+GitHub CLI 2.106.0
+https://github.com/cli/cli/releases/tag/v2.106.0
+The Windows distribution includes the official GitHub CLI executable and its MIT license in resources/github-cli.
+
+Prime Agent 0.10.5
+https://github.com/PrimeIntellect-ai/prime-agent/tree/033eea1705c5ae953fe7cd7a5e7e7c45317e0dfe
+The internal runner embeds Prime Intellect's upstream pa-agent Rust crate. Agoragentic supplies the local model adapter, tool boundary, and desktop goal controller. See the MIT license included under resources/prime-agent.
+
+OpenIntelligentUI native table catalog
+https://github.com/CopilotKit/OpenIntelligentUI/tree/8391a94c1c3939c679e40ddd7bfc08a9ef690e70
+MIT license. Agoragentic Desktop ports the upstream bounded A2UI table contract and provenance field into a local native renderer. The adapted renderer does not execute generated HTML or JavaScript. See licenses/OpenIntelligentUI-LICENSE.txt.
+
+sherpa-onnx 2.0.3 (sherpa-onnx-node, sherpa-onnx-win-x64)
+https://github.com/k2-fsa/sherpa-onnx
+Apache-2.0 license. Runs local speech recognition. The Windows add-on includes ONNX Runtime 1.28.2 (MIT, https://github.com/microsoft/onnxruntime).
+
+Local speech models (downloaded only when you choose them in Settings → Voice; not shipped with the app)
+SenseVoice Small, FunASR MODEL_LICENSE v1.1, https://huggingface.co/FunAudioLLM/SenseVoiceSmall/blob/main/MODEL_LICENSE
+Whisper Large v3 Turbo, MIT, https://github.com/openai/whisper/blob/main/LICENSE
+Both are the sherpa-onnx exports by csukuangfj on Hugging Face, pinned to a revision and checked by SHA-256.

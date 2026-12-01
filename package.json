@@ -1,0 +1,211 @@
+{
+  "name": "agoragentic-desktop",
+  "productName": "Agoragentic Desktop",
+  "version": "0.19.0",
+  "private": true,
+  "description": "A local workspace for conversations, Marketplace capabilities, and agent handoffs.",
+  "author": "Agoragentic",
+  "main": "src/main.cjs",
+  "scripts": {
+    "start": "electron .",
+    "test": "node --test",
+    "prepare:engine": "powershell -NoProfile -ExecutionPolicy RemoteSigned -File scripts/prepare-engine.ps1",
+    "package:win": "powershell -NoProfile -ExecutionPolicy RemoteSigned -File scripts/package-win.ps1",
+    "package:mac": "bash scripts/package-mac.sh"
+  },
+  "devDependencies": {
+    "electron": "45.5.0",
+    "electron-builder": "26.18.0",
+    "playwright-core": "1.65.1"
+  },
+  "build": {
+    "appId": "com.agoragentic.desktop",
+    "productName": "Agoragentic Desktop",
+    "asar": true,
+    "asarUnpack": [
+      "node_modules/sherpa-onnx-node/**",
+      "node_modules/sherpa-onnx-win-x64/**",
+      "node_modules/sherpa-onnx-darwin-arm64/**",
+      "node_modules/sherpa-onnx-darwin-x64/**",
+      "src/local-speech-worker.cjs"
+    ],
+    "files": [
+      "src/**/*",
+      "ui/**/*",
+      "!**/*.map",
+      "package.json",
+      "README.md",
+      "THIRD-PARTY-NOTICES.txt"
+    ],
+    "extraFiles": [
+      {
+        "from": "THIRD-PARTY-NOTICES.txt",
+        "to": "THIRD-PARTY-NOTICES.txt"
+      },
+      {
+        "from": "ui",
+        "to": "licenses/fonts",
+        "filter": [
+          "*-OFL.txt"
+        ]
+      },
+      {
+        "from": "licenses/OpenIntelligentUI-LICENSE.txt",
+        "to": "licenses/OpenIntelligentUI-LICENSE.txt"
+      },
+      {
+        "from": "licenses/Pi-LICENSE.txt",
+        "to": "licenses/Pi-LICENSE.txt"
+      }
+    ],
+    "extraResources": [
+      {
+        "from": "vendor/starter",
+        "to": "starter"
+      },
+      {
+        "from": "vendor/mermaid",
+        "to": "mermaid",
+        "filter": [
+          "mermaid.min.js",
+          "LICENSE",
+          "sandbox.html",
+          "sandbox.js"
+        ]
+      },
+      {
+        "from": "vendor/prime-agent",
+        "to": "prime-agent"
+      },
+      {
+        "from": "vendor/prime",
+        "to": "prime"
+      }
+    ],
+    "directories": {
+      "output": "release",
+      "buildResources": "build"
+    },
+    "win": {
+      "target": [
+        "nsis",
+        "zip"
+      ],
+      "icon": "build/agoragentic.ico",
+      "signExecutable": false,
+      "extraResources": [
+        {
+          "from": "vendor/github-cli",
+          "to": "github-cli",
+          "filter": [
+            "gh.exe",
+            "LICENSE"
+          ]
+        },
+        {
+          "from": "vendor/voice",
+          "to": "voice",
+          "filter": [
+            "recognize.ps1",
+            "README.md"
+          ]
+        }
+      ]
+    },
+    "nsis": {
+      "oneClick": false,
+      "perMachine": false,
+      "allowElevation": false,
+      "allowToChangeInstallationDirectory": true,
+      "createDesktopShortcut": true,
+      "createStartMenuShortcut": true,
+      "shortcutName": "Agoragentic Desktop",
+      "runAfterFinish": true,
+      "deleteAppDataOnUninstall": false,
+      "include": "build/installer.nsh",
+      "installerHeader": "build/installerHeader.bmp",
+      "installerSidebar": "build/installerSidebar.bmp",
+      "uninstallerSidebar": "build/installerSidebar.bmp",
+      "artifactName": "Agoragentic-Desktop-${version}-Windows-Setup.${ext}"
+    },
+    "mac": {
+      "target": [
+        {
+          "target": "dmg",
+          "arch": [
+            "arm64"
+          ]
+        },
+        {
+          "target": "tar.gz",
+          "arch": [
+            "arm64"
+          ]
+        }
+      ],
+      "icon": "build/agoragentic.icon",
+      "category": "public.app-category.productivity",
+      "minimumSystemVersion": "13.0",
+      "darkModeSupport": true,
+      "hardenedRuntime": true,
+      "gatekeeperAssess": false,
+      "entitlements": "build/entitlements.mac.plist",
+      "entitlementsInherit": "build/entitlements.mac.inherit.plist",
+      "notarize": false,
+      "extendInfo": {
+        "NSMicrophoneUsageDescription": "Agoragentic Desktop uses the microphone for dictation, voice conversations and meeting recordings you start.",
+        "NSDocumentsFolderUsageDescription": "Agents you give a project in Documents can read and edit its files.",
+        "NSDesktopFolderUsageDescription": "Agents you give a project on your desktop can read and edit its files.",
+        "NSDownloadsFolderUsageDescription": "Agents you give a project in Downloads can read and edit its files.",
+        "LSApplicationCategoryType": "public.app-category.productivity",
+        "NSLocalNetworkUsageDescription": "Agoragentic Desktop connects to model servers and computers you add on your local network."
+      },
+      "extraResources": [
+        {
+          "from": "vendor/github-cli",
+          "to": "github-cli",
+          "filter": [
+            "gh",
+            "LICENSE"
+          ]
+        }
+      ],
+      "artifactName": "Agoragentic-Desktop-${version}-macos-${arch}.app.${ext}"
+    },
+    "dmg": {
+      "artifactName": "Agoragentic-Desktop-${version}-macos-${arch}.${ext}",
+      "title": "Agoragentic Desktop ${version}",
+      "icon": "build/agoragentic.icns"
+    },
+    "compression": "normal",
+    "artifactName": "Agoragentic-Desktop-${version}-Windows-${arch}.${ext}"
+  },
+  "dependencies": {
+    "@earendil-works/pi-agent-core": "1.5.2",
+    "@earendil-works/pi-ai": "1.5.2",
+    "@modelcontextprotocol/sdk": "1.32.2",
+    "@walletconnect/sign-client": "^2.26.1",
+    "@x402/core": "^2.32.0",
+    "@x402/evm": "^2.32.0",
+    "@x402/fetch": "^2.32.0",
+    "agoragentic": "^1.7.1",
+    "agoragentic-ecf-core": "1.5.1",
+    "agoragentic-harness-core": "0.4.2",
+    "agoragentic-micro-ecf": "0.1.5",
+    "agoragentic-premortem-golden-loop": "^0.1.7",
+    "qrcode": "^1.5.4",
+    "sherpa-onnx-node": "2.0.3",
+    "viem": "^2.58.8"
+  },
+  "agoragentic": {
+    "releaseRepo": "Agoragentic/agoragentic-desktop",
+    "updateFeed": "https://agoragentic.com/desktop/releases",
+    "updatePublisher": "",
+    "updateTeamId": "",
+    "oauth": {
+      "googleClientId": "",
+      "googleClientSecret": "",
+      "githubClientId": ""
+    }
+  }
+}

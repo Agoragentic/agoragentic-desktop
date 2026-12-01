@@ -1,0 +1,15 @@
+.delegate-field { margin-block: .4rem; min-width: 0; }
+.delegate-field summary, .step-receipts summary { cursor: pointer; width: fit-content; }
+.delegate-field .field { display: grid; gap: .4rem; margin-block: .65rem; }
+.delegate-field textarea { resize: vertical; min-width: 0; width: 100%; }
+.step-heading, .step-actions { display: flex; align-items: center; flex-wrap: wrap; gap: .7rem; }
+.step-heading { justify-content: space-between; }
+.step-badge { color: var(--ink, #ff845e); font-size: .78rem; font-weight: 600; }
+.step-byline, .step-receipts { font-size: .83rem; color: var(--muted, #abb7c9); }
+.step-instruction { margin: .75rem 0; padding-inline-start: .8rem; border-inline-start: 2px solid var(--ink, #ff845e); white-space: pre-wrap; overflow-wrap: anywhere; }
+.step-result { white-space: pre-wrap; overflow-wrap: anywhere; }
+.step-actions { margin-block: .75rem; }
+.step-receipts { margin-top: .65rem; }
+.step-receipts ol { margin: .5rem 0 0; padding-inline-start: 1rem; }
+.step-receipts time { font-variant-numeric: tabular-nums; }
+.delegated-step .status:empty { display: none; }

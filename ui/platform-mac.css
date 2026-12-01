@@ -1,0 +1,26 @@
+/* macOS window, as Linger: the page runs full height under the native traffic lights (hiddenInset, lights at
+   14,13: src/platform.cjs windowChrome). The preload marks html[data-desktop-chrome="inset"]. The sidebar starts
+   below a strip that holds the lights; a strip as tall as the page header drags the window across its whole
+   width, and controls inside it stay clickable because the drag area excludes them. Windows never gets the mark. */
+:root[data-desktop-chrome="inset"] {
+  --desktop-inset-top: 38px;
+  --desktop-drag-height: 44px;
+}
+:root[data-desktop-chrome="inset"] .sidebar { padding-top: var(--desktop-inset-top); }
+/* The message list sits beside the rail; its header moves clear of the lights when the rail is narrow. */
+:root[data-desktop-chrome="inset"] .message-column > .workspace-wordmark { padding-left: 24px; }
+:root[data-desktop-chrome="inset"] body::before {
+  content: "";
+  position: fixed;
+  inset: 0 0 auto;
+  z-index: 50;
+  height: var(--desktop-drag-height);
+  pointer-events: none;
+  -webkit-app-region: drag;
+}
+:root[data-desktop-chrome="inset"]
+  :is(a, button, input, select, summary, textarea, kbd, [contenteditable="true"], [role="button"], [role="combobox"],
+    [role="menuitem"], [role="tab"], [tabindex]:not([tabindex="-1"])) {
+  -webkit-app-region: no-drag;
+}
+:root[data-desktop-chrome="inset"] kbd { font-family: -apple-system, BlinkMacSystemFont, Inter, sans-serif; }

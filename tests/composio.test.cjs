@@ -1,0 +1,159 @@
+"use strict";
+const test = require("node:test"),
+  assert = require("node:assert/strict");
+const { createManagedAccounts } = require("../src/managed-accounts.cjs");
+const { createComposio } = require("../src/composio.cjs");
+function fixture(alter = () => {}) {
+  let state = {},
+    link,
+    opened;
+  const requests = [];
+  let provider = "github";
+  const io = {
+    getState: () => structuredClone(state),
+    updateState(fn) {
+      const next = structuredClone(state);
+      const result = fn(next);
+      state = next;
+      return result;
+    },
+    encrypt: (v) => Buffer.from(v).toString("base64"),
+    decrypt: (v) => Buffer.from(v, "base64").toString(),
+    openExternal: async (url) => {
+      opened = url;
+    },
+    env: {},
+    fetchImpl: async (url, options) => {
+      assert.equal(new URL(url).origin, "https://backend.composio.dev");
+      assert.equal(options.headers["x-api-key"], "synthetic-project-secret");
+      const p = new URL(url).pathname.replace("/api/v3.1", "");
+      const b = options.body && JSON.parse(options.body);
+      requests.push([options.method, p, b]);
+      let data;
+      if (p === "/auth_configs" && options.method === "GET")
+        data = { items: [] };
+      else if (p === "/auth_configs") {
+        provider = b.toolkit.slug;
+        data = {
+          toolkit: { slug: provider },
+          auth_config: { id: "ac_fixture", is_composio_managed: true },
+        };
+      } else if (p.endsWith("/link")) {
+        link = b;
+        data = {
+          connected_account_id: "ca_fixture",
+          redirect_url: "https://connect.composio.dev/link/fixture",
+          expires_at: new Date(Date.now() + 300000).toISOString(),
+        };
+      } else if (p.endsWith("/proxy")) {
+        assert.equal(b.connected_account_id, "ca_fixture");
+        assert.equal(b.method, "GET");
+        assert.match(b.endpoint, /api.github.com\/user\/repos/);
+        data = {
+          status: 200,
+          data: [
+            { full_name: "demo/project", private: true, secret: "exclude" },
+          ],
+        };
+      } else if (options.method === "GET")
+        data = {
+          id: "ca_fixture",
+          user_id: link.user_id,
+          toolkit: { slug: provider },
+          auth_config: { id: "ac_fixture" },
+          status: "ACTIVE",
+        };
+      else data = { success: true };
+      alter(p, data, options);
+      return Response.json(data);
+    },
+  };
+  return {
+    io,
+    state: () => state,
+    link: () => link,
+    opened: () => opened,
+    requests,
+  };
+}
+test("managed workspace connects, receives real loopback, verifies identity, reads typed GitHub data and revokes", async (t) => {
+  const f = fixture(),
+    m = createManagedAccounts(f.io);
+  t.after(() => m.close());
+  await m.rpc("configure", { apiKey: "synthetic-project-secret" });
+  await m.rpc("connect", { provider: "github" });
+  assert.match(f.opened(), /^https:\/\/connect.composio.dev/);
+  const url = f.link().callback_url;
+  assert.equal((await fetch(new URL("/unknown", url))).status, 404);
+  assert.equal((await fetch(url)).status, 200);
+  await m.rpc("status", { provider: "github" });
+  assert.equal(
+    (await m.snapshot()).providers.find((p) => p.id === "github").connected,
+    true,
+  );
+  const record = await m.read("github", true);
+  assert.ok(record.id);
+  assert.equal(
+    f.state().connections.records[0].data.repositories[0].full_name,
+    "demo/project",
+  );
+  assert.ok(!JSON.stringify(f.state().connections.records).includes("exclude"));
+  assert.doesNotMatch(
+    JSON.stringify(await m.snapshot()),
+    /ca_fixture|ac_fixture|synthetic-project-secret/,
+  );
+  assert.equal(
+    f.requests.find(([_, p]) => p.endsWith("/link"))[2].auth_config_id,
+    "ac_fixture",
+  );
+  await m.rpc("disconnect", { provider: "github" });
+  assert.equal(
+    (await m.snapshot()).providers.find((p) => p.id === "github").connected,
+    false,
+  );
+  assert.ok(f.requests.some(([_, p]) => p.endsWith("/revoke")));
+});
+test("wrong upstream owner prevents activation and reading, cancellation retires upstream link", async (t) => {
+  const f = fixture((p, data) => {
+      if (p === "/connected_accounts/ca_fixture") data.user_id = "wrong-owner";
+    }),
+    m = createManagedAccounts(f.io);
+  t.after(() => m.close());
+  await m.rpc("configure", { apiKey: "synthetic-project-secret" });
+  await m.rpc("connect", { provider: "github" });
+  await m.rpc("status", { provider: "github" });
+  const row = (await m.snapshot()).providers.find((p) => p.id === "github");
+  assert.equal(row.connected, false);
+  assert.match(row.error, /identity/);
+  await assert.rejects(() => m.read("github", true), /Reconnect/);
+  await m.rpc("cancel", { provider: "github" });
+  assert.ok(f.requests.some(([method]) => method === "DELETE"));
+});
+test("rejects malicious redirects, expired link or missing real account identifier", async () => {
+  for (const change of [
+    (d) => {
+      d.redirect_url = "https://connect.composio.dev.invalid/";
+    },
+    (d) => {
+      d.expires_at = "2000-01-01T00:00:00Z";
+    },
+    (d) => {
+      delete d.connected_account_id;
+    },
+  ]) {
+    const f = fixture((p, d) => {
+        if (p.endsWith("/link")) change(d);
+      }),
+      api = createComposio(f.io);
+    await api("configure", { apiKey: "synthetic-project-secret" });
+    await assert.rejects(
+      () =>
+        api("connect", {
+          provider: "github",
+          userId: "desktop-aaaaa-aaaaa-aaaaa-aaaaa",
+        }),
+      /invalid or expired/,
+    );
+    assert.equal(f.opened(), undefined);
+  }
+});

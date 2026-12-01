@@ -1,0 +1,69 @@
+.autopilot-page {
+  max-width: 1100px;
+}
+.autopilot-hero {
+  border-top: 0;
+  padding-top: 1rem;
+}
+.autopilot-hero h1 {
+  margin: 0.15rem 0;
+}
+.autopilot-status {
+  display: flex;
+  align-items: center;
+  gap: 0.6rem;
+  flex-wrap: wrap;
+}
+.autopilot-grid {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) minmax(280px, 0.7fr);
+  gap: 1rem;
+}
+.autopilot-goal textarea {
+  min-height: 110px;
+}
+.autopilot-dot {
+  width: 9px;
+  height: 9px;
+  border-radius: 50%;
+  background: #e8613a;
+  display: inline-block;
+}
+.autopilot-dot.paused {
+  background: #8792a6;
+}
+.autopilot-receipt {
+  border-left: 3px solid #e8613a;
+  padding-left: 0.8rem;
+}
+.receipt-meta {
+  display: flex;
+  gap: 0.5rem;
+  flex-wrap: wrap;
+}
+.autopilot-chip {
+  border: 1px solid #34405a;
+  border-radius: 999px;
+  padding: 0.18rem 0.55rem;
+  color: #dfe5ee;
+  font-size: 0.8rem;
+}
+.autopilot-error {
+  color: #ff9f8a;
+}
+.autopilot-page .btn.primary {
+  background: #e8613a;
+  color: #0c1222;
+}
+.autopilot-page .muted {
+  color: #aeb9ca;
+}
+@media (max-width: 800px) {
+  .autopilot-grid {
+    grid-template-columns: 1fr;
+  }
+}
+.autopilot-page {max-width:760px;}
+.autopilot-page > .row {margin:12px 0 20px;}
+.autopilot-page .brief-body {margin:0;max-height:36vh;overflow:auto;}
+.autopilot-page .panel {padding:18px;}

@@ -1,0 +1,21 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<!-- Hardened runtime entitlements for Agoragentic Desktop, as Linger's (apps/desktop/packaging/mac/entitlements.plist):
+     JIT and unsigned executable memory for V8 in Electron, and the microphone for dictation, meetings and live voice
+     (with NSMicrophoneUsageDescription in Info.plist). Every binary in the bundle is signed with the same Developer
+     ID, so library validation stays on. Network client/server only matter if the App Sandbox is ever enabled; the
+     app is not sandboxed. Builds without a Developer ID are ad-hoc signed without the hardened runtime. -->
+<plist version="1.0">
+<dict>
+  <key>com.apple.security.cs.allow-jit</key>
+  <true/>
+  <key>com.apple.security.cs.allow-unsigned-executable-memory</key>
+  <true/>
+  <key>com.apple.security.device.audio-input</key>
+  <true/>
+  <key>com.apple.security.network.client</key>
+  <true/>
+  <key>com.apple.security.network.server</key>
+  <true/>
+</dict>
+</plist>

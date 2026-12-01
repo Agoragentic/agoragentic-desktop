@@ -1,0 +1,56 @@
+.connector-toolbar {
+  display: flex;
+  gap: 12px;
+  align-items: center;
+  margin: 18px 0;
+}
+.connector-toolbar input[data-filter] {
+  flex: 1;
+  min-width: 220px;
+}
+.toggle {
+  display: inline-flex;
+  gap: 8px;
+  align-items: center;
+  color: var(--muted, #6d7280);
+}
+.connector-layout {
+  display: grid;
+  grid-template-columns: minmax(220px, 0.8fr) minmax(320px, 1.2fr);
+  gap: 18px;
+  align-items: start;
+}
+.connector-catalog {
+  display: grid;
+  gap: 10px;
+}
+.connector-card {
+  display: grid;
+  gap: 5px;
+  text-align: left;
+  border: 1px solid var(--line, #2d3650);
+  background: var(--surface, #151b2d);
+  color: var(--text, #edf1ff);
+  border-radius: 14px;
+  padding: 14px;
+  cursor: pointer;
+}
+.connector-card:hover,
+.connector-card.selected {
+  border-color: var(--accent, #8e9cff);
+  box-shadow: 0 8px 24px rgb(13 20 45 / 28%);
+}
+.connector-category {
+  font-size: 11px;
+  letter-spacing: 0.08em;
+  text-transform: uppercase;
+  color: var(--muted, #6d7280);
+}
+.connector-card .status {
+  justify-self: start;
+}
+@media (max-width: 850px) {
+  .connector-layout {
+    grid-template-columns: 1fr;
+  }
+}

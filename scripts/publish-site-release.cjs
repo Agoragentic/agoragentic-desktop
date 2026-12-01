@@ -1,0 +1,64 @@
+"use strict";
+// Publishes the signed immutable site-feed manifest and binaries to the
+// binaries-only GitHub release repository. The website relays these pinned
+// URLs; it never receives credentials or mutable package contents.
+const fs = require("node:fs");
+const crypto = require("node:crypto");
+const path = require("node:path");
+const { execFileSync, spawnSync } = require("node:child_process");
+const { releaseCommand } = require("./publish-release.cjs");
+const root = path.resolve(__dirname, "..");
+const pkg = require("../package.json");
+const SITE = "https://agoragentic.com/desktop/releases";
+const REPO = "Agoragentic/agoragentic-desktop";
+const fail = (m) => { throw new Error(m); };
+function compareVersions(a, b) {
+  const p = v => { const m = String(v || "").match(/^(\d+)\.(\d+)\.(\d+)(?:-([\w.-]+))?$/); return m ? [Number(m[1]), Number(m[2]), Number(m[3]), m[4] || ""] : null; };
+  const x = p(a), y = p(b); if (!x || !y) return null;
+  for (let i = 0; i < 3; i++) if (x[i] !== y[i]) return x[i] > y[i] ? 1 : -1;
+  if (x[3] === y[3]) return 0; if (!x[3]) return 1; if (!y[3]) return -1; return x[3] > y[3] ? 1 : -1;
+}
+function validateSiteSet({ version, folder, publicKeyPem }) {
+  const manifestFile = path.join(folder, "manifest.json"), sigFile = path.join(folder, "manifest.json.sig");
+  const bytes = fs.readFileSync(manifestFile), signature = Buffer.from(fs.readFileSync(sigFile, "utf8").trim(), "base64");
+  let manifest; try { manifest = JSON.parse(bytes); } catch { fail("manifest.json is not valid JSON."); }
+  if (manifest.version !== version || manifest.schema !== "agoragentic.update.v1") fail("Signed manifest has the wrong version or schema.");
+  if (!crypto.verify(null, bytes, crypto.createPublicKey(publicKeyPem), signature)) fail("manifest.json.sig does not match shipped update-public-key.pem.");
+  const packages = manifest.packages || [], required = new Set(["manifest.json", "manifest.json.sig"]);
+  for (const p of packages) {
+    const prefix = SITE + "/" + version + "/";
+    if (!String(p.url || "").startsWith(prefix)) fail("Package URL is not an immutable site URL: " + p.url);
+    const name = decodeURIComponent(p.url.slice(prefix.length));
+    if (!/^[A-Za-z0-9._-]+$/.test(name)) fail("Invalid package filename: " + name);
+    required.add(name);
+    const file = path.join(folder, name), data = fs.readFileSync(file);
+    if (data.length !== p.size || crypto.createHash("sha256").update(data).digest("hex") !== p.sha256) fail("Package hash or size mismatch: " + name);
+  }
+  for (const [platform, arch, kind] of [["win32", "x64", "nsis"], ["darwin", "arm64", "app-bundle"], ["darwin", "arm64", "dmg"]])
+    if (!packages.some(p => p.platform === platform && p.arch === arch && p.kind === kind)) fail("Signed set is incomplete: missing " + platform + "/" + arch + "/" + kind);
+  const actual = new Set(fs.readdirSync(folder));
+  const missing = [...required].filter(n => !actual.has(n)), stray = [...actual].filter(n => !required.has(n));
+  if (missing.length) fail("Release set is missing: " + missing.join(", "));
+  if (stray.length) fail("Release set contains unlisted files: " + stray.join(", "));
+  return { manifest, files: [...required].map(n => path.join(folder, n)) };
+}
+function main() {
+  const argv = process.argv.slice(2), key = argv[argv.indexOf("--key") + 1], publish = argv.includes("--publish");
+  if (!key) fail("Give --key <private-key.pem>.");
+  if (String(pkg.agoragentic?.releaseRepo || "") !== REPO) fail("package.json releaseRepo must remain " + REPO + ".");
+  const version = pkg.version, folder = path.join(root, "release", "update-" + version);
+  execFileSync(process.execPath, [path.join(__dirname, "sign-release.cjs"), "--key", key, "--feed", SITE, "--site", ...(argv.includes("--notes") ? ["--notes", argv[argv.indexOf("--notes") + 1]] : [])], { stdio: "inherit" });
+  const { files } = validateSiteSet({ version, folder, publicKeyPem: fs.readFileSync(path.join(root, "src", "update-public-key.pem"), "utf8") });
+  const gh = process.platform === "win32" ? path.join(root, "vendor", "github-cli", "gh.exe") : "gh";
+  if (!publish) { console.log("Dry run. Site feed is signed and validated; add --publish to upload to " + REPO + "."); return; }
+  if (spawnSync(gh, ["auth", "status", "--hostname", "github.com"], { stdio: "ignore" }).status !== 0) fail("Sign in to GitHub first: gh auth login");
+  const latest = (() => { try { return execFileSync(gh, ["api", "repos/" + REPO + "/releases/latest", "--jq", ".tag_name"], { encoding: "utf8" }).trim(); } catch { return ""; } })();
+  const current = latest.replace(/^desktop-v/, ""), ordering = compareVersions(version, current);
+  if (ordering !== null && ordering <= 0) fail("Refusing duplicate or downgrade over latest " + latest + ".");
+  if (spawnSync(gh, ["release", "view", "desktop-v" + version, "--repo", REPO], { stdio: "ignore" }).status === 0) fail("desktop-v" + version + " already exists.");
+  const preview = argv.includes("--prerelease");
+  execFileSync(gh, releaseCommand({ repo: REPO, version, files, notes: "Agoragentic Desktop " + version + " site-feed release", latest: !preview }), { stdio: "inherit" });
+  console.log("Published immutable site-feed release " + version + " to " + REPO + ".");
+}
+if (require.main === module) { try { main(); } catch (e) { console.error(e.message); process.exit(1); } }
+module.exports = { SITE, REPO, compareVersions, validateSiteSet };

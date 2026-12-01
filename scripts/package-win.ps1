@@ -1,0 +1,44 @@
+$ErrorActionPreference = 'Stop'
+$root = (Resolve-Path (Split-Path $PSScriptRoot)).Path
+$cache = Join-Path $root '.build-cache'
+$env:ELECTRON_BUILDER_CACHE = Join-Path $cache 'electron-builder'
+$env:ELECTRON_BUILDER_TEMP = Join-Path $cache 'temp'
+$env:TEMP = $env:ELECTRON_BUILDER_TEMP
+$env:TMP = $env:TEMP
+$env:ELECTRON_CACHE = Join-Path $cache 'electron'
+$env:npm_config_cache = Join-Path $cache 'npm'
+$buildId = [Guid]::NewGuid().ToString('N')
+$buildRoot = Join-Path $cache "packages/$buildId"
+$stage = Join-Path $buildRoot 'project'
+$out = Join-Path $buildRoot 'output'
+New-Item -ItemType Directory -Force $stage,$out,$env:TEMP | Out-Null
+function Copy-Tree($from,$to) {
+  & robocopy.exe $from $to /E /XJ /NFL /NDL /NJH /NJS /NP /R:2 /W:1 /MT:16 | Out-Null
+  if($LASTEXITCODE -ge 8) { throw "Could not snapshot $from" }
+}
+Push-Location $root
+try {
+  & (Join-Path $PSScriptRoot 'prepare-engine.ps1')
+  & (Join-Path $PSScriptRoot 'prepare-github-cli.ps1')
+  & (Join-Path $PSScriptRoot 'prepare-voice.ps1')
+  foreach($name in @('src','ui','docs','build','licenses','vendor','node_modules')) {
+    Copy-Tree (Join-Path $root $name) (Join-Path $stage $name)
+  }
+  & (Join-Path $PSScriptRoot 'prepare-prime-goals.ps1') -OutputRoot (Join-Path $stage 'vendor')
+  & (Join-Path $PSScriptRoot 'prepare-prime-agent.ps1') -OutputRoot (Join-Path $stage 'vendor')
+  foreach($name in @('package.json','package-lock.json','README.md','THIRD-PARTY-NOTICES.txt')) {
+    Copy-Item -LiteralPath (Join-Path $root $name) -Destination $stage
+  }
+  $builder = Join-Path $stage 'node_modules/electron-builder/cli.js'
+  Write-Output "Building from fixed snapshot $stage"
+  & node $builder --projectDir $stage --win --dir --x64 --publish never "--config.directories.output=$out"
+  if($LASTEXITCODE -ne 0){throw 'Building the unpacked app failed.'}
+  $unpacked=Join-Path $out 'win-unpacked'
+  $evidence = & node (Join-Path $PSScriptRoot 'verify-package.cjs') $unpacked $stage
+  if($LASTEXITCODE -ne 0){throw 'Archive verification failed.'}
+  Write-Output $evidence
+  Set-Content -LiteralPath (Join-Path $buildRoot 'archive-verification.json') -Value $evidence -Encoding utf8
+  & node (Join-Path $PSScriptRoot 'smoke-personal-agent.cjs') (Join-Path $unpacked 'Agoragentic Desktop.exe')
+  if($LASTEXITCODE -ne 0){throw 'The verified archive failed its application startup test.'}
+  & (Join-Path $PSScriptRoot 'finish-package.ps1') -BuildRoot $buildRoot
+} finally {Pop-Location}

@@ -1,0 +1,95 @@
+.chat-page { container-type:inline-size; position:relative; }
+.chat-page.with-room-context { display:grid; grid-template-rows:auto minmax(0,1fr); grid-template-columns:minmax(0,1fr) minmax(208px,28%); gap:0 18px; }
+.chat-page.with-room-context > .page-head { grid-column:1/-1; }
+.with-room-context .chat-inner { height:100%; min-width:0; }
+.room-context { align-self:stretch; min-height:0; min-width:0; overflow:auto; background:#101a2a; border:1px solid #29374a; border-radius:14px; scrollbar-width:thin; }
+.room-context > header { display:flex; align-items:center; justify-content:space-between; min-height:48px; padding:0 12px 0 16px; border-bottom:1px solid #273348; }
+.room-context h2 { font:600 15px/1.3 "Space Grotesk",sans-serif; }
+.room-context .context-close { display:grid; place-items:center; width:31px; height:31px; background:transparent; color:#b7c1d1; border:0; border-radius:8px; font-size:20px; }
+.context-close:hover,.context-library:hover { background:#213045; color:#fff; }
+.context-body { padding:16px; display:grid; gap:22px; }
+.context-body h3 { margin:0 0 9px; color:#f1f4f9; font-size:13px; font-weight:600; }
+.context-body .context-muted,.context-agent small,.context-document small { color:#a4b0c2; font:400 12px/1.45 Inter,sans-serif; }
+.context-document { padding:8px 0; border-bottom:1px solid #243245; }
+.context-document summary { display:flex; align-items:center; gap:8px; cursor:pointer; font-size:13px; overflow-wrap:anywhere; }
+.context-document summary small { margin-left:auto; }
+.context-file { display:grid; flex:none; place-items:center; width:25px; height:29px; color:#acbdee; background:#233449; border-radius:4px; }
+.context-page-body { padding-top:12px; color:#c8d2de; white-space:pre-wrap; overflow-wrap:anywhere; font:400 13px/1.6 Inter,sans-serif; }
+.context-agent { display:flex; align-items:flex-start; gap:8px; margin-top:10px; }
+.context-agent .agent-avatar { flex:none; width:30px; height:30px; }
+.context-agent strong,.context-agent small { display:block; overflow-wrap:anywhere; }
+.context-agent strong { font-size:13px; }
+.context-library { justify-self:start; padding:7px 0; background:transparent; color:#ed997e; border:0; font-size:12px; }
+.room-context :is(summary,button):focus-visible { outline:2px solid #ee9e83; outline-offset:2px; }
+@container (max-width:620px) {
+  .chat-page.with-room-context > .chat-inner { grid-column:1/-1; }
+  .room-context { position:absolute; top:74px; right:10px; bottom:12px; width:min(310px,90%); z-index:5; box-shadow:0 10px 36px #0008; }
+}
+
+/* Room panel tabs (0.19) */
+.context-tabs { display:flex; gap:2px; padding:8px 10px 0; border-bottom:1px solid #273348; position:sticky; top:0; background:#101a2a; z-index:1; }
+.context-tab { display:inline-flex; align-items:center; gap:6px; padding:8px 11px 9px; background:transparent; border:0; border-bottom:2px solid transparent; color:#93a3ba; font:600 12.5px Inter,sans-serif; cursor:pointer; margin-bottom:-1px; }
+.context-tab:hover { color:#e7edf6; }
+.context-tab[aria-selected="true"] { color:#f4f7fb; border-bottom-color:#e8613a; }
+.context-count { min-width:18px; padding:0 5px; border-radius:999px; background:#22314a; color:#c3cfdf; font:600 10.5px/18px Inter,sans-serif; text-align:center; }
+.context-count:empty { display:none; }
+.context-count.is-alert { background:#e8613a; color:#fff; }
+.context-body[hidden] { display:none; }
+.context-body:focus-visible { outline:none; }
+.context-empty { padding:4px 0; }
+.context-work-section { display:grid; gap:6px; }
+.context-work-row, .context-file-row { display:flex; gap:9px; align-items:flex-start; padding:9px 10px; border-radius:10px; background:#141f33; border:1px solid #223047; }
+.context-work-row[data-state="active"] { border-color:#2f4a6b; }
+.context-work-row[data-state="waiting"] { border-color:#7a3f2b; background:#1d1a24; }
+.context-work-row > :first-child { flex:none; width:26px; height:26px; color:#9fb0c8; }
+.context-work-copy { flex:1; min-width:0; display:grid; gap:3px; }
+.context-work-head { display:flex; align-items:center; gap:8px; justify-content:space-between; }
+.context-work-head strong, .context-file-row strong { font-size:12.5px; color:#eef3fa; overflow:hidden; text-overflow:ellipsis; white-space:nowrap; }
+.context-pill { flex:none; font:600 10.5px Inter,sans-serif; color:#b6c3d6; background:#1f2d44; border-radius:999px; padding:2px 7px; }
+[data-state="active"] .context-pill { color:#9fe3b4; background:#173327; }
+[data-state="active"] .context-pill::before { content:""; display:inline-block; width:6px; height:6px; border-radius:50%; background:currentColor; margin-right:5px; vertical-align:1px; animation:context-pulse 1.4s ease-in-out infinite; }
+[data-state="waiting"] .context-pill { color:#ffc2ad; background:#3a2119; }
+@keyframes context-pulse { 50% { opacity:.3; } }
+@media (prefers-reduced-motion: reduce) { [data-state="active"] .context-pill::before { animation:none; } }
+.context-work-task { margin:0; color:#c6d0dd; font:400 12.5px/1.45 Inter,sans-serif; display:-webkit-box; -webkit-line-clamp:2; -webkit-box-orient:vertical; overflow:hidden; overflow-wrap:anywhere; }
+.context-work-meta { display:flex; flex-wrap:wrap; align-items:center; gap:4px 10px; color:#8394ad; font:400 11.5px Inter,sans-serif; }
+.context-jump { margin-left:auto; background:transparent; border:0; padding:0; color:#ed997e; font:600 11.5px Inter,sans-serif; cursor:pointer; }
+.context-jump:hover { text-decoration:underline; }
+.context-file-row .context-file { width:26px; height:30px; }
+.context-file-row .context-file svg { width:15px; height:15px; }
+.context-agent-now { display:block; margin-top:4px; font:500 11.5px/1.4 Inter,sans-serif; color:#a4b0c2; overflow:hidden; text-overflow:ellipsis; white-space:nowrap; }
+.context-agent-now[data-state="active"] { color:#9fe3b4; }
+.context-agent-now[data-state="waiting"] { color:#ffc2ad; }
+.room-context :is(.context-tab):focus-visible { outline:2px solid #ee9e83; outline-offset:-2px; }
+/* Highlight a timeline card reached from the panel */
+.turn-flash { animation:turn-flash 1.6s ease-out; border-radius:12px; }
+@keyframes turn-flash { 0%,30% { box-shadow:0 0 0 2px #e8613a, 0 0 0 8px #e8613a33; } 100% { box-shadow:0 0 0 0 transparent; } }
+@media (prefers-reduced-motion: reduce) { .turn-flash { animation:none; outline:2px solid #e8613a; } }
+.context-agent > div { flex:1; min-width:0; }
+.room-context { overflow-x:hidden; }
+.context-body { grid-template-columns:minmax(0,1fr); }
+.context-routine { display:grid; gap:4px; padding:10px 12px; border-radius:10px; background:#141f33; border:1px solid #223047; }
+.context-routine[data-state="on"] { border-color:#2f4a6b; }
+.context-routine[data-state="on"] .context-pill { color:#9cc3ff; background:#1b2c4a; }
+.context-routine[data-state="paused"] { opacity:.7; }
+.context-routine[data-state="error"] { border-color:#7a3f2b; }
+.context-routine-error { margin:0; color:#ffb3a1; font-size:12px; }
+.context-routine-actions { display:flex; gap:14px; margin-top:2px; }
+.context-routine-actions .context-jump { margin-left:0; }
+.context-tabs { overflow-x:auto; scrollbar-width:none; gap:0; padding:8px 6px 0; }
+.context-tabs::-webkit-scrollbar { display:none; }
+.context-tab { flex:none; padding:8px 8px 9px; gap:5px; font-size:12px; }
+.context-count { min-width:16px; padding:0 4px; }
+.context-tab { padding:8px 6px 9px; }
+.context-routine { min-width:0; }
+.context-routine .context-work-head strong { min-width:0; overflow:hidden; text-overflow:ellipsis; white-space:nowrap; }
+.context-triggers { display:grid; gap:6px; margin-top:6px; padding-top:6px; border-top:1px dashed #2a3850; }
+.context-trigger { display:grid; gap:3px; font-size:12px; }
+.context-trigger-label { color:#c6d0dd; font-weight:600; }
+.context-trigger-url { display:block; font-size:10.5px; color:#9cc3ff; background:#0e1626; border:1px solid #233149; border-radius:6px; padding:4px 6px; overflow-wrap:anywhere; }
+.context-trigger-last { color:#8394ad; font-size:11.5px; }
+.context-trigger-form { display:flex; flex-wrap:wrap; gap:6px; align-items:center; }
+.context-trigger-form select, .context-trigger-form input { font-size:12px; padding:4px 6px; min-width:0; flex:1 1 120px; }
+.context-trigger-form input[hidden], .context-trigger-form button[hidden] { display:none; }
+.context-trigger-form select { width:100%; max-width:100%; box-sizing:border-box; }
+.context-triggers, .context-trigger-form { min-width:0; max-width:100%; }
