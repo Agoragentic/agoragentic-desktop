@@ -1,6 +1,10 @@
 "use strict";
 const test = require("node:test");
 const assert = require("node:assert/strict");
+const fs = require("node:fs");
+const os = require("node:os");
+const path = require("node:path");
+const { EventEmitter } = require("node:events");
 const { createEngine } = require("../src/engine.cjs");
 
 test("unloadIfIdle does nothing with no model loaded and respects Always (0)", () => {
@@ -8,4 +12,84 @@ test("unloadIfIdle does nothing with no model loaded and respects Always (0)", (
   assert.equal(e.unloadIfIdle(1), false);
   e.touch();
   assert.equal(e.unloadIfIdle(0), false);
+});
+
+function fixture() {
+  const root = fs.mkdtempSync(path.join(os.tmpdir(), "agora-engine-idle-"));
+  fs.writeFileSync(path.join(root, "llama-server"), "fixture");
+  fs.writeFileSync(path.join(root, "starter.gguf"), "fixture");
+  return root;
+}
+
+test("idle unload defers while llama reports an active slot, then unloads after it clears", async (t) => {
+  const root = fixture();
+  t.after(() => fs.rmSync(root, { recursive: true, force: true }));
+  let active = true, child;
+  const fetchImpl = async (url) => {
+    if (url.endsWith("/v1/models")) return { ok: true, json: async () => ({ data: [{ id: "agoragentic-starter" }] }) };
+    if (url.endsWith("/slots")) return { ok: true, json: async () => [{ is_processing: active }] };
+    throw Error("unexpected engine URL");
+  };
+  const spawnImpl = () => {
+    child = new EventEmitter(); child.stderr = new EventEmitter(); child.exitCode = null; child.signalCode = null;
+    child.kill = () => { child.exitCode = 0; child.emit("exit", 0, "SIGTERM"); };
+    return child;
+  };
+  const engine = createEngine(root, { platform: "linux", spawnImpl, fetchImpl });
+  await engine.connect();
+  await new Promise((resolve) => setTimeout(resolve, 5));
+  assert.equal(await engine.unloadIfIdle(1), false);
+  assert.equal(child.exitCode, null, "active inference remains alive");
+  active = false;
+  assert.equal(await engine.unloadIfIdle(1), true);
+  assert.equal(child.exitCode, 0);
+});
+
+test("idle unload fails closed when slot inspection is unavailable", async (t) => {
+  const root = fixture();
+  t.after(() => fs.rmSync(root, { recursive: true, force: true }));
+  let child;
+  const spawnImpl = () => { child = new EventEmitter(); child.stderr = new EventEmitter(); child.exitCode = null; child.signalCode = null; child.kill = () => { child.exitCode = 0; child.emit("exit", 0, "SIGTERM"); }; return child; };
+  const engine = createEngine(root, { platform: "linux", spawnImpl, fetchImpl: async (url) => url.endsWith("/v1/models") ? { ok: true, json: async () => ({ data: [{ id: "agoragentic-starter" }] }) } : { ok: false, json: async () => ({}) } });
+  await engine.connect();
+  await new Promise((resolve) => setTimeout(resolve, 5));
+  assert.equal(await engine.unloadIfIdle(1), false);
+  assert.equal(child.exitCode, null);
+});
+
+test("idle unload fails closed for empty or unknown slot responses", async (t) => {
+  const root = fixture();
+  t.after(() => fs.rmSync(root, { recursive: true, force: true }));
+  let child, slots = [[]];
+  const spawnImpl = () => { child = new EventEmitter(); child.stderr = new EventEmitter(); child.exitCode = null; child.signalCode = null; child.kill = () => { child.exitCode = 0; child.emit("exit", 0, "SIGTERM"); }; return child; };
+  const engine = createEngine(root, { platform: "linux", spawnImpl, fetchImpl: async (url) => {
+    if (url.endsWith("/v1/models")) return { ok: true, json: async () => ({ data: [{ id: "agoragentic-starter" }] }) };
+    return { ok: true, json: async () => slots[0] };
+  } });
+  await engine.connect();
+  for (const value of [[], [{}], [{ state: "mystery" }]]) {
+    slots[0] = value;
+    assert.equal(await engine.unloadIfIdle(1), false, JSON.stringify(value));
+    assert.equal(child.exitCode, null);
+  }
+});
+
+test("idle unload rechecks a touch that arrives while slot inspection is pending", async (t) => {
+  const root = fixture();
+  t.after(() => fs.rmSync(root, { recursive: true, force: true }));
+  let child, releaseSlots;
+  const spawnImpl = () => { child = new EventEmitter(); child.stderr = new EventEmitter(); child.exitCode = null; child.signalCode = null; child.kill = () => { child.exitCode = 0; child.emit("exit", 0, "SIGTERM"); }; return child; };
+  const engine = createEngine(root, { platform: "linux", spawnImpl, fetchImpl: async (url) => {
+    if (url.endsWith("/v1/models")) return { ok: true, json: async () => ({ data: [{ id: "agoragentic-starter" }] }) };
+    await new Promise((resolve) => { releaseSlots = resolve; });
+    return { ok: true, json: async () => [{ is_processing: false }] };
+  } });
+  await engine.connect();
+  await new Promise((resolve) => setTimeout(resolve, 5));
+  const unloading = engine.unloadIfIdle(1);
+  await new Promise((resolve) => setTimeout(resolve, 5));
+  engine.touch();
+  releaseSlots();
+  assert.equal(await unloading, false);
+  assert.equal(child.exitCode, null);
 });

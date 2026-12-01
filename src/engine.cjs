@@ -18,12 +18,13 @@ function freePort() {
   });
 }
 
-function createEngine(resources, { platform = process.platform, arch = process.arch, spawnImpl = spawn } = {}) {
+function createEngine(resources, { platform = process.platform, arch = process.arch, spawnImpl = spawn, fetchImpl = fetch } = {}) {
   let pending,
     child,
     closing = false;
   let activeKey,
     connected,
+    generation = 0,
     queue = Promise.resolve();
   async function start(selection = {}) {
     const began = Date.now();
@@ -98,7 +99,7 @@ function createEngine(resources, { platform = process.platform, arch = process.a
             failure || "Local inference engine stopped during startup.",
           );
         try {
-          const check = await fetch(url + "/v1/models", {
+          const check = await fetchImpl(url + "/v1/models", {
             redirect: "error",
             headers: { Authorization: "Bearer " + token },
             signal: AbortSignal.timeout(750),
@@ -139,17 +140,57 @@ function createEngine(resources, { platform = process.platform, arch = process.a
       old.kill();
     });
   }
+  // llama.cpp exposes /slots. A missing or malformed status is treated as busy:
+  // unloading must never interrupt an in-flight request just because inspection
+  // is unavailable.
+  async function requestActive(config) {
+    if (!config?.endpoint || !config?.token) return null;
+    const base = String(config.endpoint).replace(/\/v1\/?$/, "");
+    try {
+      const response = await fetchImpl(base + "/slots", {
+        redirect: "error",
+        headers: { Authorization: "Bearer " + config.token },
+        signal: AbortSignal.timeout(750),
+      });
+      if (!response.ok) return null;
+      const slots = await response.json();
+      if (!Array.isArray(slots) || !slots.length) return null;
+      const known = slots.every((slot) => {
+        if (!slot || typeof slot !== "object") return false;
+        const state = String(slot.state || "").toLowerCase();
+        return typeof slot.is_processing === "boolean" || ["idle", "processing", "running", "generating"].includes(state);
+      });
+      if (!known) return null;
+      return slots.some((slot) => slot.is_processing === true || ["processing", "running", "generating"].includes(String(slot.state || "").toLowerCase()));
+    } catch {
+      return null;
+    }
+  }
   let lastUsed = 0;
   return {
     // Marks the model as in use; unloadIfIdle frees it after a quiet period.
     touch() { lastUsed = Date.now(); },
     // Frees the model (its GPU or system memory) when nothing has used it for `ms`. The next use loads it again.
     unloadIfIdle(ms) {
-      if (!child || !connected || closing || !(ms > 0) || Date.now() - lastUsed < ms) return false;
-      activeKey = undefined; pending = undefined; connected = undefined;
-      const result = queue.then(unloadChild);
+      const age = Date.now() - lastUsed;
+      if (!child || !connected || closing || !(ms > 0) || age < ms) return false;
+      const expectedGeneration = generation;
+      const expectedChild = child;
+      const expectedConnected = connected;
+      const result = queue.then(async () => {
+        if (expectedGeneration !== generation || child !== expectedChild || connected !== expectedConnected || !connected) return false;
+        // If the server cannot report slot state, defer to the next sweep.
+        if (await requestActive(connected) !== false) return false;
+        // The request above yields to inference and reconnects. Re-check all
+        // ownership and freshness guards before killing the child.
+        if (expectedGeneration !== generation || child !== expectedChild || connected !== expectedConnected || !connected || Date.now() - lastUsed < ms) return false;
+        activeKey = undefined; pending = undefined; connected = undefined;
+        generation++;
+        await unloadChild();
+        return true;
+      });
       queue = result.catch(() => {});
-      return true;
+      return result;
     },
     unload() {
       const result = queue.then(unloadChild);
@@ -176,6 +217,7 @@ function createEngine(resources, { platform = process.platform, arch = process.a
         pending = start(selection);
         try {
           connected = await pending;
+          generation++;
           return connected;
         } catch (error) {
           pending = undefined;

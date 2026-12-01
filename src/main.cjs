@@ -496,7 +496,10 @@ async function start() {
   const ownerMemory=require("./owner-memory.cjs").createOwnerMemory({...store,runner:()=>runnerForKind("background")});
   {
     // Learn from your new messages and tidy memory every hour (and once shortly after start).
-    const tick=()=>{ if(!power.backgroundAllowed()) return; void ownerMemory.learn().then(()=>ownerMemory.tidy()).catch(()=>{}); };
+    // Smart/Eco mode treats a hidden or minimized workspace as away. Optional
+    // memory housekeeping must not wake/reload a local model there; scheduled
+    // rooms and explicitly requested agent work use their own runners below.
+    const tick=()=>{ if(!power.backgroundAllowed() || (power.smart() && power.away())) return; void ownerMemory.learn().then(()=>ownerMemory.tidy()).catch(()=>{}); };
     const first=setTimeout(tick,120000);first.unref();
     const hourly=setInterval(tick,3600000);hourly.unref();
     app.once("before-quit",()=>{clearTimeout(first);clearInterval(hourly);});
@@ -871,14 +874,25 @@ async function start() {
       if (action === "searchNotion" || action === "readNotionPage")
         return notion.query(action, p);
     }
-    return basicConnections(action, p);
+    const result = await basicConnections(action, p);
+    if ((action === "disconnect" || action === "disconnectAccount" || action === "clearCredential") && p.provider === "github" && agentMemory) {
+      const previous = store.getState().memoryAgent || {};
+      await agentMemory.memoryRpc("forget").catch(() => {});
+      if (previous.conversationId) store.updateState((s) => { const chat = s.conversations.find((c) => c.id === previous.conversationId); if (chat) chat.messages = chat.messages.filter((m) => m.kind !== "memory-agent-briefing" && !m.privateMemory); });
+      if (previous.agentId) await personalAgents?.rpc("remove", { id: previous.agentId }).catch(() => {});
+    }
+    return result;
   };
-  agentMemory = createAgentMemory(directory);
+  let memoryPublishQueue = Promise.resolve();
+  agentMemory = createAgentMemory(directory, { ...store, githubSource, onRefresh: (briefing) => {
+    memoryPublishQueue = memoryPublishQueue.catch(() => {}).then(() => publishMemoryBriefing(briefing, false));
+    return memoryPublishQueue;
+  } });
   const projectNotes=require("./project-note-tasks.cjs").createProjectNotes({...store,
     runner:signal=>getLocalRunner(signal,true),checkpoint:input=>agentMemory.checkpoint(input),notify:notifyConversation});
   app.once("before-quit",projectNotes.close);
   const codeEdits = require("./room-code-edit.cjs").createRoomCodeEdits({
-    ...store, runner: signal => getLocalRunner(signal, true), notify: notifyConversation,
+    ...store, runner: runnerFor, notify: notifyConversation,
     testTemp: path.join(directory, "test-runtime"),
   });
   app.once("before-quit", codeEdits.close);
