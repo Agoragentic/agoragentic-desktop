@@ -96,9 +96,13 @@ test("the Windows update window: no questions, a progress page that names the ve
   assert.ok(!/MessageBox/.test(check), "never asks to quit and retry");
   assert.match(check, /\$R1 < 40/, "waits up to 20 seconds (40 × 500 ms)");
   assert.match(check, /GetFullPath\('\$INSTDIR[^`]*ExecutablePath/, "checks the exact target executable path");
-  assert.match(check, /StartsWith\(\[IO\.Path\]::GetDirectoryName\(\$\$R2\)/, "only stops descendants of the target install");
-  assert.match(check, /Cannot safely identify the target installation without PowerShell/,
+  assert.match(check, /StartsWith\(\$\$R3, \[StringComparison\]::OrdinalIgnoreCase\)/, "only stops descendants below the target install");
+  assert.match(check, /Unable to verify the target installation process safely; stopping/,
     "fails closed when path inspection is unavailable");
+  assert.match(check, /Unable to stop the target installation process safely; stopping/,
+    "fails closed when process termination cannot be verified");
+  assert.match(nsh, /FileClose \$0[\s\S]*?Exec '\"\$INSTDIR\\\$\{APP_EXECUTABLE_FILENAME\}\" --updated'/,
+    "writes the installed marker before relaunching an updated copy");
   assert.doesNotMatch(check, /taskkill \/F \/T \/IM/, "never globally kills same-named installs");
   // Functions sit inside page macros: at the top of the include NSIS doesn't have its plugins yet (it failed to build).
   const top = nsh.split(/!macro /)[0];

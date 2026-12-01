@@ -83,19 +83,19 @@ Var AGA_DefaultDInstall
 ; The app uses this marker to distinguish an installed copy from a portable
 ; extraction. User data lives beside the install directory and is not removed.
 !macro customInstall
+  FileOpen $0 "$INSTDIR\installed.flag" w
+  FileWrite $0 "Agoragentic Desktop installed"
+  FileClose $0
   ; An update's progress page moves on by itself, so the window closes and the new version starts.
   ${if} ${isUpdated}
     SetAutoClose true
     ; /S suppresses the finish page (and therefore its callback).  Relaunch here
-    ; after the files are in place so a headless updater cannot strand the user
+    ; after the marker is durable so a headless updater cannot strand the user
     ; on the old process.
     ; Use the installed executable directly: the runner may not have an
     ; Explorer shell for StdUtils.ExecShellAsUser to hand off to.
     Exec '"$INSTDIR\${APP_EXECUTABLE_FILENAME}" --updated'
   ${endif}
-  FileOpen $0 "$INSTDIR\installed.flag" w
-  FileWrite $0 "Agoragentic Desktop installed"
-  FileClose $0
 !macroend
 
 !macro customUnInstall
@@ -115,6 +115,10 @@ Var AGA_DefaultDInstall
     ${if} $IsPowerShellAvailable == 0
       nsExec::Exec `"$PowerShellPath" -NoProfile -NonInteractive -C "$$R2=[IO.Path]::GetFullPath('$INSTDIR\${APP_EXECUTABLE_FILENAME}'); if (@(Get-CimInstance -ClassName Win32_Process | ? {$$_.ExecutablePath -and [IO.Path]::GetFullPath($$_.ExecutablePath) -ieq $$R2 }).Count -gt 0) { exit 0 } else { exit 1 }"`
       Pop $R0
+      ${if} $R0 > 1
+        DetailPrint "Unable to verify the target installation process safely; stopping."
+        Abort
+      ${endif}
     ${else}
       DetailPrint "Cannot safely identify the target installation without PowerShell; stopping."
       Abort
@@ -130,8 +134,12 @@ Var AGA_DefaultDInstall
       ${endif}
       DetailPrint "Ending Agoragentic Desktop and its local engines…"
       ${if} $IsPowerShellAvailable == 0
-        nsExec::Exec `"$PowerShellPath" -NoProfile -NonInteractive -C "$$R2=[IO.Path]::GetFullPath('$INSTDIR\${APP_EXECUTABLE_FILENAME}'); Get-CimInstance -ClassName Win32_Process | ? {$$_.ExecutablePath -and [IO.Path]::GetFullPath($$_.ExecutablePath) -ieq $$R2} | % { Stop-Process -Id $$_.ProcessId -Force -ErrorAction SilentlyContinue }; Get-CimInstance -ClassName Win32_Process | ? {$$_.ExecutablePath -and [IO.Path]::GetFullPath($$_.ExecutablePath).StartsWith([IO.Path]::GetDirectoryName($$R2), [StringComparison]::OrdinalIgnoreCase)} | % { Stop-Process -Id $$_.ProcessId -Force -ErrorAction SilentlyContinue }"`
+        nsExec::Exec `"$PowerShellPath" -NoProfile -NonInteractive -C "$$R2=[IO.Path]::GetFullPath('$INSTDIR\${APP_EXECUTABLE_FILENAME}'); $$R3=[IO.Path]::GetDirectoryName($$R2)+[IO.Path]::DirectorySeparatorChar; Get-CimInstance -ClassName Win32_Process | ? {$$_.ExecutablePath -and [IO.Path]::GetFullPath($$_.ExecutablePath) -ieq $$R2} | % { Stop-Process -Id $$_.ProcessId -Force -ErrorAction SilentlyContinue }; Get-CimInstance -ClassName Win32_Process | ? {$$_.ExecutablePath -and [IO.Path]::GetFullPath($$_.ExecutablePath).StartsWith($$R3, [StringComparison]::OrdinalIgnoreCase)} | % { Stop-Process -Id $$_.ProcessId -Force -ErrorAction SilentlyContinue }"`
         Pop $0
+        ${if} $0 > 1
+          DetailPrint "Unable to stop the target installation process safely; stopping."
+          Abort
+        ${endif}
       ${else}
         DetailPrint "Cannot safely identify the target installation without PowerShell; stopping."
         Abort
