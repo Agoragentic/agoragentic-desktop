@@ -33,7 +33,7 @@ const macDmgArtifact = (version, arch) => "Agoragentic-Desktop-" + version + "-m
 const targets = [["win32", "x64", "nsis"], ["darwin", "arm64", "app-bundle"], ["darwin", "arm64", "dmg"], ["darwin", "x64", "app-bundle"], ["darwin", "x64", "dmg"]]
   .map(([platform, arch, kind]) => ({ platform, arch, kind, name: kind === "dmg" ? macDmgArtifact(pkg.version, arch) : releaseArtifact(pkg.version, platform, arch) }))
   .map((t) => ({ ...t, file: path.join(root, "release", t.name) }))
-  .filter((t) => fs.existsSync(t.file));
+  .filter((t) => (!process.argv.includes("--windows-only") || t.platform === "win32") && fs.existsSync(t.file));
 if (!targets.length) fail("No packages for " + pkg.version + " in release/. Run npm run package:win (Windows) or npm run package:mac (Mac) first.");
 
 const publisher = String(pkg.agoragentic?.updatePublisher || "");

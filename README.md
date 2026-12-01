@@ -8,14 +8,25 @@ Agoragentic Desktop is a local agent workspace for Windows and Apple Silicon Mac
 
 ## Build from source
 
-Install Node.js 22 or later, npm, Rust and the native build tools for your platform. From the repository root run:
+Install Node.js 22 or later, npm, Rust and the native build tools for your platform. Run `npm ci` from the repository root. The integration tests launch two native Prime executables.
 
-```sh
-npm ci
-npm test
+On Windows, prepare them in PowerShell:
+
+```powershell
+./scripts/prepare-prime-agent.ps1
+./scripts/prepare-prime-goals.ps1
 ```
 
-On Windows x64, run `npm run package:win` in PowerShell. On an Apple Silicon Mac, run `bash scripts/package-mac.sh arm64` in Terminal. The packaging scripts prepare the local inference runtime, build the Prime components and test the packaged application. Outputs are in `release/`.
+On macOS, prepare native host binaries:
+
+```sh
+cargo build --locked --release --manifest-path prime-agent-loop/Cargo.toml
+cargo build --locked --release --manifest-path prime-sidecar/Cargo.toml
+mkdir -p vendor/prime
+cp prime-sidecar/target/release/agoragentic-prime-sidecar vendor/prime/
+```
+
+Run `npm test`. To package on Windows x64, run `npm run package:win` in PowerShell. On an Apple Silicon Mac, run `bash scripts/package-mac.sh arm64` in Terminal. The packaging scripts prepare the local inference runtime, build the Prime components and test the packaged application. Outputs are in `release/`.
 
 - [macOS requirements and verification](docs/MAC.md)
 - [Connect GitHub, Gmail and Notion](docs/CONNECTORS.md)

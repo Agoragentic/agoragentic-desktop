@@ -57,6 +57,11 @@ jobs:
       - uses: actions/setup-node@v4
         with: {node-version: 22}
       - run: npm ci
+      - name: Prepare native Prime binaries used by the Windows integration tests
+        shell: pwsh
+        run: |
+          ./scripts/prepare-prime-agent.ps1
+          ./scripts/prepare-prime-goals.ps1
       - name: Test Windows workflows
         timeout-minutes: 15
         run: node --test --test-reporter=tap tests/*.test.cjs

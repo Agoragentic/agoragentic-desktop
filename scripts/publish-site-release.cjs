@@ -1,6 +1,6 @@
 "use strict";
 // Publishes the signed immutable site-feed manifest and binaries to the
-// binaries-only GitHub release repository. The website relays these pinned
+// public Agoragentic Desktop repository. The website relays these pinned
 // URLs; it never receives credentials or mutable package contents.
 const fs = require("node:fs");
 const crypto = require("node:crypto");
@@ -25,11 +25,12 @@ function validateSiteSet({ version, folder, publicKeyPem, windowsBeta = false })
   if (manifest.version !== version || manifest.schema !== "agoragentic.update.v1") fail("Signed manifest has the wrong version or schema.");
   if (!crypto.verify(null, bytes, crypto.createPublicKey(publicKeyPem), signature)) fail("manifest.json.sig does not match shipped update-public-key.pem.");
   const packages = manifest.packages || [], required = new Set(["manifest.json", "manifest.json.sig"]);
+  if (windowsBeta && (packages.length !== 1 || packages[0].platform !== "win32")) fail("The Windows-only beta must contain exactly one Windows installer.");
   for (const p of packages) {
     const prefix = SITE + "/" + version + "/";
     if (!String(p.url || "").startsWith(prefix)) fail("Package URL is not an immutable site URL: " + p.url);
     const name = decodeURIComponent(p.url.slice(prefix.length));
-    if (!/^[A-Za-z0-9._-]+$/.test(name)) fail("Invalid package filename: " + name);
+    if (!/^[A-Za-z0-9][A-Za-z0-9._-]+$/.test(name)) fail("Invalid package filename: " + name);
     required.add(name);
     const file = path.join(folder, name), data = fs.readFileSync(file);
     if (data.length !== p.size || crypto.createHash("sha256").update(data).digest("hex") !== p.sha256) fail("Package hash or size mismatch: " + name);
@@ -49,9 +50,10 @@ function main() {
   if (windowsBeta && !preview) fail("--windows-beta requires --prerelease and never creates a stable release.");
   if (String(pkg.agoragentic?.releaseRepo || "") !== REPO) fail("package.json releaseRepo must remain " + REPO + ".");
   const version = pkg.version, folder = path.join(root, "release", "update-" + version);
-  execFileSync(process.execPath, [path.join(__dirname, "sign-release.cjs"), "--key", key, "--feed", SITE, "--site", ...(argv.includes("--notes") ? ["--notes", argv[argv.indexOf("--notes") + 1]] : [])], { stdio: "inherit" });
+  execFileSync(process.execPath, [path.join(__dirname, "sign-release.cjs"), "--key", key, "--feed", SITE, "--site", ...(windowsBeta ? ["--windows-only"] : []), ...(argv.includes("--notes") ? ["--notes", argv[argv.indexOf("--notes") + 1]] : [])], { stdio: "inherit" });
   const { files } = validateSiteSet({ version, folder, windowsBeta, publicKeyPem: fs.readFileSync(path.join(root, "src", "update-public-key.pem"), "utf8") });
-  const gh = process.platform === "win32" ? path.join(root, "vendor", "github-cli", "gh.exe") : "gh";
+  const bundledGh = path.join(root, "vendor", "github-cli", process.platform === "win32" ? "gh.exe" : "gh");
+  const gh = fs.existsSync(bundledGh) ? bundledGh : "gh";
   if (!publish) { console.log("Dry run. Site feed is signed and validated; add --publish to upload to " + REPO + "."); return; }
   if (spawnSync(gh, ["auth", "status", "--hostname", "github.com"], { stdio: "ignore" }).status !== 0) fail("Sign in to GitHub first: gh auth login");
   const latestProbe = spawnSync(gh, ["api", "repos/" + REPO + "/releases/latest", "--jq", ".tag_name"], { encoding: "utf8" });
