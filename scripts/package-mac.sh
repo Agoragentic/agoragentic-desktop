@@ -145,7 +145,7 @@ for ARCH in "${ARCHES[@]}"; do
   # Prepackaged targets bypass Electron Builder's doPack/doSignAfterPack path. Set the
   # final minimum OS before the first (and only) signing pass, so later PlistBuddy edits
   # cannot invalidate a Developer ID signature.
-  MIN_OS="$(node -p 'require("'"$STAGE"'"/package.json").build.mac.minimumSystemVersion')"
+  MIN_OS="$(node -e 'const fs=require("fs"), p=process.argv[1]; console.log(JSON.parse(fs.readFileSync(p)).build.mac.minimumSystemVersion)' "$STAGE/package.json")"
   while IFS= read -r -d '' bin; do
     file -b "$bin" | grep -q 'Mach-O' || continue
     v="$(otool -l "$bin" 2>/dev/null | awk '/LC_BUILD_VERSION/{b=1} b && /minos/{print $2; exit}')"
@@ -161,6 +161,7 @@ for ARCH in "${ARCHES[@]}"; do
   echo "Building from fixed snapshot $STAGE"
   DIR_SIGN_ARGS=(--config.mac.identity=- --config.mac.hardenedRuntime=false)
   [ "$SIGNED" = 1 ] && DIR_SIGN_ARGS=()
+  [ "$NOTARIZE" = 1 ] && DIR_SIGN_ARGS+=(--config.mac.notarize=true)
   if [ "$SIGNED" = 1 ]; then
     node "$BUILDER" --projectDir "$STAGE" --mac dir "--$ARCH" --publish never \
       "--config.directories.output=$OUT" --config.npmRebuild=false "${DIR_SIGN_ARGS[@]}" ${ICON_ARGS[@]+"${ICON_ARGS[@]}"}
@@ -179,7 +180,7 @@ for ARCH in "${ARCHES[@]}"; do
   PLIST_MIN="$(/usr/libexec/PlistBuddy -c 'Print :LSMinimumSystemVersion' "$APP/Contents/Info.plist")"
   [ "$PLIST_MIN" = "$MIN_OS" ] || { echo "Bundle minimum OS $PLIST_MIN differs from staged minimum $MIN_OS." >&2; exit 1; }
   echo "Runs on macOS $MIN_OS and later; this Mac has macOS $(sw_vers -productVersion)."
-  node scripts/verify-package.cjs "$APP/Contents" "$STAGE" | tee "$BUILD/archive-verification.json"
+  node scripts/verify-package.cjs "$APP/Contents" "$STAGE" --signed | tee "$BUILD/archive-verification.json"
   if [ "${SKIP_SMOKE:-0}" != 1 ]; then
     node scripts/smoke-personal-agent.cjs "$APP/Contents/MacOS/$PRODUCT" || { echo "The verified app failed its startup test." >&2; exit 1; }
   fi
@@ -215,6 +216,7 @@ for ARCH in "${ARCHES[@]}"; do
     if [ "$NOTARIZE" = 1 ]; then
       spctl --assess --type execute --verbose "$CHECK/$PRODUCT.app"
       xcrun stapler validate "$CHECK/$PRODUCT.app"
+      xcrun stapler validate "$DMG"
     fi
   fi
   cp "$UPDATE" "$DMG" release/

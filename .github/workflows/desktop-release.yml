@@ -57,7 +57,9 @@ jobs:
       - uses: actions/setup-node@v4
         with: {node-version: 22}
       - run: npm ci
-      - run: node --test tests/*.test.cjs
+      - name: Test Windows workflows
+        timeout-minutes: 15
+        run: node --test --test-reporter=tap tests/*.test.cjs
       - name: Package and launch the Windows app
         shell: pwsh
         env:
@@ -79,6 +81,16 @@ jobs:
             $sig=Get-AuthenticodeSignature -LiteralPath 'release/Agoragentic-Desktop-${{ needs.prepare.outputs.version }}-Windows-Setup.exe'
             if ($sig.Status -ne 'Valid' -or $sig.SignerCertificate.GetNameInfo('SimpleName',$false) -cne $env:DESKTOP_WINDOWS_PUBLISHER) { throw 'Unexpected Windows installer signature.' }
           }
+      - name: Install and launch from a chosen folder on the clean runner
+        shell: pwsh
+        run: |
+          $installer = (Resolve-Path 'release/Agoragentic-Desktop-${{ needs.prepare.outputs.version }}-Windows-Setup.exe').Path
+          $target = Join-Path $env:RUNNER_TEMP 'Desktop install test'
+          $process = Start-Process -FilePath $installer -ArgumentList "/S /D=$target" -PassThru -Wait -WindowStyle Hidden
+          if ($process.ExitCode -ne 0) { throw "Installer exited $($process.ExitCode)" }
+          $exe = (Resolve-Path (Join-Path $target 'Agoragentic Desktop.exe')).Path
+          node scripts/smoke-personal-agent.cjs $exe
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
       - uses: actions/upload-artifact@v4
         with:
           name: desktop-windows

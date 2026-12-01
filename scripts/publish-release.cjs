@@ -25,10 +25,11 @@ const fail = (msg) => { console.error(msg); process.exit(1); };
 
 // The gh release command for these files (exported for tests). A release is never changed after it is out: people
 // may already have downloaded it, so publishing the same version twice is refused (raise the version instead).
-function releaseCommand({ repo, version, files, notes = "", draft = false, latest = true }) {
+function releaseCommand({ repo, version, files, notes = "", notesFile = "", draft = false, latest = true, target = "", prerelease = false }) {
   const tag = "desktop-v" + version;
   return ["release", "create", tag, ...files, "--repo", repo, "--title", "Agoragentic Desktop " + version,
-    "--notes", notes || "Agoragentic Desktop " + version, ...(draft ? ["--draft"] : (latest ? ["--latest"] : [])), ...(/-/.test(version) ? ["--prerelease"] : [])];
+    ...(notesFile ? ["--notes-file", notesFile] : ["--notes", notes || "Agoragentic Desktop " + version]),
+    ...(draft ? ["--draft"] : (latest === false ? ["--latest=false"] : ["--latest"])), ...(target ? ["--target", target] : []), ...(/-/.test(version) || prerelease ? ["--prerelease"] : [])];
 }
 // What must hold before anything is uploaded (exported for tests); returns the problem, or null. A manifest signed
 // for another version, feed or tag must never reach installed apps.

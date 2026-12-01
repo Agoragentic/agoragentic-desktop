@@ -3,6 +3,7 @@
 const test = require("node:test");
 const assert = require("node:assert/strict");
 const fs = require("node:fs");
+const os = require("node:os");
 const path = require("node:path");
 const { createRoomPlans } = require("../src/room-plans.cjs");
 
@@ -351,7 +352,7 @@ test("keeps a completed peer result and retries only the receipt acknowledgement
   assert.equal(beforeClose.steps[1].receiptPending, true);
   assert.equal(h.remoteCalls.filter((call) => call.action === "submitStep").length, 1);
   const tempRoot = fs.mkdtempSync(
-    path.join("D:/Agoragentic/projects/Agoragentic Desktop/.build-cache/", "room-plan-guards-"),
+    path.join(os.tmpdir(), "room-plan-guards-"),
   );
   const stateFile = path.join(tempRoot, "workspace.json");
   fs.writeFileSync(stateFile, JSON.stringify(h.state()), "utf8");
