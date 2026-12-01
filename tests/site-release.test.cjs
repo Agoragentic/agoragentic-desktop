@@ -123,7 +123,7 @@ test("promotion route reads remote metadata, downloads bytes, rechecks latest, t
     const cmd = [process.execPath, fake];
     const edited = path.join(shim, "edited");
     const savedEnv = Object.fromEntries(["LOG", "COMMIT", "KEY", "RELEASE", "SOURCE", "EDITED", "LATEST", "LATEST_ERROR"].map((name) => [name, process.env[name]]));
-    Object.assign(process.env, { LOG: log, COMMIT: commit, KEY: keyPem, RELEASE: JSON.stringify(release), SOURCE: source, EDITED: edited, LATEST: "desktop-v0.19.9" });
+    Object.assign(process.env, { LOG: log, COMMIT: commit, KEY: keyPem, RELEASE: JSON.stringify(release), SOURCE: source, EDITED: edited, LATEST: "desktop-v0.19.2" });
     promoteCandidate({ gh: cmd, repo: REPO, version, commit, receiptsFolder: receipts, folder: path.join(shim, "downloaded"), notesFile });
     const calls = fs.readFileSync(log, "utf8").trim().split(/\r?\n/);
     assert.ok(calls.some((line) => line.startsWith("release view")));
@@ -134,6 +134,11 @@ test("promotion route reads remote metadata, downloads bytes, rechecks latest, t
     assert.ok(calls.at(-1).startsWith("release edit"));
     assert.ok(calls.at(-1).includes("--notes-file " + notesFile));
     assert.equal(fs.readFileSync(edited, "utf8"), "yes");
+    for (const platform of ["win32", "darwin"]) {
+      const receipt = JSON.parse(fs.readFileSync(path.join(receipts, platform + "-0.19.1.json")));
+      receipt.from = "0.20.1";
+      fs.writeFileSync(path.join(receipts, platform + "-0.20.1.json"), JSON.stringify(receipt));
+    }
     process.env.LATEST = "desktop-v0.20.1";
     assert.throws(() => promoteCandidate({ gh: cmd, repo: REPO, version, commit, receiptsFolder: receipts, folder: path.join(shim, "downloaded"), notesFile }), /current latest/);
     assert.equal(fs.readFileSync(edited, "utf8"), "yes", "newer latest must prevent a second edit");

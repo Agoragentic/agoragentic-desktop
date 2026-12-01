@@ -7,6 +7,7 @@ const crypto = require("node:crypto");
 const path = require("node:path");
 const { execFileSync, spawnSync } = require("node:child_process");
 const { releaseCommand, readTagVerificationKey } = require("./publish-release.cjs");
+const { supportedBaselines } = require("./acceptance-baselines.cjs");
 const root = path.resolve(__dirname, "..");
 const pkg = require("../package.json");
 const SITE = "https://agoragentic.com/desktop/releases";
@@ -55,7 +56,7 @@ function promotionCommand({ repo = REPO, version, notesFile }) {
   return ["release", "edit", "desktop-v" + version, "--repo", repo, "--prerelease=false", "--latest", "--notes-file", notesFile];
 }
 
-function validateCandidatePromotion({ repo = REPO, version, commit, release, manifest, publicKeyPem, folder, receiptsFolder }) {
+function validateCandidatePromotion({ repo = REPO, version, commit, release, manifest, publicKeyPem, folder, receiptsFolder, sources }) {
   const feed = candidateFeedUrl(repo, version);
   if (!release || release.tagName !== "desktop-v" + version || release.commit !== commit || release.isDraft || !release.isPrerelease)
     fail("Candidate release identity or prerelease state does not match the accepted commit.");
@@ -81,7 +82,7 @@ function validateCandidatePromotion({ repo = REPO, version, commit, release, man
   }
   const manifestSha256 = crypto.createHash("sha256").update(fs.readFileSync(path.join(folder, "manifest.json"))).digest("hex");
   const packageShaByPlatform = Object.fromEntries(manifest.packages.filter((p) => p.kind === "nsis" || p.kind === "app-bundle").map((p) => [p.platform, p.sha256]));
-  const receipts = validateAcceptanceReceipts({ folder: receiptsFolder, version, feed, candidateCommit: commit, manifestSha256, packageShaByPlatform });
+  const receipts = validateAcceptanceReceipts({ folder: receiptsFolder, version, feed, candidateCommit: commit, manifestSha256, packageShaByPlatform, sources });
   return { feed, receipts, command: promotionCommand({ repo, version }) };
 }
 
@@ -92,6 +93,15 @@ function ghJson(gh, args) {
 
 function ghRun(gh, args, options = {}) {
   return execFileSync(Array.isArray(gh) ? gh[0] : gh, Array.isArray(gh) ? [...gh.slice(1), ...args] : args, options);
+}
+
+function latestReleaseVersion(gh, repo) {
+  let tag;
+  try { tag = String(ghRun(gh, ["api", "repos/" + repo + "/releases/latest", "--jq", ".tag_name"], { encoding: "utf8" })).trim(); }
+  catch (error) { fail("Could not verify the current latest release; refusing promotion: " + String(error.stderr || error.message || error).trim()); }
+  const version = tag.replace(/^desktop-v/, "");
+  if (!/^\d+\.\d+\.\d+$/.test(version)) fail("The current latest release did not return a stable version.");
+  return version;
 }
 
 function peeledTagCommit(gh, repo, tag) {
@@ -127,12 +137,13 @@ function promoteCandidate({ gh, repo = REPO, version, commit, receiptsFolder, fo
   release.commit = peeledTagCommit(gh, repo, tag);
   if (release.commit !== commit) fail("Candidate tag resolves to " + release.commit + ", not the accepted commit " + commit + ".");
   const downloadFolder = folder || fs.mkdtempSync(path.join(require("node:os").tmpdir(), "agora-candidate-"));
+  const sources = supportedBaselines(latestReleaseVersion(gh, repo));
   downloadCandidateSet(gh, repo, version, downloadFolder);
   const publicKeyPem = Array.isArray(gh)
     ? String(ghRun(gh, ["api", "-H", "Accept: application/vnd.github.raw+json", "repos/" + repo + "/contents/src/update-public-key.pem?ref=" + tag], { encoding: "utf8" }))
     : readTagVerificationKey(gh, repo, version);
   const manifest = JSON.parse(fs.readFileSync(path.join(downloadFolder, "manifest.json"), "utf8"));
-  const result = validateCandidatePromotion({ repo, version, commit, release, manifest, publicKeyPem, folder: downloadFolder, receiptsFolder });
+  const result = validateCandidatePromotion({ repo, version, commit, release, manifest, publicKeyPem, folder: downloadFolder, receiptsFolder, sources });
   // Re-read latest immediately before the state-changing edit. A different
   // candidate may have completed its matrix while this candidate was running.
   verifyLatestBeforePromotion(gh, repo, version);
@@ -214,4 +225,4 @@ function main() {
   console.log("Published immutable site-feed release " + version + " to " + REPO + ".");
 }
 if (require.main === module) { try { main(); } catch (e) { console.error(e.message); process.exit(1); } }
-module.exports = { SITE, REPO, compareVersions, candidateFeedUrl, validateAcceptanceReceipts, promotionCommand, validatePromotionNotes, validateCandidatePromotion, validateSiteSet, promoteCandidate, peeledTagCommit, downloadCandidateSet, verifyLatestBeforePromotion };
+module.exports = { SITE, REPO, compareVersions, candidateFeedUrl, validateAcceptanceReceipts, promotionCommand, validatePromotionNotes, validateCandidatePromotion, validateSiteSet, promoteCandidate, peeledTagCommit, downloadCandidateSet, latestReleaseVersion, verifyLatestBeforePromotion };

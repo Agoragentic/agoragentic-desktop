@@ -32,7 +32,8 @@ test("native update acceptance covers both published baselines on both runners",
   assert.match(workflow, /runs-on: macos-15/);
   assert.match(workflow, /chmod -R u\+rwX/);
   assert.match(workflow, /fetch-acceptance-installer\.cjs \$env:DESKTOP_ACCEPT_SOURCE_VERSION/);
-  assert.match(workflow, /source_version: \["0\.19\.1", "0\.19\.2"\]/);
+  assert.match(workflow, /jobs:\n  baselines:/);
+  assert.match(workflow, /source_version: .*fromJSON\(needs\.baselines\.outputs\.source_versions\)/);
   assert.match(workflow, /accept-native-update\.cjs/);
   assert.doesNotMatch(workflow, /publish-site-release|--publish/);
 });

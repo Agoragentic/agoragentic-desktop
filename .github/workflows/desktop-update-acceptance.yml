@@ -25,13 +25,33 @@ env:
   CANDIDATE_FEED: ${{ inputs.feed_url }}
 
 jobs:
+  baselines:
+    if: github.repository == 'Agoragentic/agoragentic-desktop'
+    runs-on: ubuntu-24.04
+    outputs:
+      source_versions: ${{ steps.baselines.outputs.source_versions }}
+    steps:
+      - uses: actions/checkout@v4
+        with: {persist-credentials: false}
+      - uses: actions/setup-node@v4
+        with: {node-version: 22}
+      - id: baselines
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          latest="$(gh api repos/Agoragentic/agoragentic-desktop/releases/latest --jq .tag_name)"
+          versions="$(node scripts/acceptance-baselines.cjs --latest "${latest#desktop-v}")"
+          echo "source_versions=$versions" >> "$GITHUB_OUTPUT"
+
   windows:
+    needs: baselines
     if: github.repository == 'Agoragentic/agoragentic-desktop'
     runs-on: windows-2022
     strategy:
       fail-fast: false
       matrix:
-        source_version: ["0.19.1", "0.19.2"]
+        source_version: '${{ fromJSON(needs.baselines.outputs.source_versions) }}'
     timeout-minutes: 45
     steps:
       - uses: actions/checkout@v4
@@ -60,12 +80,13 @@ jobs:
           if-no-files-found: error
 
   macos:
+    needs: baselines
     if: github.repository == 'Agoragentic/agoragentic-desktop'
     runs-on: macos-15
     strategy:
       fail-fast: false
       matrix:
-        source_version: ["0.19.1", "0.19.2"]
+        source_version: '${{ fromJSON(needs.baselines.outputs.source_versions) }}'
     timeout-minutes: 45
     steps:
       - uses: actions/checkout@v4
