@@ -42,10 +42,7 @@ jobs:
             [[ "$GITHUB_REF_NAME" == "desktop-v$version" ]]
             git merge-base --is-ancestor HEAD refs/remotes/origin/main
             publish=true
-            channel=stable
-            if [[ "$(git cat-file -t "$GITHUB_REF")" == tag && "$(git for-each-ref --format='%(contents:subject)' "$GITHUB_REF")" == "[preview] "* ]]; then
-              channel=preview
-            fi
+            channel="$(node scripts/release-channel.cjs "$GITHUB_REF_NAME" "$GITHUB_SHA")"
           fi
           echo "project=$project" >> "$GITHUB_OUTPUT"
           echo "version=$version" >> "$GITHUB_OUTPUT"
