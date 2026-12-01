@@ -124,7 +124,7 @@ test("publishing: a tag push builds and releases; the script dry-runs unless tol
   const { releaseCommand } = require("../scripts/publish-release.cjs");
   const files = ["manifest.json", "manifest.json.sig", "Setup.exe"];
   assert.deepEqual(releaseCommand({ repo: "acme/desktop", version: "0.19.0", files, notes: "New" }),
-    ["release", "create", "desktop-v0.19.0", ...files, "--repo", "acme/desktop", "--title", "Agoragentic Desktop 0.19.0", "--notes", "New", "--latest"]);
+    ["release", "create", "desktop-v0.19.0", "--verify-tag", ...files, "--repo", "acme/desktop", "--title", "Agoragentic Desktop 0.19.0", "--notes", "New", "--latest"]);
   assert.ok(releaseCommand({ repo: "a/b", version: "0.19.0-rc.1", files }).includes("--prerelease"));
   assert.ok(releaseCommand({ repo: "a/b", version: "0.19.0", files, draft: true }).includes("--draft"));
   const script = read("scripts/publish-release.cjs");

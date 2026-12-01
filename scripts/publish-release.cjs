@@ -27,7 +27,7 @@ const fail = (msg) => { console.error(msg); process.exit(1); };
 // may already have downloaded it, so publishing the same version twice is refused (raise the version instead).
 function releaseCommand({ repo, version, files, notes = "", notesFile = "", draft = false, latest = true, target = "", prerelease = false }) {
   const tag = "desktop-v" + version;
-  return ["release", "create", tag, ...files, "--repo", repo, "--title", "Agoragentic Desktop " + version,
+  return ["release", "create", tag, "--verify-tag", ...files, "--repo", repo, "--title", "Agoragentic Desktop " + version,
     ...(notesFile ? ["--notes-file", notesFile] : ["--notes", notes || "Agoragentic Desktop " + version]),
     ...(draft ? ["--draft"] : (latest === false ? ["--latest=false"] : ["--latest"])), ...(target ? ["--target", target] : []), ...(/-/.test(version) || prerelease ? ["--prerelease"] : [])];
 }

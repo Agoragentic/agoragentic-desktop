@@ -51,9 +51,17 @@ function main() {
   if (String(pkg.agoragentic?.releaseRepo || "") !== REPO) fail("package.json releaseRepo must remain " + REPO + ".");
   const version = pkg.version, folder = path.join(root, "release", "update-" + version);
   execFileSync(process.execPath, [path.join(__dirname, "sign-release.cjs"), "--key", key, "--feed", SITE, "--site", ...(windowsBeta ? ["--windows-only"] : []), ...(argv.includes("--notes") ? ["--notes", argv[argv.indexOf("--notes") + 1]] : [])], { stdio: "inherit" });
-  const { files } = validateSiteSet({ version, folder, windowsBeta, publicKeyPem: fs.readFileSync(path.join(root, "src", "update-public-key.pem"), "utf8") });
+
   const bundledGh = path.join(root, "vendor", "github-cli", process.platform === "win32" ? "gh.exe" : "gh");
   const gh = fs.existsSync(bundledGh) ? bundledGh : "gh";
+  // A local fixture can supply its own key pair. Only the key shipped at the
+  // existing public version tag is authoritative for an upload.
+  const publicKeyPem = publish
+    ? execFileSync(gh, ["api", "-H", "Accept: application/vnd.github.raw+json",
+        `repos/${REPO}/contents/src/update-public-key.pem?ref=desktop-v${version}`],
+        { encoding: "utf8", maxBuffer: 65536 })
+    : fs.readFileSync(path.join(root, "src", "update-public-key.pem"), "utf8");
+  const { files } = validateSiteSet({ version, folder, windowsBeta, publicKeyPem });
   if (!publish) { console.log("Dry run. Site feed is signed and validated; add --publish to upload to " + REPO + "."); return; }
   if (spawnSync(gh, ["auth", "status", "--hostname", "github.com"], { stdio: "ignore" }).status !== 0) fail("Sign in to GitHub first: gh auth login");
   const latestProbe = spawnSync(gh, ["api", "repos/" + REPO + "/releases/latest", "--jq", ".tag_name"], { encoding: "utf8" });
