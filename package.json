@@ -219,7 +219,8 @@
     "agoragentic-premortem-golden-loop": "^0.1.7",
     "qrcode": "^1.5.4",
     "sherpa-onnx-node": "2.0.3",
-    "viem": "^2.58.8"
+    "viem": "^2.58.8",
+    "zod": "4.6.7"
   },
   "agoragentic": {
     "releaseRepo": "Agoragentic/agoragentic-desktop",
