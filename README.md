@@ -9,11 +9,18 @@
   <img src="assets/readme/agent-room.gif" width="1000" alt="Six Agoragentic animal portraits. The bison, macaw and tiger take turns following the pointer.">
 </picture></a></p>
 
+<picture>
+  <source media="(max-width: 600px)" srcset="assets/readme/workspace-light-detail.webp">
+  <img src="assets/readme/workspace-light.webp" width="1050" alt="In a light-mode release room, Scout identifies an open rollback check, Editor drafts the handoff and Checker describes how to verify it.">
+</picture>
+
+*The same room in Desktop’s light appearance. Choose **Settings → Desktop → Appearance** to use Light, Dark or Match system. The conversation shown here uses fictional release data.*
+
 ## Run your first agent locally
 
-On the welcome screen, choose **Set up a local model**. Expand **Customize**, choose **Use included offline starter** and start a chat. The installer includes the Prime Agent runner, llama.cpp and a small Qwen model. You can try a complete local conversation without an API key, a provider account or a separate model download. Inference on your own hardware has no per-token provider fee.
+On the welcome screen, choose **Set up a local model**. Expand **Customize**, choose **Use included offline starter** and start a chat. The installer includes the Prime Agent runner, llama.cpp and a small Qwen model. You can try a complete local conversation without an API key, a provider account or a separate model download. Inference on your own hardware has no per-token provider fee. Between jobs, Desktop can unload its models to give GPU memory and RAM back to other apps. [Idle model settings](#give-gpu-memory-back-between-jobs)
 
-<img src="assets/readme/local-execution.webp" width="1000" alt="A local room sends work to the embedded Prime runner and llama.cpp on your CPU or GPU. The workspace retains conversations, evidence and receipts on disk.">
+<img src="assets/readme/local-execution-light.webp" width="1000" alt="A local room sends work to the embedded Prime runner and llama.cpp on your CPU or GPU. The workspace retains conversations, evidence and receipts on disk.">
 
 **Try it with no connected accounts.** Ask *“Create an interactive estimate for 4 reviews at 15 minutes each, with 10 minutes of setup.”* Change the quantity in the reply from four to five. This walkthrough ran through the local Prime runtime and bundled model on Windows. [See the calculator](#talk-type-or-work-directly-in-the-answer)
 
@@ -38,7 +45,7 @@ For a larger local model, let setup inspect the GPU, RAM and storage, choose the
 
 Quick setup checks available RAM, usable GPU memory and free disk space. You can search Hugging Face for a compatible GGUF, inspect model details and choose a different drive. Desktop verifies the downloaded file and separately tests whether the runtime can produce an answer. Windows supports Vulkan and CPU inference. Apple Silicon uses Metal and unified memory.
 
-<img src="assets/readme/open-models.webp" width="850" alt="The model library shows five single-file GGUF quantizations for Qwen3 8B from a Hugging Face search, with the size of each download.">
+<img src="assets/readme/open-models-light.webp" width="440" alt="The model library shows five single-file GGUF quantizations for Qwen3 8B from a Hugging Face search, with the size of each download.">
 
 <details><summary>What fits on my GPU?</summary>
 
@@ -54,6 +61,22 @@ Examples from this version’s bundled model recommender, with 16 GiB of RAM ava
 
 </details>
 
+### Give GPU memory back between jobs
+
+Desktop checks its built-in Talk and Work model engines once a minute. By default, after 15 minutes since an engine’s last use, Desktop stops that engine and frees the GPU memory (VRAM) and system RAM it was using. The model file stays on the drive you chose. The next chat, agent turn or background job that needs the model loads it again. The top bar shows **Model loaded** or **Model resting**.
+
+Under **Settings → Models → Keep local models loaded after last use**, choose 5 minutes, 15 minutes, 1 hour, 4 hours or Always. This controls models that Desktop runs itself. A separate model server such as Ollama manages its own memory.
+
+<details><summary>How Smart power saving changes the idle timer</summary>
+
+**Settings → Desktop → Power saving** defaults to **Smart**. When the window is hidden or minimized, or the computer is on battery, the periodic check uses a one-minute idle threshold. Locking the screen or putting the computer to sleep triggers an immediate check for models last used at least 30 seconds ago. Choosing **Always** disables periodic unloading. Smart power saving can still unload an idle model at lock or sleep.
+
+On battery, background memory and profile learning and inbox triage wait for the charger. Your chats, agent work and scheduled jobs can still run. [Engine lifecycle](src/engine.cjs) · [Desktop power controls](src/main.cjs)
+
+<img src="assets/readme/power-saving-light.webp" width="409" alt="The light appearance shows the two settings at their defaults: 15 minutes after last use under Models, and Smart power saving under Desktop.">
+
+</details>
+
 ### Bring an open-weight model, Codex, Claude or your own API
 
 | I want to use… | Set it up in Desktop | Where the prompt goes |
@@ -64,13 +87,13 @@ Examples from this version’s bundled model recommender, with 16 GiB of RAM ava
 | **An API or model server** | Select **Custom OpenAI-compatible API**. Enter the model identifier, the full chat completions URL and a key if required. Save the provider. | The server you choose handles inference. A loopback server runs on this computer. Hosted APIs may charge for usage. |
 
 <picture>
-  <source media="(prefers-reduced-motion: reduce)" srcset="assets/readme/provider-setup.webp">
-  <img src="assets/readme/provider-setup.gif" width="980" alt="Quick setup switches from Codex CLI to Claude Code and then enters a model ID and localhost completion URL for a custom API.">
+  <source media="(prefers-reduced-motion: reduce)" srcset="assets/readme/provider-setup-light.webp">
+  <img src="assets/readme/provider-setup-light.gif" width="980" alt="Quick setup switches from Codex CLI to Claude Code and then enters a model ID and localhost completion URL for a custom API.">
 </picture>
 
 <details><summary>See the complete API setup form</summary>
 
-<img src="assets/readme/provider-api.webp" width="700" alt="The API form asks for a model ID, completion endpoint and optional key, then offers Save inference provider.">
+<img src="assets/readme/provider-api-light.webp" width="700" alt="The API form asks for a model ID, completion endpoint and optional key, then offers Save inference provider.">
 
 </details>
 
@@ -81,24 +104,24 @@ The **model picker in chat** also lists installed subscription runtimes, sign-in
 *“Find the release blockers, identify who can resolve each one and draft the handoff.”* Give one agent responsibility for evidence and another for the handoff. The plan names an owner and destination for each step. Change the assignments or order in chat and approve the revision you want to run. **Room activity** shows who is working, what is queued and which decisions need you.
 
 <picture>
-  <source media="(prefers-reduced-motion: reduce)" srcset="assets/readme/room-agents.png">
-  <img src="assets/readme/room-agents.gif" width="900" alt="Typing @Sc opens the room’s agent picker. Selecting Scout addresses a draft asking for a review of the rollback receipt.">
+  <source media="(prefers-reduced-motion: reduce)" srcset="assets/readme/room-agents-light.png">
+  <img src="assets/readme/room-agents-light.gif" width="900" alt="Typing @Sc opens the room’s agent picker. Selecting Scout addresses a draft asking for a review of the rollback receipt.">
 </picture>
 
 Drop or paste a file into the room, inspect its preview and retry a failed attachment. Type **@** to address a room member or invoke a saved skill. For a shared plan, open **Receipts** to see when it was proposed, approved and completed. Returning after a restart takes you back to the same record. The room and profile images in this tour use fictional project data.
 
 <picture>
-  <source media="(prefers-reduced-motion: reduce)" srcset="assets/readme/review-plan.webp">
-  <img src="assets/readme/review-plan.gif" width="842" alt="Scout and Editor own two local steps. Opening Read full instructions reveals the exact work each agent will do before approval.">
+  <source media="(prefers-reduced-motion: reduce)" srcset="assets/readme/review-plan-light.webp">
+  <img src="assets/readme/review-plan-light.gif" width="842" alt="Scout and Editor own two local steps. Opening Read full instructions reveals the exact work each agent will do before approval.">
 </picture>
 
 <details><summary>See the room members and a completed plan receipt</summary>
 
 Scout, Editor and Checker share the launch room. Its roster opens the conversation. Once a plan finishes, expand **Receipts** in the card to read its history.
 
-<img src="assets/readme/room-roster.webp" width="515" alt="The launch readiness room contains Scout, Editor and Checker, each with a distinct animal portrait.">
+<img src="assets/readme/room-roster-light.webp" width="340" alt="The launch readiness room contains Scout, Editor and Checker, each with a distinct animal portrait.">
 
-<img src="assets/readme/approved-plan.png" width="900" alt="A completed example plan shows the sequence of proposal, approval, execution and completion in its receipts.">
+<img src="assets/readme/approved-plan-light.webp" width="790" alt="Ten in-chat receipts record a three-step plan from agent assignment and user approval through local execution and completion.">
 
 </details>
 
@@ -114,7 +137,7 @@ A repo conversation starts from a baseline. **What changed?** compares newer obs
 
 **Preview action** shows the account, destination and content together. An edit requires a new preview. Desktop saves the provider’s receipt in chat. If delivery was interrupted and the provider’s outcome is unknown, the card says **Delivery unconfirmed** so you can inspect the destination before another send.
 
-<img src="assets/readme/choose-sources.webp" width="860" alt="The Connected sources picker filtered to Notion, showing its read scope and the Connect button.">
+<img src="assets/readme/choose-sources-light.webp" width="860" alt="The Connected sources picker filtered to Notion, showing its read scope and the Connect button.">
 
 The picker above shows an unconnected Notion account. GitHub can use a signed-in CLI. Google sign-in requires a configured Desktop OAuth client or a supported managed connection. Notion’s hosted sign-in supports reading, and appends need an integration with insert permission. The connector picker also lists other services with different read and action support. [Connection guide](docs/CONNECTORS.md)
 
@@ -122,17 +145,17 @@ The picker above shows an unconnected Notion account. GitHub can use a signed-in
 
 Give the profile builder permission to learn from the sources you pick. It can use a note, a file, a link or a connected account with its own access grant. Inspect a learned fact and its evidence, correct the wording or forget it. The Library keeps notes, room pages and meeting notes available for later work. This is useful when a different agent takes over and needs the same project context.
 
-<img src="assets/readme/agent-profile.webp" width="900" alt="A fictional launch lead’s profile shows their preferred handoff style, experience, source controls and an Edit profile action.">
+<img src="assets/readme/agent-profile-light.webp" width="900" alt="A fictional launch lead’s profile shows their preferred handoff style, experience, source controls and an Edit profile action.">
 
 ## Review code before it runs
 
 Pick a trusted repository, an existing source file, a room agent and a test. The agent proposes an exact diff. Edit the proposed file in chat, then approve the revision and test command together. The receipt records the applied file hash, the hash read after the test, exit status and output. The card survives a restart. A failing test leaves the edit on disk for inspection.
 
-<img src="assets/readme/code-diff.webp" width="900" alt="A room agent proposes changing one line in answer.js. The review card displays both the removed line and its replacement.">
+<img src="assets/readme/code-diff-light.webp" width="790" alt="A room agent proposes changing one line in answer.js. The review card displays both the removed line and its replacement.">
 
 <details><summary>See the receipt from the sample edit</summary>
 
-<img src="assets/readme/code-receipt.webp" width="900" alt="The edit receipt shows a passing test, exit code zero, and matching after and observed SHA-256 hashes.">
+<img src="assets/readme/code-receipt-light.webp" width="790" alt="The edit receipt shows a passing test, exit code zero, and matching after and observed SHA-256 hashes.">
 
 The test runs with your local account permissions. If Desktop closes mid-operation, reopen the card to reconcile the file and test result before trying again. [Repository edit tests](tests/room-code-edit.test.cjs)
 
@@ -146,7 +169,7 @@ Save a successful room goal as a skill. Choose a schedule or watch a selected so
 
 The **Improvement lab** also lets you test a local chat instruction on examples you choose. In this example, the desired change is a handoff that names an owner and next action. You can inspect the output before adopting the revision.
 
-<img src="assets/readme/improvement-lab.webp" width="900" alt="The Improvement lab tests a concise handoff instruction against an example request and a required owner field.">
+<img src="assets/readme/improvement-lab-light.webp" width="900" alt="The Improvement lab tests a concise handoff instruction against an example request and a required owner field.">
 
 ## Talk, type or work directly in the answer
 
@@ -155,8 +178,8 @@ Dictate into the message composer, then edit the transcript before sending. In M
 A reply can also contain an interactive table, comparison chart or calculator. In this local Prime session, four 15-minute reviews plus 10 minutes of setup came to **70 minutes**. Changing the quantity to five updated the same card to **85 minutes**.
 
 <picture>
-  <source media="(prefers-reduced-motion: reduce)" srcset="assets/readme/estimate.webp">
-  <img src="assets/readme/estimate.gif" width="900" alt="A generated estimate changes from four reviews and 70 minutes to five reviews and 85 minutes when the quantity changes.">
+  <source media="(prefers-reduced-motion: reduce)" srcset="assets/readme/estimate-light.webp">
+  <img src="assets/readme/estimate-light.gif" width="900" alt="A generated estimate changes from four reviews and 70 minutes to five reviews and 85 minutes when the quantity changes.">
 </picture>
 
 ## Inside the Agoragentic workspace
@@ -169,7 +192,7 @@ A reply can also contain an interactive table, comparison chart or calculator. I
 | **Marketplace** | Browse published capabilities. Where execution is available, review the quoted cost and provider input before confirming a run. |
 | **Connections → Tailscale** | Pair a specific room with a worker and choose whether scheduled skills may request that peer. Jobs and results can survive a restart. |
 
-<img src="assets/readme/project-checks.webp" width="900" alt="Local project checks offer Micro ECF, Harness evidence, a risk scan and release readiness.">
+<img src="assets/readme/project-checks-light.webp" width="900" alt="Local project checks offer Micro ECF, Harness evidence, a risk scan and release readiness.">
 
 ## Updates and troubleshooting
 
