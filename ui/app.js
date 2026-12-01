@@ -113,7 +113,7 @@ const app = {
   openTailnet: () => navigate("tailnet"),
   openProfile:()=>navigate("profile"),openRooms:()=>navigate("rooms"),
   openSettings: () => navigate("settings"),openConnections:()=>navigate("connections"),
-  go: (name) => navigate(name),
+  go: (name, integrationId) => navigate(name, integrationId),
   refreshAgents: () => loadPersonalSeeds(),
   openMeeting: (id) => { focusMeetingId = id; navigate("meetings"); },
   openRecorder: () => openRecorder(app),
@@ -330,7 +330,7 @@ async function openCreateRoom() {
 function fieldNode(label, control) { const node = el("label", "field", label); node.append(control); return node; }
 // Models and Runtimes live in Settings now (as in Linger); their old page names open the matching section.
 let settingsSection = null;
-async function navigate(name) {
+async function navigate(name, integrationId) {
   if (name === "models" || name === "runtimes") { settingsSection = name === "models" ? "models" : "computers"; name = "settings"; }
   const current = ++ticket;
   currentActivity?.dispose(); currentActivity=undefined;
@@ -379,7 +379,7 @@ async function navigate(name) {
       const home = await mountKnowledge(root, app);
       return await mountRoutines(home.routinesSlot, app);
     }
-    if (name === "ecosystem") return await mountEcosystem(root, app);
+    if (name === "ecosystem") return await mountEcosystem(root, app, integrationId);
     if (name === "tailnet") return await mountTailnetAccess(root, app);
     if (name === "connections") return await mountConnections(root, app);
     if (name === "market") return await mountMarket(root, app);
@@ -1581,10 +1581,12 @@ document.querySelector("#quick-meetings")?.addEventListener("click",()=>navigate
 // The agent's own browser: a pill while it's open, to watch or close it, and a menu entry to open it.
 {
   const pill=document.querySelector("#agent-browser-pill");
-  const show=(st)=>{ if(!pill)return; pill.hidden=!st?.open; if(st?.open){ let host=""; try{host=st.url&&st.url!=="about:blank"?new URL(st.url).host:"";}catch{} pill.querySelector(".agent-browser-title").textContent="Agent browser"+(host?" · "+host:""); pill.querySelector("[data-act=show]").textContent=st.visible?"Hide":"Watch"; pill.dataset.visible=st.visible?"1":""; } };
+  let activeAgentId=null;
+  const show=(st)=>{ if(!pill)return; const agents=Array.isArray(st?.agents)?st.agents:[]; const current=agents.find(a=>a.agentId===activeAgentId)||agents.find(a=>a.agentId!==null)||st; if(current?.agentId!==undefined) activeAgentId=current.agentId; const picker=pill.querySelector("[data-act=agent]"); if(picker){ picker.replaceChildren(...agents.map(a=>{const o=document.createElement("option");o.value=a.agentId||"";o.textContent=a.agentName||"Desktop";o.selected=a.agentId===activeAgentId;return o;})); picker.hidden=agents.length<2; } const open=Boolean(current?.open||agents.some(a=>a.open)); pill.hidden=!open; if(!open)return; let host=""; try{host=current.url&&current.url!=="about:blank"?new URL(current.url).host:"";}catch{} pill.querySelector(".agent-browser-title").textContent=(current.agentName?current.agentName+" · ":"")+"Agent browser"+(host?" · "+host:""); pill.querySelector("[data-act=show]").textContent=current.visible?"Hide":"Watch"; pill.querySelector("[data-act=takeover]").hidden=current.control==="user"; pill.querySelector("[data-act=returnControl]").hidden=current.control!=="user"; pill.dataset.visible=current.visible?"1":""; };
   api.onAgentBrowser?.(show);
-  pill?.addEventListener("click",async(e)=>{const act=e.target.closest("button")?.dataset.act; if(!act)return; try{ show(await api.agentBrowser(act==="show"&&pill.dataset.visible?"hide":act)); }catch(err){notify(err.message);} });
-  document.querySelector("#open-agent-browser")?.addEventListener("click",async()=>{document.querySelector("#workspace-tools").open=false; try{show(await api.agentBrowser("show"));}catch(err){notify(err.message);}});
+  pill?.addEventListener("change",async(e)=>{if(e.target.closest("[data-act=agent]")){activeAgentId=e.target.value||null;try{show(await api.agentBrowser("show",{agentId:activeAgentId}));}catch(err){notify(err.message);}}});
+  pill?.addEventListener("click",async(e)=>{const act=e.target.closest("button")?.dataset.act; if(!act)return; try{ const action=act==="show"&&pill.dataset.visible?"hide":act; show(await api.agentBrowser(action,{agentId:activeAgentId})); }catch(err){notify(err.message);} });
+  document.querySelector("#open-agent-browser")?.addEventListener("click",async()=>{document.querySelector("#workspace-tools").open=false; try{show(await api.agentBrowser("show",{agentId:activeAgentId}));}catch(err){notify(err.message);}});
   void api.agentBrowser?.("status").then(show).catch(()=>{});
 }
 document.querySelector("#history-filter")?.addEventListener("input", () => refreshHistory().catch(e=>notify(e.message)));

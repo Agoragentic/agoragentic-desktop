@@ -124,7 +124,8 @@ function createGithubRepoSource({getToken,nativeAccounts,fetchImpl=fetch,expecte
     const rows=await read(route+"/issues?state=all&sort=updated&direction=desc&per_page=30");
     if(!Array.isArray(rows))throw Error("GitHub did not return the recent issues and pull requests.");
     const items=rows.slice(0,30).map(row=>({id:positiveId(row.id),number:positiveId(row.number),title:clean(row.title).slice(0,300),
-      state:row.state,updatedAt:row.updated_at,comments:Number(row.comments)||0}));
+      state:row.state,updatedAt:row.updated_at,comments:Number(row.comments)||0,type:row.pull_request?"pull-request":"issue",
+      source:repo.url+"/"+(row.pull_request?"pull":"issues")+"/"+positiveId(row.number)}));
     return {pushedAt:raw.pushed_at||null,defaultBranch:raw.default_branch||"",items};
   }
   async function itemIdentity(input,read) {

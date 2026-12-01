@@ -71,7 +71,7 @@ Under **Settings → Models → Keep local models loaded after last use**, choos
 
 **Settings → Desktop → Power saving** defaults to **Smart**. When the window is hidden or minimized, or the computer is on battery, the periodic check uses a one-minute idle threshold. Locking the screen or putting the computer to sleep triggers an immediate check for models last used at least 30 seconds ago. Choosing **Always** disables periodic unloading. Smart power saving can still unload an idle model at lock or sleep.
 
-On battery, background memory and profile learning and inbox triage wait for the charger. Your chats, agent work and scheduled jobs can still run. [Engine lifecycle](src/engine.cjs) · [Desktop power controls](src/main.cjs)
+In Smart mode, optional memory learning pauses while the workspace is hidden or minimized. On battery, background memory and profile learning and inbox triage wait for the charger. Scheduled jobs can still run. Before stopping a local engine, Desktop checks that its inference slots are idle. [Engine lifecycle](src/engine.cjs) · [Desktop power controls](src/main.cjs)
 
 <img src="assets/readme/power-saving-light.webp" width="409" alt="The light appearance shows the two settings at their defaults: 15 minutes after last use under Models, and Smart power saving under Desktop.">
 
@@ -141,6 +141,8 @@ A repo conversation starts from a baseline. **What changed?** compares newer obs
 
 The picker above shows an unconnected Notion account. GitHub can use a signed-in CLI. Google sign-in requires a configured Desktop OAuth client or a supported managed connection. Notion’s hosted sign-in supports reading, and appends need an integration with insert permission. The connector picker also lists other services with different read and action support. [Connection guide](docs/CONNECTORS.md)
 
+In **Connectors → Integration directory**, search the 112 entries in the bundled Agoragentic catalog. Each guide opens at the Git revision included with your copy. Risk Fork, Micro ECF, Harness Core and the Premortem Golden Loop also have local controls you can open directly. Agents can look up the same guides with `/integrations`.
+
 ## See what your agent remembers
 
 Give the profile builder permission to learn from the sources you pick. It can use a note, a file, a link or a connected account with its own access grant. Inspect a learned fact and its evidence, correct the wording or forget it. The Library keeps notes, room pages and meeting notes available for later work. This is useful when a different agent takes over and needs the same project context.
@@ -150,6 +152,8 @@ Give the profile builder permission to learn from the sources you pick. It can u
 ## Review code before it runs
 
 Pick a trusted repository, an existing source file, a room agent and a test. The agent proposes an exact diff. Edit the proposed file in chat, then approve the revision and test command together. The receipt records the applied file hash, the hash read after the test, exit status and output. The card survives a restart. A failing test leaves the edit on disk for inspection.
+
+Code proposals use local inference by default. For a room member configured with Codex or Claude Code, you can explicitly send the objective and selected source excerpt to that provider for a proposal. Desktop shows the diff and asks for approval before changing the file.
 
 <img src="assets/readme/code-diff-light.webp" width="790" alt="A room agent proposes changing one line in answer.js. The review card displays both the removed line and its replacement.">
 

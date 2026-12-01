@@ -43,7 +43,11 @@ export async function mountTelegram(host, app) {
     sw.append(box, el("span", "", "Answer messages from Telegram"));
     const actions = el("div", "owner-memory-actions");
     actions.append(btn(st.paired ? "Pair a different chat" : "New pairing code", "btn ghost", () => act(() => app.telegram("pair"))), btn("Remove bot", "btn ghost", () => act(() => app.telegram("remove"))));
-    card.append(sw, actions, status);
+    const remote = el("label", "desktop-toggle");
+    const remoteBox = Object.assign(el("input"), { type: "checkbox", checked: st.approvalReview === true }); remoteBox.setAttribute("role", "switch");
+    remoteBox.onchange = () => act(() => app.telegram("setApprovalReview", { enabled: remoteBox.checked }));
+    remote.append(remoteBox, el("span", "", "Review Prime’s browser clicks in this paired chat"));
+    card.append(sw, remote, el("p", "muted", "Use /approvals to see the page and button for each eligible click. Use /approve or /deny with the request ID. Review forms, connector writes and payments in Desktop."), actions, status);
     if (st.error) card.append(el("p", "status", st.error));
   }
   await act(() => app.telegram("status"));

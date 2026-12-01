@@ -9,7 +9,14 @@ const scope = {
 };
 const digest = (value) =>
   crypto.createHash("sha256").update(String(value)).digest("hex");
-function createAgentMemory(directory) {
+function createAgentMemory(directory, options = {}) {
+  const getState = options.getState || (() => ({}));
+  const updateState = options.updateState || ((fn) => fn(getState()));
+  const githubSource = options.githubSource || null;
+  const onRefresh = options.onRefresh || null;
+  const memoryState = () => getState().memoryAgent || {};
+  const writeMemory = (fn) => updateState((s) => fn((s.memoryAgent ??= {}), s));
+  const stable = (value) => Array.isArray(value) ? value.map(stable) : value && typeof value === "object" ? Object.fromEntries(Object.keys(value).sort().map((key) => [key, stable(value[key])])) : value;
   const root = path.join(directory, "Agent workspace");
   fs.mkdirSync(root, { recursive: true });
   const guide = path.join(root, "Desktop.md");
@@ -20,6 +27,7 @@ function createAgentMemory(directory) {
       { flag: "wx" },
     );
   let service;
+  let githubGeneration = 0;
   function open() {
     if (!service) {
       service = createService({
@@ -115,10 +123,95 @@ function createAgentMemory(directory) {
       database: "Agoragentic Memory/agoragentic-memory.sqlite",
     };
   }
+  function repoChoice(repo, account) {
+    if (!repo || !Number.isSafeInteger(Number(repo.id)) || !/^[^/]+\/[^/]+$/.test(String(repo.fullName || ""))) throw Error("Choose a valid GitHub repository from the offered list.");
+    return { id: Number(repo.id), fullName: String(repo.fullName), private: repo.private === true, account: { id: Number(account.id), login: String(account.login || "") } };
+  }
+  async function configureGithub({ repositories = [], expectedAccount } = {}) {
+    const generation = ++githubGeneration;
+    if (!githubSource?.list) throw Error("GitHub memory is unavailable until the GitHub source is configured.");
+    const offeredRepos = [];
+    let offeredAccount = null;
+    for (let page = 1; page <= 20; page++) {
+      const offered = await githubSource.list({ page, perPage: 50 });
+      if (generation !== githubGeneration) return githubBriefing();
+      offeredAccount ||= offered.account;
+      if (Number(offered.account?.id) !== Number(offeredAccount?.id)) throw Error("The connected GitHub account changed while listing repositories.");
+      offeredRepos.push(...(offered.repositories || []));
+      if (!offered.hasMore || !(offered.repositories || []).length) break;
+    }
+    const account = offeredAccount;
+    if (expectedAccount && Number(expectedAccount.id) !== Number(account.id)) throw Error("The connected GitHub account changed. Reconnect it.");
+    const map = new Map(offeredRepos.map((r) => [String(r.id), r]));
+    const selected = repositories.slice(0, 8).map((r) => {
+      const source = map.get(String(r.id));
+      if (!source || String(source.fullName).toLowerCase() !== String(r.fullName).toLowerCase()) throw Error("Choose repositories from the current GitHub account.");
+      return repoChoice(source, account);
+    });
+    writeMemory((m) => { m.enabled = selected.length > 0; m.status = selected.length ? "ready" : "empty"; m.account = { id: Number(account.id), login: String(account.login || "") }; m.repositories = selected; m.snapshots = {}; m.changes = []; m.updatedAt = new Date().toISOString(); });
+    return refreshGithub();
+  }
+  async function refreshGithub() {
+    const generation = githubGeneration;
+    const current = memoryState();
+    if (!current.enabled || !current.repositories?.length) return githubBriefing();
+    if (!githubSource?.activity) throw Error("GitHub memory is unavailable.");
+    const changes = [], snapshots = { ...(current.snapshots || {}) };
+    for (const repo of current.repositories.slice(0, 8)) {
+      if (generation !== githubGeneration) return githubBriefing();
+      try {
+        const activity = await githubSource.activity({ repoId: repo.id, fullName: repo.fullName, expectedAccount: current.account });
+        if (generation !== githubGeneration) return githubBriefing();
+        const bounded = { defaultBranch: String(activity.defaultBranch || "").slice(0, 80), pushedAt: activity.pushedAt || null, items: (activity.items || []).slice(0, 30).map((x) => ({ id: x.id, number: x.number, title: String(x.title || "").slice(0, 220), state: x.state, updatedAt: x.updatedAt, comments: x.comments, type: x.type === "pull-request" ? "pull-request" : "issue", source: /^https:\/\/github\.com\/[^/]+\/[^/]+\/(?:issues|pull)\/\d+$/.test(String(x.source || "")) ? x.source : "https://github.com/" + repo.fullName + "/" + (x.type === "pull-request" ? "pull" : "issues") + "/" + x.number })) };
+        const digestValue = digest(JSON.stringify(stable(bounded)));
+        const previous = snapshots[repo.fullName];
+        if (previous && previous.digest !== digestValue) {
+          const before = new Map((previous.activity?.items || []).map((item) => [String(item.id), item]));
+          const changedItems = bounded.items.filter((item) => JSON.stringify(before.get(String(item.id)) || null) !== JSON.stringify(item)).slice(0, 8).map((item) => ({ title: item.title, state: item.state, type: item.type, source: item.source }));
+          changes.push({ repo: repo.fullName, at: new Date().toISOString(), source: "https://github.com/" + repo.fullName, summary: changedItems.length ? `${changedItems.length} GitHub item${changedItems.length === 1 ? "" : "s"} changed` : "GitHub activity changed", items: changedItems, digest: digestValue });
+        }
+        snapshots[repo.fullName] = { digest: digestValue, activity: bounded, checkedAt: new Date().toISOString() };
+      } catch (e) {
+        const message = String(e?.message || e || "");
+        const revoked = /account changed|access changed|reconnect|linked GitHub repository changed|HTTP (401|403|404)\b|sign in to GitHub/i.test(message);
+        const status = revoked ? "revoked" : "offline";
+        const error = revoked
+          ? "GitHub access changed or was revoked."
+          : "GitHub could not be reached; the last verified briefing was retained.";
+        writeMemory((m) => {
+          m.status = status; m.lastError = error;
+          if (revoked) { m.enabled = false; delete m.account; delete m.repositories; delete m.snapshots; delete m.changes; }
+        });
+        const failed = { ...githubBriefing(), status, error };
+        if (onRefresh) await onRefresh(failed).catch(() => {});
+        return failed;
+      }
+    }
+    writeMemory((m) => { m.status = "ready"; m.lastError = null; m.snapshots = snapshots; m.changes = [...changes, ...(m.changes || [])].slice(0, 40); m.updatedAt = new Date().toISOString(); });
+    const briefing = githubBriefing();
+    if (onRefresh) await onRefresh(briefing).catch(() => {});
+    return briefing;
+  }
+  function githubBriefing() {
+    const m = memoryState();
+    if (!m.enabled || m.status === "revoked") return { enabled: false, status: m.status || "empty", account: null, repositories: [], changes: [], sources: [], ...(m.lastError ? { error: m.lastError } : {}), ...(m.agentId ? { agentId: m.agentId, conversationId: m.conversationId } : {}) };
+    const repositories = (m.repositories || []).map((r) => { const a = m.snapshots?.[r.fullName]?.activity; return { fullName: r.fullName, private: r.private, defaultBranch: a?.defaultBranch || "", pushedAt: a?.pushedAt || null, recent: (a?.items || []).slice(0, 5).map((x) => ({ title: x.title, state: x.state, type: x.type === "pull-request" ? "pull-request" : "issue", updatedAt: x.updatedAt, source: /^https:\/\/github\.com\/[^/]+\/[^/]+\/(?:issues|pull)\/\d+$/.test(String(x.source || "")) ? x.source : "https://github.com/" + r.fullName + "/" + (x.type === "pull-request" ? "pull" : "issues") + "/" + x.number })) }; });
+    return { enabled: true, status: m.status || "ready", account: m.account || null, repositories, changes: (m.changes || []).slice(0, 20), sources: repositories.map((r) => ({ title: r.fullName, url: "https://github.com/" + r.fullName })), ...(m.lastError ? { error: m.lastError } : {}), ...(m.agentId ? { agentId: m.agentId, conversationId: m.conversationId } : {}) };
+  }
+  async function memoryRpc(action, input = {}) {
+    if (action === "snapshot" || action === "briefing") return githubBriefing();
+    if (action === "configureGithub") return configureGithub(input);
+    if (action === "refreshGithub") return refreshGithub();
+    if (action === "setEnabled") { githubGeneration++; writeMemory((m) => { m.enabled = input.enabled === true && Array.isArray(m.repositories) && m.repositories.length > 0; m.status = m.enabled ? "ready" : "paused"; }); return githubBriefing(); }
+    if (action === "forget") { githubGeneration++; writeMemory((m) => { delete m.account; delete m.repositories; delete m.snapshots; delete m.changes; delete m.lastError; delete m.agentId; delete m.conversationId; m.enabled = false; m.status = "empty"; }); return githubBriefing(); }
+    throw Error("Unknown Memory Agent action.");
+  }
   return {
     root,
     recall,
     checkpoint,
+    memoryRpc,
+    githubBriefing,
     async close() {
       if (service) await service.close();
       service = null;

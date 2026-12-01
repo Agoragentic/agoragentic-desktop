@@ -16,10 +16,22 @@ export function integrationDiscovery(app) {
       if(turn!==epoch)return;
       list.replaceChildren();status.textContent=result.total+" matches · catalog "+result.version+" · discovery only";
       for(const row of result.entries){
-        const line=document.createElement("details"),title=document.createElement("summary"),body=document.createElement("p");
+        const line=document.createElement("details"),title=document.createElement("summary"),body=document.createElement("p"),actions=document.createElement("div");
         line.className="note-fold";title.textContent=row.name+" · "+row.status;
         body.className="note-digest";body.textContent=row.path+" · "+row.disposition+" · source "+result.commit.slice(0,12);
-        line.append(title,body);list.append(line);
+        actions.className="row";
+        if(row.guideUrl){const guide=document.createElement("button");guide.type="button";guide.className="btn";guide.textContent="Open pinned guide";guide.onclick=async()=>{try{await app.ecosystem("openIntegrationGuide",{id:row.id});}catch(e){app.notify?.(e.message);}};actions.append(guide);}
+        const focus={"risk-fork":"Risk Fork","micro-ecf":"Preview with Micro ECF","harness-core":"Collect Harness evidence","premortem-golden-loop":"Check release readiness"}[row.id];
+        if (focus && typeof app.go === "function") {
+          const local = document.createElement("button");
+          local.type = "button";
+          local.className = "btn ghost";
+          local.textContent = "Open local controls";
+          local.setAttribute("aria-label", "Open local controls for " + row.name);
+          local.onclick = () => app.go("ecosystem", row.id);
+          actions.append(local);
+        }
+        line.append(title,body,actions);list.append(line);
       }
       prev.disabled=offset===0;next.disabled=result.next===null;
     }catch(e){if(turn===epoch){status.textContent=e.message;list.replaceChildren();}}
