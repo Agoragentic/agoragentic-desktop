@@ -31,6 +31,7 @@ function prepare(script, args = []) {
 function run(version) {
   const pkg = JSON.parse(originalPkg);
   pkg.version = version;
+  pkg.build = { ...(pkg.build || {}), appId: "com.agoragentic.desktop.updater-lab" };
   pkg.agoragentic = { ...(pkg.agoragentic || {}), updateFeed: feed };
   fs.writeFileSync(pkgPath, JSON.stringify(pkg, null, 2) + "\n");
   fs.writeFileSync(pubPath, publicPem);
@@ -51,11 +52,13 @@ function run(version) {
 try {
   // Match the producer's native prerequisites, but keep all downloads inside
   // the disposable runner workspace and never reuse a release signing key.
-  prepare("prepare-engine.ps1");
-  prepare("prepare-github-cli.ps1");
-  prepare("prepare-voice.ps1");
-  prepare("prepare-prime-goals.ps1", ["-OutputRoot", path.join(root, "vendor")]);
-  prepare("prepare-prime-agent.ps1", ["-OutputRoot", path.join(root, "vendor")]);
+  if (process.env.CANDIDATE_SKIP_PREPARE !== "1") {
+    prepare("prepare-engine.ps1");
+    prepare("prepare-github-cli.ps1");
+    prepare("prepare-voice.ps1");
+    prepare("prepare-prime-goals.ps1", ["-OutputRoot", path.join(root, "vendor")]);
+    prepare("prepare-prime-agent.ps1", ["-OutputRoot", path.join(root, "vendor")]);
+  }
   const installers = [run("0.19.1"), run("0.19.2")];
   fs.writeFileSync(path.join(out, "candidate.json"), JSON.stringify({ feed, installers, versions: ["0.19.1", "0.19.2"] }, null, 2));
 } finally {
