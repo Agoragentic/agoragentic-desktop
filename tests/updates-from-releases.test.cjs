@@ -96,7 +96,7 @@ test("the Windows update window: no questions, a progress page that names the ve
   assert.ok(!/MessageBox/.test(check), "never asks to quit and retry");
   assert.match(check, /\$R1 < 40/, "waits up to 20 seconds (40 × 500 ms)");
   assert.match(check, /SetEnvironmentVariable\(t, t\).*AGA_TARGET_EXE/s, "passes the target executable without shell-quoting its path");
-  assert.match(check, /GetFullPath\(\$env:AGA_TARGET_EXE\)/, "checks the exact target executable path");
+  assert.match(check, /GetFullPath\(\$\$env:AGA_TARGET_EXE\)/, "checks the exact target executable path");
   assert.match(check, /StartsWith\(\$\$R3, \[StringComparison\]::OrdinalIgnoreCase\)/, "only stops descendants below the target install");
   assert.match(check, /Unable to verify the target installation process safely; stopping/,
     "fails closed when path inspection is unavailable");
