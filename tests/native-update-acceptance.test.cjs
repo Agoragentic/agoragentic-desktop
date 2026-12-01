@@ -11,7 +11,7 @@ test("native update acceptance uses signed feed IPC and isolated profile", () =>
   assert.match(script, /window\.workspace\.settings\("checkUpdates"\)/);
   assert.match(script, /never exposed its signed default feed/);
   assert.match(script, /window\.workspace\.settings\("setUpdates", \{ feedUrl: feed \}\)/, "an explicit HTTPS acceptance feed is applied only after default-feed verification");
-  assert.match(script, /source\.feedUrl !== defaultSite/, "the installed default feed is checked first");
+  assert.match(script, /source\.feedUrl !== expectedDefaultSite/, "the installed default feed is checked first");
   assert.match(script, /window\.workspace\.settings\("restartToUpdate"\)/);
   assert.match(script, /AGORAGENTIC_DESKTOP_DATA/);
   assert.match(script, /codesign/);
