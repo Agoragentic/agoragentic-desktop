@@ -98,6 +98,12 @@ fi
 if [ "$SIGNED" = 1 ] && { { [ -n "${APPLE_ID:-}" ] && [ -n "${APPLE_APP_SPECIFIC_PASSWORD:-}" ] && [ -n "${APPLE_TEAM_ID:-}" ]; } || \
    { [ -n "${APPLE_API_KEY:-}" ] && [ -n "${APPLE_API_KEY_ID:-}" ] && [ -n "${APPLE_API_ISSUER:-}" ]; }; }; then NOTARIZE=1; fi
 if [ "$SIGNED" = 1 ]; then echo "Signing with your Developer ID certificate."; else echo "No CSC_LINK or CSC_NAME: ad-hoc signing (no Developer ID, no notarization)."; export CSC_IDENTITY_AUTO_DISCOVERY=false; fi
+SHERPA_SIGN_IDENTITY="${CSC_NAME:--}"
+# codesign accepts a full common name. electron-builder selects the certificate
+# class itself and rejects a qualifier beginning with "Developer ID Application:".
+if [[ "${CSC_NAME:-}" == "Developer ID Application: "* ]]; then
+  export CSC_NAME="${CSC_NAME#Developer ID Application: }"
+fi
 if [ "$NOTARIZE" = 1 ]; then echo "Notarizing with your Apple account."; elif [ "$SIGNED" = 1 ]; then echo "No notarization credentials: the app is signed but not notarized."; fi
 TEAM_ID="$(node -p 'require("./package.json").agoragentic.updateTeamId || ""')"
 
@@ -164,11 +170,12 @@ for ARCH in "${ARCHES[@]}"; do
   # With CSC_LINK, electron-builder's beforePack hook imports the certificate
   # into its temporary keychain and signs these children using that identity.
   # Local/keychain and preview builds are signed here before ASAR is created.
-  SHERPA_SIGN_IDENTITY="${CSC_NAME:--}"
   while IFS= read -r -d '' native; do
     file -b "$native" | grep -q 'Mach-O' || continue
     [ -n "${CSC_LINK:-}" ] && continue
-    codesign --force --sign "$SHERPA_SIGN_IDENTITY" --timestamp=none "$native"
+    timestamp=--timestamp
+    [ "$SHERPA_SIGN_IDENTITY" = "-" ] && timestamp=--timestamp=none
+    codesign --force --sign "$SHERPA_SIGN_IDENTITY" "$timestamp" "$native"
   done < <(find "$STAGE/node_modules/sherpa-onnx-darwin-$ARCH" -type f -print0)
   [ -f "$STAGE/build/agoragentic.icns" ] || node scripts/make-icns.cjs "$STAGE/build/agoragentic.ico" "$STAGE/build/agoragentic.icns"
   [ -f "$STAGE/build/agoragentic.icon/icon.json" ] || { echo "Missing build/agoragentic.icon (node scripts/make-icns.cjs --icon-composer)." >&2; exit 1; }
@@ -221,7 +228,7 @@ for ARCH in "${ARCHES[@]}"; do
   #    signature has no team, so library validation would refuse the bundled dylibs).
   ARTIFACTS="$BUILD/artifacts"; mkdir -p "$ARTIFACTS"
   SIGN_ARGS=(--config.mac.identity=- --config.mac.hardenedRuntime=false)
-  [ "$SIGNED" = 1 ] && SIGN_ARGS=()
+  [ "$SIGNED" = 1 ] && SIGN_ARGS=(--config.dmg.sign=true)
   [ "$NOTARIZE" = 1 ] && SIGN_ARGS+=(--config.mac.notarize=true)
   node "$BUILDER" --projectDir "$STAGE" --prepackaged "$APP" --mac dmg tar.gz "--$ARCH" --publish never \
     "--config.directories.output=$ARTIFACTS" --config.npmRebuild=false ${SIGN_ARGS[@]+"${SIGN_ARGS[@]}"}
@@ -246,6 +253,7 @@ for ARCH in "${ARCHES[@]}"; do
     if [ -n "$TEAM_ID" ] && [ "$signer_team" != "$TEAM_ID" ]; then echo "package.json agoragentic.updateTeamId is $TEAM_ID, but the app is signed by $signer_team." >&2; exit 1; fi
     if [ "$NOTARIZE" = 1 ]; then
       notarize_dmg "$DMG"
+      spctl --assess --type open --context context:primary-signature --verbose "$DMG"
       spctl --assess --type execute --verbose "$CHECK/$PRODUCT.app"
       xcrun stapler validate "$CHECK/$PRODUCT.app"
       xcrun stapler validate "$DMG"

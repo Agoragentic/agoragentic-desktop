@@ -116,6 +116,7 @@ jobs:
   macos:
     needs: prepare
     runs-on: macos-15
+    environment: ${{ needs.prepare.outputs.channel == 'stable' && 'desktop-macos-signing' || 'desktop-build' }}
     defaults:
       run:
         working-directory: ${{ needs.prepare.outputs.project }}
