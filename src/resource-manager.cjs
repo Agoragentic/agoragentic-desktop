@@ -73,6 +73,10 @@ function createResourceManager({ readSnapshot, now = () => Date.now(), policy: o
 
   function publish(next) {
     state = next;
+    // Preserve pressure history even when no caller is currently asking for a
+    // particular target. A first background request must not skip recovery.
+    targetLevel("ram");
+    targetLevel("gpu");
     // UI/status observers are advisory. A renderer callback must never turn a
     // valid telemetry refresh into an unknown sample or a rejected timer.
     try { onState?.(snapshot()); } catch { /* observer failures are isolated */ }
@@ -91,11 +95,8 @@ function createResourceManager({ readSnapshot, now = () => Date.now(), policy: o
     if (state.capturedAt !== null && capturedAt <= state.capturedAt) return snapshot();
     let level = raw.level, recoverySince = null;
     const belowRecovery = raw.ratios.some((x) => x.ratio < policy.recoverRatio);
-    if (state.level === "critical" && raw.level === "normal") {
-      recoverySince = state.recoverySince || now();
-      if (belowRecovery || now() - recoverySince < policy.recoveryDwellMs) level = "constrained";
-    } else if (state.level === "constrained" && raw.level === "normal") {
-      recoverySince = state.recoverySince || now();
+    if ((state.level === "critical" || state.level === "constrained") && raw.level === "normal") {
+      recoverySince = belowRecovery ? null : (state.recoverySince ?? now());
       if (belowRecovery || now() - recoverySince < policy.recoveryDwellMs) level = "constrained";
     }
     publish({ level, reason: raw.reason, capturedAt, recoverySince, sample });
@@ -160,7 +161,8 @@ function createResourceManager({ readSnapshot, now = () => Date.now(), policy: o
       // An unknown backend is conservative: RAM evidence alone cannot prove
       // that a GPU-backed model will fit. CPU callers use the explicit `ram`
       // target instead.
-      if (!memoryRatios(state.sample).some((x) => x.kind === "gpu")) return "unknown";
+      const ratios = memoryRatios(state.sample);
+      if (!ratios.some((x) => x.kind === "gpu") || !ratios.some((x) => x.kind === "ram")) return "unknown";
       return state.level;
     }
     if (!freshState()) return "unknown";
@@ -211,7 +213,7 @@ function createResourceManager({ readSnapshot, now = () => Date.now(), policy: o
       if (stopped || signal?.aborted) throw Object.assign(new Error("Resource admission was cancelled."), { name: "AbortError" });
       await new Promise((resolve, reject) => {
         const timer = setTimeout(done, Math.max(25, Math.min(5000, Number(intervalMs) || 1000)));
-        const waiter = { resolve, reject };
+        const waiter = { cancel: abort };
         admissionWaiters.add(waiter);
         function cleanup() { clearTimeout(timer); admissionWaiters.delete(waiter); signal?.removeEventListener("abort", abort); }
         function done() { cleanup(); resolve(); }
@@ -275,7 +277,7 @@ function createResourceManager({ readSnapshot, now = () => Date.now(), policy: o
     if (timer) clearInterval(timer);
     timer = null;
     reader?.controller.abort();
-    for (const waiter of [...admissionWaiters]) waiter.reject(Object.assign(new Error("Resource admission was cancelled."), { name: "AbortError" }));
+    for (const waiter of [...admissionWaiters]) waiter.cancel();
   }
 
   return { refresh, snapshot, levelFor: targetLevel, admission, waitForAdmission, begin, end, registerResource, touchResource, unloadIdle, fallback, start, stop };

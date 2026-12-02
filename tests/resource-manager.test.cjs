@@ -197,6 +197,41 @@ test("hysteresis requires a recovery dwell and stale samples cannot lower the gu
   assert.ok(manager.snapshot().capturedAt > old);
 });
 
+test("all-target recovery requires a continuous dwell above the recovery ratio", async () => {
+  let clock = 1000, free = 1000;
+  const manager = createResourceManager({ now: () => clock, readSnapshot: async () => sample(clock, free, 7000), policy: { recoveryDwellMs: 100 } });
+  await manager.refresh();
+  free = 4000; clock = 1100; await manager.refresh(); // 25% is below recovery.
+  clock = 1400; await manager.refresh();
+  free = 8000; clock = 1401; await manager.refresh();
+  assert.equal(manager.admission("background", "all").allowed, false);
+  clock = 1450; await manager.refresh();
+  assert.equal(manager.admission("background", "all").allowed, false);
+  free = 4000; clock = 1451; await manager.refresh(); // Oscillation resets dwell.
+  free = 8000; clock = 1460; await manager.refresh();
+  clock = 1501; await manager.refresh();
+  assert.equal(manager.admission("background", "all").allowed, false);
+  clock = 1560; await manager.refresh();
+  assert.equal(manager.admission("background", "all").allowed, true);
+});
+
+test("target recovery history is retained before the first admission query", async () => {
+  let clock = 1000, free = 1000;
+  const manager = createResourceManager({ now: () => clock, readSnapshot: async () => sample(clock, free, 7000), policy: { recoveryDwellMs: 100 } });
+  await manager.refresh(); // No RAM admission query during pressure.
+  free = 8000; clock = 1001; await manager.refresh();
+  assert.equal(manager.admission("background", "ram").allowed, false);
+  clock = 1101; await manager.refresh();
+  assert.equal(manager.admission("background", "ram").allowed, true);
+});
+
+test("GPU capacity alone cannot authorize a model when RAM evidence is missing", async () => {
+  const manager = createResourceManager({ now: () => 1000, readSnapshot: async () => sample(1000, null, 7000) });
+  await manager.refresh();
+  assert.equal(manager.admission("background", "all").allowed, false);
+  assert.equal(manager.admission("background", "ram").allowed, false);
+});
+
 test("idle unload never targets a resource with active work and preserves a later idle resource", async () => {
   let clock = 1000, active = 1, unloads = 0;
   const manager = createResourceManager({ now: () => clock, readSnapshot: async () => sample(clock) , policy: { idleAfterMs: 100 } });
