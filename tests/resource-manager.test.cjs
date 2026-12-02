@@ -43,6 +43,19 @@ test("target-specific recovery keeps GPU pressure hysteresis independent from RA
   assert.equal(manager.levelFor("gpu"), "normal");
 });
 
+test("target recovery dwell starts after ratios cross the recovery threshold", async () => {
+  let clock = 1000, freeGpu = 100;
+  const manager = createResourceManager({ now: () => clock, readSnapshot: async () => sample(clock, 8000, freeGpu) });
+  await manager.refresh();
+  assert.equal(manager.levelFor("gpu"), "critical");
+  freeGpu = 3000; clock += 30001; await manager.refresh();
+  assert.equal(manager.levelFor("gpu"), "constrained");
+  freeGpu = 4000; clock += 1; await manager.refresh();
+  assert.equal(manager.levelFor("gpu"), "constrained");
+  clock += 30001; await manager.refresh();
+  assert.equal(manager.levelFor("gpu"), "normal");
+});
+
 test("background admissions pause under pressure while foreground work is never interrupted", async () => {
   let clock = 1000;
   const manager = createResourceManager({ now: () => clock, readSnapshot: async () => sample(clock, 1000, 7000) });

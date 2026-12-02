@@ -167,8 +167,14 @@ function createResourceManager({ readSnapshot, now = () => Date.now(), policy: o
     let level = rawLevel, recoverySince = null;
     const belowRecovery = ratios.some((x) => x.ratio < policy.recoverRatio);
     if ((prior?.level === "critical" || prior?.level === "constrained") && rawLevel === "normal") {
-      recoverySince = prior.recoverySince || now();
-      if (belowRecovery || now() - recoverySince < policy.recoveryDwellMs) level = "constrained";
+      if (belowRecovery) {
+        // Recovery dwell starts only after every relevant ratio is above the
+        // recovery threshold; time spent oscillating below it does not count.
+        level = "constrained";
+      } else {
+        recoverySince = prior.recoverySince || now();
+        if (now() - recoverySince < policy.recoveryDwellMs) level = "constrained";
+      }
     }
     targetStates.set(targetKind, { capturedAt, level, recoverySince });
     return level;
