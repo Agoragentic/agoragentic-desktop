@@ -45,6 +45,26 @@ test("excludes a process that existed before observation", { skip: process.platf
   await fsp.rm(dir, { recursive: true, force: true });
 });
 
+test("stopping an observed live process preserves unknown and never terminates it", { skip: process.platform !== "win32" }, async () => {
+  const dir = await fsp.mkdtemp(path.join(os.tmpdir(), "agora-observer-drain-"));
+  const exe = await fixture(dir), receipt = path.join(dir, "receipt.json");
+  const observer = await startObservation({ executablePath: exe, receiptPath: receipt, timeoutMs: 12000 });
+  const child = spawn(exe, ["7000"], { windowsHide: true, stdio: "ignore" });
+  const exited = new Promise(resolve => child.once("exit", resolve));
+  try {
+    await new Promise(resolve => setTimeout(resolve, 800));
+    const result = await observer.stop();
+    assert.equal(result.status, "observed");
+    assert.equal(result.observed[0].status, "unknown");
+    assert.equal(result.observed[0].exitCode, null);
+    assert.equal(child.exitCode, null);
+    assert.equal(await exited, 23);
+  } finally {
+    await exited;
+    await fsp.rm(dir, { recursive: true, force: true, maxRetries: 8, retryDelay: 250 });
+  }
+});
+
 test("reports a missed short-lived process as not-observed after timeout", { skip: process.platform !== "win32" }, async () => {
   const dir = await fsp.mkdtemp(path.join(os.tmpdir(), "agora-observer-timeout-"));
   const exe = await fixture(dir), receipt = path.join(dir, "receipt.json");
