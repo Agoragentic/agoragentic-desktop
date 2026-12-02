@@ -69,6 +69,7 @@ function createResourceManager({ readSnapshot, now = () => Date.now(), policy: o
   const admissionWaiters = new Set();
   const work = new Map();
   const resources = new Map();
+  const targetStates = new Map();
 
   function publish(next) {
     state = next;
@@ -159,7 +160,18 @@ function createResourceManager({ readSnapshot, now = () => Date.now(), policy: o
     const ratios = memoryRatios(state.sample).filter((x) => targetKind === "ram" ? x.kind === "ram" : targetKind === "gpu" ? x.kind === "gpu" : true);
     if (!ratios.length) return "unknown";
     const lowest = ratios.reduce((a, b) => (a.ratio <= b.ratio ? a : b));
-    return lowest.ratio <= policy.criticalRatio ? "critical" : lowest.ratio <= policy.constrainedRatio ? "constrained" : "normal";
+    const rawLevel = lowest.ratio <= policy.criticalRatio ? "critical" : lowest.ratio <= policy.constrainedRatio ? "constrained" : "normal";
+    const capturedAt = state.capturedAt;
+    const prior = targetStates.get(targetKind);
+    if (prior?.capturedAt === capturedAt) return prior.level;
+    let level = rawLevel, recoverySince = null;
+    const belowRecovery = ratios.some((x) => x.ratio < policy.recoverRatio);
+    if ((prior?.level === "critical" || prior?.level === "constrained") && rawLevel === "normal") {
+      recoverySince = prior.recoverySince || now();
+      if (belowRecovery || now() - recoverySince < policy.recoveryDwellMs) level = "constrained";
+    }
+    targetStates.set(targetKind, { capturedAt, level, recoverySince });
+    return level;
   }
 
   function admission(kind = "background", targetKind = "all") {

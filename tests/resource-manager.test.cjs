@@ -26,6 +26,23 @@ test("CPU-targeted admission ignores an unrelated GPU ratio while unknown target
   assert.equal(manager.admission("background", "all").allowed, false);
 });
 
+test("target-specific recovery keeps GPU pressure hysteresis independent from RAM", async () => {
+  let clock = 1000, freeGpu = 100;
+  const manager = createResourceManager({ now: () => clock, readSnapshot: async () => sample(clock, 8000, freeGpu) });
+  await manager.refresh();
+  assert.equal(manager.levelFor("ram"), "normal");
+  assert.equal(manager.levelFor("gpu"), "critical");
+  freeGpu = 4000;
+  clock += 1;
+  await manager.refresh();
+  assert.equal(manager.levelFor("ram"), "normal");
+  assert.equal(manager.levelFor("gpu"), "constrained");
+  clock += 30001;
+  freeGpu = 5000;
+  await manager.refresh();
+  assert.equal(manager.levelFor("gpu"), "normal");
+});
+
 test("background admissions pause under pressure while foreground work is never interrupted", async () => {
   let clock = 1000;
   const manager = createResourceManager({ now: () => clock, readSnapshot: async () => sample(clock, 1000, 7000) });

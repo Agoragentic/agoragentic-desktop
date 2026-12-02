@@ -268,7 +268,8 @@ async function start() {
       // models quickly. The engine re-checks /slots and its generation before
       // unloading; the user's existing Always setting disables this advisory
       // sweep rather than interrupting foreground work.
-      const workLevel = resourceManager.levelFor(resourceTargets.work);
+      const workTarget = engine.current?.()?.backend === "cpu" ? "ram" : "all";
+      const workLevel = resourceManager.levelFor(workTarget);
       if (["critical", "constrained"].includes(workLevel) && store.getState().settings?.modelIdleMinutes !== 0)
         void resourceManager.unloadIdle(1000).catch(() => {});
     },
@@ -312,7 +313,8 @@ async function start() {
     activeCount: () => resourceLeases.work,
     unload: () => {
       if (store.getState().settings?.modelIdleMinutes === 0) return false;
-      const pressure = ["critical", "constrained"].includes(resourceManager.levelFor(resourceTargets.work));
+      const target = engine.current?.()?.backend === "cpu" ? "ram" : "all";
+      const pressure = ["critical", "constrained"].includes(resourceManager.levelFor(target));
       return engine.unloadIfIdle?.(pressure ? 1000 : Math.max(1, idleMinutes() * 60000));
     },
   });
@@ -320,7 +322,8 @@ async function start() {
     activeCount: () => resourceLeases.talk,
     unload: () => {
       if (store.getState().settings?.modelIdleMinutes === 0) return false;
-      const pressure = ["critical", "constrained"].includes(resourceManager.levelFor(resourceTargets.talk));
+      const target = talkEngine.current?.()?.backend === "cpu" ? "ram" : "all";
+      const pressure = ["critical", "constrained"].includes(resourceManager.levelFor(target));
       return talkEngine.unloadIfIdle?.(pressure ? 1000 : Math.max(1, idleMinutes() * 60000));
     },
   });
@@ -407,7 +410,6 @@ async function start() {
     touchResource();
     if (settings.provider === "library") {
       const config = await connectLibrary(settings.model || store.getState().modelLibrary?.selected);
-      resourceTargets.work = config?.backend === "cpu" ? "ram" : "all";
       return config;
     }
     if (settings.provider === "server")
@@ -416,7 +418,6 @@ async function start() {
         model: settings.model,
       };
     const config = await engine.connect();
-    resourceTargets.work = config?.backend === "cpu" ? "ram" : "all";
     return config;
   };
   const nativeResources = app.isPackaged ? process.resourcesPath : path.join(root,"vendor");
@@ -445,15 +446,15 @@ async function start() {
       : settings.provider === "library" ? await connectLibrary(settings.model || store.getState().modelLibrary?.selected) : await localConfig(settings);
     const refreshConfig = async () => {
       config = settings.provider === "library" ? await connectLibrary(settings.model || store.getState().modelLibrary?.selected) : await localConfig(settings);
-      if (settings.provider === "library") resourceTargets.work = config?.backend === "cpu" ? "ram" : "all";
       return config;
     };
+    const requestTarget = settings.provider === "starter" ? "ram" : "all";
     const prime=forAgent && (store.getState().agentRuntime || "prime")==="prime";
     return {
       model: config.model,runtime:prime ? "Prime Agent" : "Local chat", modelChoice: { ...settings }, modelRouting: route,
       async present(messages, signal, schema) {
         return withResourceLease("work", async () =>
-          localPresentation(await refreshConfig(), messages, signal, schema, fetch), admissionKind, signal, resourceTargets.work);
+          localPresentation(await refreshConfig(), messages, signal, schema, fetch), admissionKind, signal, requestTarget);
       },
       async complete(messages, signal) {
         return withResourceLease("work", async () => {
@@ -486,7 +487,7 @@ async function start() {
         );
         usage.model({ provider: settings.provider === "server" ? "server" : "local", model: activeConfig.model, inTokens: data.usage?.prompt_tokens, outTokens: data.usage?.completion_tokens });
         return data.choices?.[0]?.message?.content?.trim() || "";
-        }, admissionKind, signal, resourceTargets.work);
+        }, admissionKind, signal, requestTarget);
       },
     };
   }
@@ -514,6 +515,7 @@ async function start() {
     if (!["library", "server"].includes(choice?.provider)) return base;
     const ctx = personalAgents.context({ agentId: agent.id, id: opts.conversationId });
     if (!ctx || (!ctx.builtin.length && !ctx.extra.length)) return base;
+    const requestTarget = choice.provider === "starter" ? "ram" : "all";
     const runner = { ...base, lastTools: [], commitProgress(state) {
       if(runner.lastPrimeRunId)require("./prime-persistence.cjs").commitRoomRun(state,runner.lastPrimeRunId);
     }, async complete(messages, signal) {
@@ -528,7 +530,7 @@ async function start() {
       runner.lastPrimeProgress=turn.progress;
       runner.lastToolReceipts=turn.receipts;
       return turn.text;
-      }, admissionKind, signal);
+      }, admissionKind, signal, requestTarget);
     } };
     return runner;
   }
