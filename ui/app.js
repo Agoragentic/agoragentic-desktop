@@ -15,7 +15,7 @@ const cheeredReplies=new Set();
 import { mountLab } from "./workbench.js";
 import { mountKnowledge } from "./knowledge-home.js";
 import { mountSettingsPage } from "./settings-page.js";
-import { REACTIONS, messageFingerprint, dayKey, dayLabel } from "./timeline.js";
+import { REACTIONS, messageFingerprint, timelineKey, timelineDelta, dayKey, dayLabel } from "./timeline.js";
 import { togglePocketNotes } from "./pocket-notes.js";
 import { mountGlobalSearch } from "./quick-search.js";
 import { mountProjectDraft } from "./project-draft.js";
@@ -987,6 +987,7 @@ function renderChat(root, chat, settings) {
     }
     // Date separators between days, like "Today", "Yesterday" or "Friday, November 27".
     let lastDay = "";
+    const renderedMessages = [];
     function appendMessage(m, index) {
       const day = dayKey(m.created);
       if (day && day !== lastDay) {
@@ -1000,15 +1001,17 @@ function renderChat(root, chat, settings) {
       if (m.scanReceipt?.scanId && ["scan-progress", "scan-result"].includes(m.kind)) {
         [...thread.querySelectorAll("[data-scan-id]")].filter(node => node.dataset.scanId === m.scanReceipt.scanId && node.dataset.scanRunId === (m.scanReceipt.runId || "")).forEach(node => node.remove());
       }
+      const viewMessage = Number.isInteger(index) ? { ...m, _index: index } : m;
       turn(
         m.role,
         m.content +
           (m.source
             ? "\n\nSource · " + m.source.title + " · " + m.source.source
             : ""),
-        Number.isInteger(index) ? { ...m, _index: index } : m,
+        viewMessage,
       );
       const rendered = thread.lastElementChild;
+      renderedMessages.push({ node: rendered, message: viewMessage, key: timelineKey(m), created: m.created });
       if (rendered && m.scanReceipt?.scanId) {
         rendered.dataset.scanId = m.scanReceipt.scanId;
         rendered.dataset.scanRunId = m.scanReceipt.runId || "";
@@ -1078,7 +1081,6 @@ function renderChat(root, chat, settings) {
     for (const [i, m] of (chat?.messages || []).entries()) { appendMessage(m, i); if (seenBefore !== undefined && i >= seenBefore) markEntering(lastTurn(thread), m.role); }
     if(chat?.actionReceipts)appendDetachedReceipts(thread,chat);
     if (chat) {
-      let displayed = chat.messages.length;
       refreshRepoThread = async () => {
         const updated = await api.chat("get",{id});
         if(!thread.isConnected || page !== "chat" || activeId !== id) return;
@@ -1092,8 +1094,24 @@ function renderChat(root, chat, settings) {
           note.textContent = "Using " + (routing.toLabel || routing.to?.model) + " · " + routing.reason;
         }
         const wasAtEnd = thread.scrollHeight-thread.scrollTop-thread.clientHeight < 32;
-        for(const [i,m] of updated.messages.slice(displayed).entries()) appendMessage(m, displayed+i);
-        displayed = Math.max(displayed,updated.messages.length);
+        const delta = timelineDelta(renderedMessages.map(item => item.key), updated.messages.map(timelineKey));
+        for (const removed of renderedMessages.splice(0, delta.trim)) removed.node.remove();
+        // Reuse retained cards so inline edits and open details survive a scan.
+        // Reaction handlers share these objects and need their current indices.
+        renderedMessages.forEach((item, index) => { item.message._index = index; });
+        if (delta.trim) {
+          thread.querySelectorAll(".thread-day").forEach(node => node.remove());
+          lastDay = "";
+          for (const item of renderedMessages) {
+            const day = dayKey(item.created);
+            if (day && day !== lastDay && item.node.isConnected) {
+              const separator = el("div", "thread-day"); separator.setAttribute("role", "separator");
+              separator.append(el("span", "", dayLabel(item.created))); thread.insertBefore(separator, item.node); lastDay = day;
+            }
+          }
+        }
+        chat.messages = updated.messages;
+        for(const [i,m] of updated.messages.slice(delta.appendFrom).entries()) appendMessage(m, delta.appendFrom+i);
         for (const message of updated.messages) {
           if (!message.scanReceipt?.scanId) continue;
           const article = [...thread.querySelectorAll("[data-scan-id]")].find(node => node.dataset.scanId === message.scanReceipt.scanId && node.dataset.scanRunId === (message.scanReceipt.runId || ""));

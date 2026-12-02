@@ -6,6 +6,21 @@ export function messageFingerprint(m) {
   return m?.created ? "t:" + m.created : "c:" + (m?.role || "") + ":" + String(m?.content || "").slice(0, 120);
 }
 
+// Progress and completed receipts are the same message. Retention can shift the
+// whole window without changing its length; counts alone cannot track it.
+export function timelineKey(m) {
+  return JSON.stringify([m?.id, m?.created, m?.role,
+    m?.scanReceipt?.runId || m?.scanOffer?.draftId || m?.content]);
+}
+export function timelineDelta(previous, next) {
+  for (let trim = 0; trim <= previous.length; trim++) {
+    const retained = previous.length - trim;
+    if (retained <= next.length && previous.slice(trim).every((key, i) => key === next[i]))
+      return { trim, appendFrom: retained };
+  }
+  return { trim: previous.length, appendFrom: 0 };
+}
+
 // Local calendar day for a timestamp, or "" when there is none.
 export function dayKey(iso) {
   const d = new Date(iso || "");

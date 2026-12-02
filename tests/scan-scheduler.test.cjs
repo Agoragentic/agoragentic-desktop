@@ -54,6 +54,32 @@ test("saved proposal is idempotent; first run makes a real source baseline and d
   assert.equal(h.state.agentScans[0].lastSuccessAt, receipt.completedAt);
 });
 
+test("removing an in-flight scan publishes a terminal cancellation before deleting the job", async () => {
+  let finish;
+  const h = harness({ search: () => new Promise(resolve => { finish = resolve; }) }), s = h.make();
+  const job = await s.rpc("create", input);
+  const pending = s.rpc("runNow", { id: job.id });
+  assert.equal(h.state.conversations[0].messages.at(-1).scanReceipt.status, "checking");
+  await s.rpc("remove", { id: job.id });
+  const removedReceipt = h.state.conversations[0].messages.at(-1).scanReceipt;
+  assert.equal(removedReceipt.status, "cancelled");
+  assert.match(h.state.conversations[0].messages.at(-1).content, /No completed check/);
+  finish({ results: [{ title: "late", url: "https://example.com/late", snippet: "late" }] });
+  const result = await pending;
+  assert.equal(result.status, "cancelled");
+  assert.equal((await s.rpc("list")).scans.length, 0);
+  assert.equal(h.state.conversations[0].messages.at(-1).scanReceipt.status, "cancelled");
+});
+
+test("creating a scan in an ordinary chat with existing messages does not treat undefined draft IDs as offers", async () => {
+  const h = harness();
+  h.state.conversations[0].messages.push({ role: "user", content: "ordinary message", created: new Date().toISOString() });
+  const s = h.make();
+  const job = await s.rpc("create", input);
+  assert.equal(job.conversationId, "c");
+  assert.equal(h.state.agentScans.length, 1);
+});
+
 test("changes compare source evidence; unchanged and partial results remain distinct", async () => {
   let text = "original", fail = false;
   const h = harness({ open: async (q) => { if (fail) throw Error("secret=never expose this"); return { url: q.url, text }; } });

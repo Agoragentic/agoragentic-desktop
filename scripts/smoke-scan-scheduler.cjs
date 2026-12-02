@@ -76,12 +76,12 @@ async function launch() {
   report.checks.historicalScanReceiptsRemainVisible = true;
   const composer = page.getByPlaceholder("Message Prime…");
   await composer.fill("Keep this unsent draft");
-  const work = page.evaluate(() => window.workspace.chat("send", { id: "scan-chat", text: "Use your available workspace tools to describe this workspace." }));
+  const work = page.evaluate(() => window.workspace.chat("send", { id: "scan-chat", text: "Use your available workspace tools to describe this workspace." })).catch(error => { report.errors.push(error.message); return null; });
   const activity = page.getByRole("region", { name: "Live agent activity" });
   await activity.locator("summary").click();
   await activity.getByText("workspace.snapshot", { exact: true }).waitFor();
   assert.equal(await composer.inputValue(), "Keep this unsent draft");
-  await work;
+  assert.ok(await work, "the isolated tool turn must complete");
   const trail = (await page.evaluate(() => window.workspace.chat("get", { id: "scan-chat" }))).activityTrail;
   assert.equal(trail.at(-1).status, "completed");
   assert.equal(trail.at(-1).name, "workspace.snapshot");
@@ -93,6 +93,12 @@ async function launch() {
   assert.match(status.messages.at(-1).content, /https:\/\/example.com/);
   await page.evaluate((id) => window.workspace.scans("setEnabled", { id, enabled: false }), scan.id);
   await desktop.close(); desktop = null;
+  // Seed a full retained window only after model/tool tests; the Pi input-size
+  // bound is independent of the chat's 200-message scan retention policy.
+  const retainedProfile = JSON.parse(fs.readFileSync(path.join(profile, "workspace.json"), "utf8"));
+  const retainedChat = retainedProfile.conversations.find(chat => chat.id === "scan-chat");
+  retainedChat.messages = [...Array.from({ length: 200 - retainedChat.messages.length }, (_, i) => ({ role: "assistant", created: new Date(1700000000000 + i * 1000).toISOString(), content: "Retained fixture message " + i })), ...retainedChat.messages];
+  fs.writeFileSync(path.join(profile, "workspace.json"), JSON.stringify(retainedProfile));
   await launch();
   const restored = await page.evaluate(() => window.workspace.scans("list"));
   assert.equal(restored.scans[0].id, scan.id);
@@ -100,6 +106,14 @@ async function launch() {
   assert.notEqual(restored.scans[0].lastRun.runId, scan.lastRun.runId);
   assert.equal(restored.scans[0].lastRun.sources[0].results[0].url, scan.lastRun.sources[0].results[0].url);
   report.checks.receiptSourcesAndPauseSurviveActualRestart = true;
+  await page.getByPlaceholder("Message Prime…").fill("Preserve this retention draft");
+  await page.evaluate(id => window.workspace.scans("setEnabled", { id, enabled: true }), scan.id);
+  await page.evaluate(id => window.workspace.scans("runNow", { id }), scan.id);
+  await page.getByRole("group", { name: "Source scan result" }).nth(2).waitFor();
+  assert.equal((await page.evaluate(() => window.workspace.chat("get", { id: "scan-chat" }))).messages.length, 200);
+  assert.equal(await page.getByPlaceholder("Message Prime…").inputValue(), "Preserve this retention draft");
+  await page.evaluate(id => window.workspace.scans("setEnabled", { id, enabled: false }), scan.id);
+  report.checks.scanReceiptsVisibleAtRetentionLimit = true;
   await page.locator('[data-page="settings"]').click();
   await page.getByRole("button", { name: "Schedules", exact: true }).click();
   await page.getByRole("heading", { name: "Source scans", exact: true }).waitFor();

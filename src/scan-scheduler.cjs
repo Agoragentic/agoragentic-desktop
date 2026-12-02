@@ -124,7 +124,7 @@ function createScanScheduler({ getState, updateState, search, open, canRead = ()
       if (st.agentScans.length >= MAX_SCANS) throw Error("Remove a scan before adding another (limit 40).");
       st.agentScans.unshift(scan);
       const chat = st.conversations.find((x) => x.id === c.id);
-      const offer = chat.messages.find((m) => m.scanOffer?.draftId === p.draftId);
+      const offer = p.draftId ? chat.messages.find((m) => m.scanOffer?.draftId === p.draftId) : null;
       if (offer) offer.scanOffer.scanId = scan.id;
       append(st, c.id, `Scan saved: ${prompt}. Every ${intervalMinutes} minutes across ${sources.length} selected source(s). The first check has not finished yet. ${LIFETIME_NOTE}`, { kind: "scan-saved", scanId: scan.id });
     });
@@ -140,9 +140,10 @@ function createScanScheduler({ getState, updateState, search, open, canRead = ()
     if (active.size >= 2) throw Error("Two scans are already running. Try again when one finishes.");
     if (!conversation(s.conversationId)) throw Error("That scan's chat was removed.");
     const runId = randomUUID(), began = iso();
-    const token = { runId, cancelled: false };
+    const token = { runId, cancelled: false, removed: false, conversationId: s.conversationId };
     active.set(id, token);
     const receipt = { scanId: id, runId, status: "checking", startedAt: began, completedAt: null, sources: [], changes: [], manual };
+    token.receipt = receipt;
     const baseline = structuredClone(s.baseline || {});
     const isCancelled = () => closed || token.cancelled || !find(id)?.enabled;
     try {
@@ -188,6 +189,7 @@ function createScanScheduler({ getState, updateState, search, open, canRead = ()
       if (receipt.status === "cancelled") for (const row of receipt.sources) if (row.status === "checking") row.status = "cancelled";
       receipt.changes = receipt.changes.slice(0, 64);
       receipt.completedAt = iso();
+      if (token.removed) return receipt;
       patch(id, (x, st) => {
         x.activeRun = null; x.next = now() + x.intervalMinutes * 60000;
         receipt.nextAt = x.enabled ? iso(x.next) : null;
@@ -258,7 +260,17 @@ function createScanScheduler({ getState, updateState, search, open, canRead = ()
       return snapshot();
     }
     if (action === "remove") {
-      if (active.has(p.id)) active.get(p.id).cancelled = true;
+      const token = active.get(p.id);
+      if (token) {
+        token.cancelled = true;
+        token.removed = true;
+        const receipt = token.receipt;
+        receipt.status = "cancelled";
+        receipt.completedAt = iso();
+        receipt.nextAt = null;
+        for (const row of receipt.sources) if (row.status === "checking") row.status = "cancelled";
+        updateState((st) => publishReceipt(st, token.conversationId, receipt, "Scan removed while checking. No completed check is claimed.", "scan-result"));
+      }
       updateState((st) => { st.agentScans = (st.agentScans || []).filter((s) => s.id !== p.id); });
       return snapshot();
     }
