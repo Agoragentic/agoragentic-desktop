@@ -390,10 +390,17 @@ async function start() {
     if (!["library", "server"].includes(choice?.provider)) return base;
     const ctx = personalAgents.context({ agentId: agent.id, id: opts.conversationId });
     if (!ctx || (!ctx.builtin.length && !ctx.extra.length)) return base;
-    const runner = { ...base, lastTools: [], async complete(messages, signal) {
+    const runner = { ...base, lastTools: [], commitProgress(state) {
+      if(runner.lastPrimeRunId)require("./prime-persistence.cjs").commitRoomRun(state,runner.lastPrimeRunId);
+    }, async complete(messages, signal) {
       const config = choice.provider === "library" ? await connectLibrary(choice.model) : await localConfig(choice);
-      const turn = await runPrimeTurn({ ...config, messages, signal, assistantTools, agentTools: { builtin: ctx.builtin, extra: ctx.extra } });
+      const turn = await require("./prime-persistence.cjs").runRoomPrime({store,run:runPrimeTurn,
+        conversationId:opts.conversationId,agentId:agent.id,agentName:agent.name,
+        input:{ ...config, messages, signal, assistantTools, agentTools: { builtin: ctx.builtin, extra: ctx.extra } }});
       runner.lastTools = turn.tools || [];
+      runner.lastPrimeRunId=turn.runId;
+      runner.lastPrimeProgress=turn.progress;
+      runner.lastToolReceipts=turn.receipts;
       return turn.text;
     } };
     return runner;

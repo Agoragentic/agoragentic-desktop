@@ -21,6 +21,66 @@ test("local endpoints preserve loopback and reject forwarding hosts", () => {
     assert.throws(() => normalizeEndpoint(url));
 });
 
+test("Prime progress is persisted on the real chat inFlight/assistant surfaces", async (t) => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), "agora-chat-prime-progress-"));
+  t.after(() => fs.rmSync(dir, { recursive: true, force: true }));
+  const store = openStore(dir);
+  const engine = { connect: async () => ({ endpoint: "http://127.0.0.1:12800/v1", model: "fixture" }) };
+  let observed;
+  const progress = { status: "active", lastProgressAt: 10, receipts: [{ id: "r1", name: "knowledge.search", identity: "digest", state: "requested", startedAt: 10 }] };
+  const chat = createChat({ ...store, engine, primeTurn: async ({ onProgress }) => { onProgress(progress); observed = openStore(dir).getState().conversations[0].inFlight.progress; return { text: "Prime reply", tools: [], receipts: [], progress: { ...progress, receipts: [{ ...progress.receipts[0], state: "completed", finishedAt: 11 }] } }; } });
+  const { id } = await chat("new");
+  await chat("send", { id, text: "Read the workspace." });
+  assert.deepEqual(observed, progress);
+  const reply = openStore(dir).getState().conversations[0].messages.at(-1);
+  assert.equal(reply.primeProgress.receipts[0].state, "completed");
+});
+
+test("startup marks persisted inFlight effects unknown without replay", async (t) => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), "agora-chat-prime-restart-"));
+  t.after(() => fs.rmSync(dir, { recursive: true, force: true }));
+  const store = openStore(dir);
+  store.updateState((s) => s.conversations.push({ id: "old", title: "Old", messages: [], inFlight: { text: "write", at: "2026-12-02T00:00:00.000Z", progress: { status: "active", receipts: [{ id: "w", name: "write", identity: "digest", state: "requested" }] } } }));
+  createChat({ ...openStore(dir) });
+  const row = openStore(dir).getState().conversations[0];
+  assert.equal(row.inFlight, undefined);
+  assert.equal(row.lastFailure.primeProgress.receipts[0].state, "unknown");
+  assert.match(row.lastFailure.error, /restarted/);
+});
+
+test("Prime failure persists terminal progress and does not invoke backup", async (t) => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), "agora-chat-prime-failure-"));
+  t.after(() => fs.rmSync(dir, { recursive: true, force: true }));
+  const store = openStore(dir); let backupCalls = 0;
+  const engine = { connect: async () => ({ endpoint: "http://127.0.0.1:12800/v1", model: "fixture" }) };
+  const chat = createChat({ ...store, engine, primeTurn: async ({ onProgress }) => { onProgress({ status: "aborted", receipts: [{ id: "w", name: "write", identity: "digest", state: "unknown" }] }); throw Error("effect is unknown"); }, backupRunner: async () => { backupCalls++; return { complete: async () => ({ text: "backup" }) }; } });
+  const { id } = await chat("new");
+  await assert.rejects(chat("send", { id, text: "Write safely." }), /effect is unknown/);
+  const row = openStore(dir).getState().conversations[0];
+  assert.equal(backupCalls, 0);
+  assert.equal(row.lastFailure.primeProgress.receipts[0].state, "unknown");
+  assert.equal(row.inFlight, undefined);
+});
+
+test("successful Prime reply clears inFlight in its atomic commit before final cleanup", async t => {
+  const dir=fs.mkdtempSync(path.join(os.tmpdir(),"agora-prime-commit-crash-"));
+  t.after(()=>fs.rmSync(dir,{recursive:true,force:true,maxRetries:8,retryDelay:100}));
+  const store=openStore(dir);let committed=false;
+  const chat=createChat({...store,updateState:fn=>{
+    if(committed)throw Error("synthetic process exit before finally cleanup");
+    const result=store.updateState(fn);
+    if(store.getState().conversations[0]?.messages.at(-1)?.content==="Done")committed=true;
+    return result;
+  },engine:{connect:async()=>({endpoint:"http://127.0.0.1:1234/v1",model:"fixture"})},
+  primeTurn:async()=>({text:"Done",tools:["read"],receipts:[{name:"read",status:"completed"}],progress:{status:"completed",receipts:[]}})});
+  const {id}=await chat("new");
+  await assert.rejects(chat("send",{id,text:"Read"}),/synthetic process exit/);
+  assert.equal(openStore(dir).getState().conversations[0].inFlight,undefined);
+  createChat({...openStore(dir)});
+  const row=openStore(dir).getState().conversations[0];
+  assert.equal(row.messages.length,2);assert.equal(row.lastFailure,undefined);
+});
+
 test("conversation history survives restart and is sent on the next turn", async (t) => {
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), "agora-chat-"));
   t.after(() => fs.rmSync(dir, { recursive: true, force: true }));

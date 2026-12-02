@@ -209,8 +209,8 @@ function createRoomTurns({getState,updateState,runner,resolveAttachments,notify=
           sameMembers();
           if(typeof result!=="string"||!result.trim()) throw Error(agent.name+" returned nothing.");
           const content=T.unwrap(result).slice(0,8000);
-          saveGoal(goalId,g=>{if(g.status==="stopped")return g;g.contributions??=[];g.contributions.push({content,created:new Date().toISOString(),...stampOf(agent)});g.nextMemberIndex=index+1;g.updatedAt=new Date().toISOString();return g;});
-          post({role:"assistant",kind:"room-goal-step",content,assignment:assignment.task,...(stepRunner.lastTools?.length?{tools:[...new Set(stepRunner.lastTools)]}:{}),...(sources.length?{webSources:sources.map(r=>({title:String(r.title).slice(0,200),url:r.url}))}:{}),...stampOf(agent)});
+          saveGoal(goalId,(g,state)=>{if(g.status==="stopped")return g;g.contributions??=[];g.contributions.push({content,created:new Date().toISOString(),...stampOf(agent),...(stepRunner.lastPrimeProgress?{primeProgress:stepRunner.lastPrimeProgress,toolReceipts:stepRunner.lastToolReceipts||[]}:{})});g.nextMemberIndex=index+1;g.updatedAt=new Date().toISOString();stepRunner.commitProgress?.(state);return g;});
+          post({role:"assistant",kind:"room-goal-step",content,assignment:assignment.task,...(stepRunner.lastTools?.length?{tools:[...new Set(stepRunner.lastTools)]}:{}),...(stepRunner.lastPrimeProgress?{primeProgress:stepRunner.lastPrimeProgress,toolReceipts:stepRunner.lastToolReceipts||[]}:{}),...(sources.length?{webSources:sources.map(r=>({title:String(r.title).slice(0,200),url:r.url}))}:{}),...stampOf(agent)});
         }
         current=roomGoalState(getState()).find(x=>x.id===goalId); if(!current || current.status==="stopped") return current;
         // Draft and refine: the lead reviews, and while there are problems (at most two more rounds) the last member revises.
@@ -325,6 +325,7 @@ function createRoomTurns({getState,updateState,runner,resolveAttachments,notify=
       return done;
     } catch(error) {
       const current=roomGoalState(getState()).find(x=>x.id===goalId);
+      if(current?.conversationId)updateState(state=>require("./prime-persistence.cjs").publishHeldRoomReceipts(state,current.conversationId));
       if(current && !["completed","stopped"].includes(current.status))
         saveGoal(goalId,(g,state)=>finishWithoutResult(state,g,error.name==="AbortError"?"interrupted":"failed",error.message));
       return roomGoalState(getState()).find(x=>x.id===goalId);
@@ -433,7 +434,7 @@ const goal=updateState(state=>{const goals=roomGoalState(state), row={id:"roomgo
       notify(id);return result;
     }
     let proposal=null;
-    const replies=[],history=first.chat.messages.slice(-10).map(m=>(m.agentName||m.role)+": "+m.content.slice(0,600)).join("\n");
+    const replies=[],completedRunners=[],history=first.chat.messages.slice(-10).map(m=>(m.agentName||m.role)+": "+m.content.slice(0,600)).join("\n");
     const signal=AbortSignal.timeout(Math.min(15*60*1000,first.members.length*100000));
     try {
       for(const agent of selectedMembers) {
@@ -457,7 +458,8 @@ const goal=updateState(state=>{const goals=roomGoalState(state), row={id:"roomgo
         // A reply that opens by tagging a room member ("@Scout Your shop is…") reads as noise; the tag goes.
         for(const m of selectedMembers){const head=String(result).match(/^\s*@([^\s,:]+)[,:]?\s+/);if(head&&head[1].toLowerCase()===m.name.toLowerCase().replace(/\s+/g,"")){result=result.slice(head[0].length);result=(result[0]||"").toUpperCase()+result.slice(1);break;}}
         const cleanResult=result.trim().slice(0,8000), surface=await generatedSurface(cleanResult,message,signal);
-        replies.push({role:"assistant",kind:"room-agent-reply",content:cleanResult,...(agentRunner.lastTools?.length?{tools:[...new Set(agentRunner.lastTools)]}:{}),...(surface?{generatedSurface:surface}:{}),...stamp,...(privateTurn?{privateWork:true}:{}),agentAvatarSerial:agent.avatarSerial,created:new Date().toISOString()});
+        replies.push({role:"assistant",kind:"room-agent-reply",content:cleanResult,...(agentRunner.lastTools?.length?{tools:[...new Set(agentRunner.lastTools)]}:{}),...(agentRunner.lastPrimeProgress?{primeProgress:agentRunner.lastPrimeProgress,toolReceipts:agentRunner.lastToolReceipts||[]}:{}),...(surface?{generatedSurface:surface}:{}),...stamp,...(privateTurn?{privateWork:true}:{}),agentAvatarSerial:agent.avatarSerial,created:new Date().toISOString()});
+        completedRunners.push(agentRunner);
       }
       guard();
       readDrafts();
@@ -471,8 +473,12 @@ const goal=updateState(state=>{const goals=roomGoalState(state), row={id:"roomgo
           ...(source?{source:{title:source.title,source:source.source}}:{}),
         },...replies);
         if(proposal && delegation.link(chat.roomId)?.id===peer.id)delegation.proposeIn(state,chat,proposal);
+        for(const completed of completedRunners)completed.commitProgress?.(state);
         return chat;
       });
+    } catch(error) {
+      updateState(state=>require("./prime-persistence.cjs").publishHeldRoomReceipts(state,id));
+      throw error;
     } finally {working.delete(id);notify(id);}
   }
   return {send,active,activity,startGoal,resumeGoal,stopGoal,runGoal,snapshot:()=>roomGoalState(getState())};

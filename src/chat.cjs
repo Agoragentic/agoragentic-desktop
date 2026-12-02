@@ -2,6 +2,7 @@
 const { askedWhatYouDid } = require("./usage.cjs");
 const {answerFormatGuidance,answerPreview,generateAnswerSurface,estimateInputs}=require("./answer-format.cjs");
 const { randomUUID } = require("node:crypto");
+const primePersistence=require("./prime-persistence.cjs");
 
 function normalizeEndpoint(value) {
   let url;
@@ -75,6 +76,16 @@ const REACTIONS = ["👍", "✅", "❤️", "🎉", "👀", "🤔"];
 function messageFingerprint(m) {
   return m?.created ? "t:" + m.created : "c:" + (m?.role || "") + ":" + String(m?.content || "").slice(0, 120);
 }
+function recordPrimeFailure(conversation, error, progress) {
+  const at = new Date().toISOString();
+  conversation.lastFailure = { at, error, primeProgress: progress };
+  if (!progress) return;
+  const unknown = (progress.receipts || []).filter(row => row.state === "unknown").length;
+  conversation.messages.push({ role: "assistant", kind: "prime-interruption", runtime: "prime", created: at,
+    content: unknown ? `Prime stopped with ${unknown} unconfirmed tool outcome(s). Check the affected source before retrying; the agent has not replayed the work.` : "Prime stopped before completing this turn. Its progress is saved below.",
+    primeProgress: progress, toolReceipts: (progress.receipts || []).map(row => ({ name: row.name, status: row.state, identity:row.identity, callId:row.id })) });
+  conversation.updated = at;
+}
 function createChat({
   getState,
   updateState,
@@ -98,6 +109,30 @@ function createChat({
   confirmTransfer = async () => false,
   fetchImpl = fetch, lanes = null, subscriptions = null, agentModel = null, usage = null, backupRunner = null, ownerMemory = null, guides = null }) {
   const busy = new Set();
+  updateState((state) => {
+    primePersistence.recoverJournal(state);
+    for (const [id,run] of Object.entries(state.primeRoomRuns || {})) {
+      if (run.status === "failed") continue;
+      const chat=state.conversations.find(c=>c.id===run.conversationId);
+      if (chat && run.progress && !run.posted) {
+        const progress={...run.progress,status:"aborted",receipts:(run.progress.receipts||[]).map(row=>row.state==="requested"?{...row,state:"unknown"}:row)};
+        recordPrimeFailure(chat,"Desktop restarted before the room agent completed.",progress);
+      }
+      delete state.primeRoomRuns[id];
+    }
+    for (const conversation of state.conversations || []) {
+      if (!conversation.inFlight) continue;
+      const progress = conversation.inFlight.progress && typeof conversation.inFlight.progress === "object"
+        ? { ...conversation.inFlight.progress, status: "aborted", receipts: Array.isArray(conversation.inFlight.progress.receipts) ? conversation.inFlight.progress.receipts.map((row) => row.state === "requested" ? { ...row, state: "unknown", reason: "Desktop restarted before the effect was observed." } : row) : [] }
+        : null;
+      recordPrimeFailure(conversation, "Desktop restarted before the in-flight operation completed.", progress);
+      for (const row of progress?.receipts || []) if (row.state === "unknown") {
+        state.primeToolJournal ||= {};
+        state.primeToolJournal[row.identity] ||= { ...row, callId: row.id };
+      }
+      delete conversation.inFlight;
+    }
+  });
   // The Messages list: each chat with pinned, unread, working (a reply in progress) and failed (its last run failed).
   const list = () =>
     getState()
@@ -133,6 +168,10 @@ function createChat({
     if (action === "get") return find(getState(), input.id);
     if (action === "pin") return updateState((s) => { const c = find(s, input.id); if (input.on === false) delete c.pinned; else c.pinned = true; return { id: c.id, pinned: !!c.pinned }; });
     if (action === "markRead") return updateState((s) => { const c = find(s, input.id); c.lastRead = new Date().toISOString(); delete c.lastFailure; return { id: c.id }; });
+    if (action === "acknowledgePrimeOutcome") return updateState(state => {
+      const chat=find(state,input.id);
+      return primePersistence.acknowledgeOutcome(state,chat,input);
+    });
     if (action === "new") {
       const date = new Date().toISOString();
       const item = {
@@ -361,14 +400,28 @@ function createChat({
       };
       const headers = { "Content-Type": "application/json" };
       if (config.token) headers.Authorization = "Bearer " + config.token;
-      let reply, piTools = [],toolReceipts=[],usedBackup=null;
+      let reply, piTools = [],toolReceipts=[],turnProgress=null,primeProgress=null,primeStarted=false,usedBackup=null;
+      const primeRunId = randomUUID();
+      const reservePrimeTool = ({identity,name,callId,readOnly}) => {
+        return updateState(next => primePersistence.reserveTool(next,primeRunId,{identity,name,callId,readOnly}));
+      };
+      const persistPrimeProgress = progress => {
+        primeProgress = progress;
+        return updateState(next => {
+          const c = next.conversations?.find(x => x.id === input.id);
+          if (c?.inFlight) { c.inFlight.progress = progress; c.inFlight.runtime="prime"; }
+          primePersistence.saveProgress(next,primeRunId,progress);
+        });
+      };
       try {
         if(tool?.name==="prime.goal")reply="Started your goal. Follow its progress and child-agent receipts in Prime goals.\n\n"+tool.result.goal;
         else if ((usePi || usePrime) && !tool) {
-          const turn = await (usePrime?primeTurn:piTurn)({...config, messages:body.messages, allowTools:!conversation.roomId && !standaloneEstimate, ...(agentCtx?{allowTools:!conversation.roomId,agentTools:{builtin:agentCtx.builtin,extra:agentCtx.extra}}:{}), signal:AbortSignal.timeout(180000)});
+          primeStarted=usePrime;
+          const turn = await (usePrime?primeTurn:piTurn)({...config, messages:body.messages, allowTools:!conversation.roomId && !standaloneEstimate, ...(agentCtx?{allowTools:!conversation.roomId,agentTools:{builtin:agentCtx.builtin,extra:agentCtx.extra}}:{}), ...(usePrime?{onProgress:persistPrimeProgress,reserveTool:reservePrimeTool}:{}), signal:AbortSignal.timeout(180000)});
           reply = turn.text;
           piTools = turn.tools || [];
           toolReceipts=turn.receipts || [];
+          turnProgress=turn.progress||null;
         } else if(subscription){
           if(!subscriptions)throw Error("Subscription runtimes are unavailable.");
           reply=(await subscriptions.complete({runtime:state.settings.runtime,model:state.settings.model,effort:state.settings.effort,messages:body.messages})).text;
@@ -391,6 +444,11 @@ function createChat({
             })()
           ).choices?.[0]?.message?.content;
       } catch(error){
+        if(primeStarted){
+          primeProgress=error.primeProgress||primeProgress;
+          updateState((next)=>{const c=next.conversations?.find((x)=>x.id===input.id);if(c)recordPrimeFailure(c,String(error.message||error).slice(0,240),primeProgress||null);});
+          throw error;
+        }
         // A backup model on this computer takes over when the hosted model, subscription or Desktop inference fails.
         const backup=!tool && (hosted||subscription||desktop) && backupRunner ? await backupRunner().catch(()=>null) : null;
         if(backup){ reply=await backup.complete(body.messages,AbortSignal.timeout(180000)); usedBackup={model:backup.model,reason:String(error.message||error).slice(0,200)}; }
@@ -421,8 +479,10 @@ function createChat({
               ? { source: { title: attached.title, source: attached.source } }
               : {}),
           },
-            { role: "assistant", content: reply.trim(), created: dest.updated, ...(laneInfo ? { lane: "work", laneReason: laneInfo.laneReason } : {}), ...(agentCtx ? { agentId: agentCtx.agent.id, agentName: agentCtx.agent.name } : {}), ...(agentCtx?.privateMemory ? { privateMemory: true } : {}), ...(surface ? { generatedSurface: surface } : {}), model: usedBackup?usedBackup.model:config.model, ...(usedBackup?{backupFor:usedBackup.reason}:{}), ...(toolReceipts.length?{toolReceipts}:{}), ...(tool?{tool:tool.name,sources:tool.sources||[]}:{}), ...(tool?.name === "prime.goal" && tool.result?.id ? { goalId: tool.result.id, goalStatus: tool.result.status } : {}), ...(localProfile?{profileUsed:true}:{}), ...(guide.guide?{guideUsed:{name:guide.guide.name,version:guide.guide.version}}:{}), ...((usePi||usePrime)&&!tool?{runtime:usePrime?"prime":"pi",tools:piTools}:{}) },
+            { role: "assistant", content: reply.trim(), created: dest.updated, ...(laneInfo ? { lane: "work", laneReason: laneInfo.laneReason } : {}), ...(agentCtx ? { agentId: agentCtx.agent.id, agentName: agentCtx.agent.name } : {}), ...(agentCtx?.privateMemory ? { privateMemory: true } : {}), ...(surface ? { generatedSurface: surface } : {}), model: usedBackup?usedBackup.model:config.model, ...(usedBackup?{backupFor:usedBackup.reason}:{}), ...(toolReceipts.length?{toolReceipts}:{}), ...(turnProgress?{primeProgress:turnProgress}:{}), ...(tool?{tool:tool.name,sources:tool.sources||[]}:{}), ...(tool?.name === "prime.goal" && tool.result?.id ? { goalId: tool.result.id, goalStatus: tool.result.status } : {}), ...(localProfile?{profileUsed:true}:{}), ...(guide.guide?{guideUsed:{name:guide.guide.name,version:guide.guide.version}}:{}), ...((usePi||usePrime)&&!tool?{runtime:usePrime?"prime":"pi",tools:piTools}:{}) },
         );
+        if (usePrime) primePersistence.commitRun(next,primeRunId);
+        delete dest.inFlight;
         return dest;
       });
     } finally {

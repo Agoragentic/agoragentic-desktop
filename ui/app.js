@@ -649,8 +649,22 @@ function renderChat(root, chat, settings) {
       appendWorkSources(article, message?.workSources, app, id);
       if(message?.toolReceipts?.length){
         const receipts=el("details","tool-receipts");
-        receipts.append(el("summary","",message.toolReceipts.length+" completed tool call"+(message.toolReceipts.length===1?"":"s")));
-        for(const r of message.toolReceipts)receipts.append(el("p","muted",r.name+" · "+r.elapsedMs+" ms"));
+        receipts.append(el("summary","",message.toolReceipts.length+" tool receipt"+(message.toolReceipts.length===1?"":"s")));
+        for(const r of message.toolReceipts){
+          receipts.append(el("p","muted",r.name+" · "+(r.reconciled?"verified "+r.reconciled:(r.status||"completed"))+(Number.isFinite(r.elapsedMs)?" · "+r.elapsedMs+" ms":"")));
+          if(r.identity&&r.callId&&!r.reconciled&&["unknown","completed","failed"].includes(r.status)){
+            for(const [outcome,label] of [["completed","I verified it completed"],["not-applied","I verified it did not happen"]]){
+              const button=el("button","btn ghost small",label);
+              button.onclick=async()=>{
+                if(!confirm("Have you checked the affected source for "+r.name+"? This clears its hold without retrying the operation."))return;
+                button.disabled=true;
+                try{await api.chat("acknowledgePrimeOutcome",{id,identity:r.identity,callId:r.callId,outcome});await navigate("chat");}
+                catch(error){button.disabled=false;notify(error.message||String(error));}
+              };
+              receipts.append(button);
+            }
+          }
+        }
         article.append(receipts);
       }
       if (message?.goalId) appendGoalCard(article, message.goalId, app);
