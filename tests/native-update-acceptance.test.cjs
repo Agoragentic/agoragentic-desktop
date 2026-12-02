@@ -7,6 +7,14 @@ const root = path.join(__dirname, "..");
 const script = fs.readFileSync(path.join(root, "scripts", "accept-native-update.cjs"), "utf8");
 const workflow = fs.readFileSync(path.join(root, ".github", "workflows", "desktop-update-acceptance.yml"), "utf8");
 
+test("installer exit failures and unknown observations cannot qualify a release", () => {
+  const { requireInstallerExit } = require("../scripts/accept-native-update.cjs");
+  assert.doesNotThrow(() => requireInstallerExit({status:"observed",observed:[{status:"exited",exitCode:0}]}));
+  for (const observed of [null,{status:"not-observed",observed:[]},{status:"observed",observed:[{status:"unknown",exitCode:null}]},{status:"observed",observed:[{status:"exited",exitCode:23}]}]) {
+    assert.throws(() => requireInstallerExit(observed), /verified successful exit/);
+  }
+});
+
 test("native update acceptance uses signed feed IPC and isolated profile", () => {
   assert.match(script, /window\.workspace\.settings\("checkUpdates"\)/);
   assert.match(script, /never exposed its signed default feed/);

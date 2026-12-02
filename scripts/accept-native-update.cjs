@@ -13,6 +13,13 @@ const defaultSite = "https://agoragentic.com/desktop/releases";
 const expectedDefaultSite = process.env.DESKTOP_ACCEPT_DEFAULT_FEED || defaultSite;
 const sourceVersion = process.env.DESKTOP_ACCEPT_SOURCE_VERSION || "0.19.1";
 
+function requireInstallerExit(observation) {
+  if (observation?.status !== "observed" || !observation.observed?.length ||
+      observation.observed.some(item => item.status !== "exited" || item.exitCode !== 0)) {
+    throw Error("The downloaded installer did not have a verified successful exit.");
+  }
+}
+
 function installedVersion(exe) {
   const resources = process.platform === "win32" ? path.join(path.dirname(exe), "resources") : path.resolve(path.dirname(exe), "../Resources");
   try { return JSON.parse(asar.extractFile(path.join(resources, "app.asar"), "package.json")).version; } catch { return null; }
@@ -178,6 +185,7 @@ async function accept(exe, expected, receipt, diagnostic = {}) {
       catch { return false; }
     }, "The updater did not automatically launch the new installation.");
     if (observer) { diagnostic.installerObservation = await observer.stop(); observer = null; }
+    if (process.platform === "win32") requireInstallerExit(diagnostic.installerObservation);
     diagnostic.stage = "checking-chat-continuity";
     if (process.platform === "darwin") {
       const bundle = path.resolve(appDir,"../..");
@@ -211,4 +219,4 @@ if (require.main === module) {
   const diagnostic = { stage: "preflight", sourceCommit: process.env.GITHUB_SHA || null, diagnosticOnly: process.env.DESKTOP_ACCEPT_DIAGNOSTIC === "true" };
   accept(args[0], args[1], args[2], diagnostic).catch(e=>{ console.error(JSON.stringify(failureEvidence(args[0], args[1], args[2], e, diagnostic))); process.exitCode=1; });
 }
-module.exports = { installedVersion, failureEvidence };
+module.exports = { installedVersion, failureEvidence, requireInstallerExit };
