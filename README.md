@@ -231,6 +231,8 @@ A reply can also contain an interactive table, comparison chart or calculator. I
 
 ## Updates and troubleshooting
 
+**Help improve Desktop, only if you choose.** Under **Settings → Privacy & data**, optional basic usage reporting is off by default. Preview the exact report before enabling it: the app version, operating system, CPU architecture, UTC day and a random reporting ID. Desktop reports an active day while you use its window. It never includes chats, prompts, files, connector content, credentials or wallet addresses. Turning it off stops future reports and clears the local reporting ID. [What is collected and retained](docs/USAGE-REPORTING.md)
+
 - **Already on 0.18.1?** Install the current release manually once. Compatible builds check the stable channel under **Settings → About**, verify the signed manifest and package checksum, and offer to restart after active work finishes. Preview builds are distributed separately from stable updates.
 - **Model download succeeded but chat failed?** Check the response test in Models. A completed download establishes file integrity. The model architecture and chat template still need to work with the selected runtime. The included starter is available in Quick setup.
 - **A source is visible but sending is unavailable?** Check the signed-in account, selected source and write permission. A read connection can still support a brief or a local draft. [Connector setup](docs/CONNECTORS.md)

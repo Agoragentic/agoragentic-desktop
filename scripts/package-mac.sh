@@ -221,6 +221,7 @@ for ARCH in "${ARCHES[@]}"; do
   node scripts/verify-package.cjs "$APP/Contents" "$STAGE" --signed | tee "$BUILD/archive-verification.json"
   if [ "${SKIP_SMOKE:-0}" != 1 ]; then
     node scripts/smoke-personal-agent.cjs "$APP/Contents/MacOS/$PRODUCT" || { echo "The verified app failed its startup test." >&2; exit 1; }
+    node scripts/smoke-usage-reporting.cjs "$APP/Contents/MacOS/$PRODUCT" || { echo "The verified app failed its usage consent and restart test." >&2; exit 1; }
   fi
 
   # 6. dmg and .app.tar.gz from the verified app. With your Developer ID electron-builder signs with the hardened

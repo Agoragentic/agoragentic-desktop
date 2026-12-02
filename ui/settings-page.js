@@ -13,6 +13,7 @@ import { openModelPicker, chatModelLabel } from "./model-picker.js";
 import { mountProfileCard, mountAddToProfile, mountApiKeys, mountComputers } from "./settings-extra.js";
 import { LANGUAGES, getLanguage, setLanguage } from "./i18n.js";
 import { isMac } from "./os.js";
+import { mountUsageReporting } from "./usage-reporting.js";
 
 const el = (tag, cls, text) => {
   const n = document.createElement(tag);
@@ -545,6 +546,7 @@ export async function mountSettingsPage(root, settings, { app, navigate, notify,
   // Privacy & data — data folder and diagnostics.
   {
     const s = sections.privacy;
+    await mountUsageReporting(s, app);
     const card = el("div", "settings-card");
     const folder = el("div", "settings-kv");
     const path = el("code", "settings-path", settings.dataDirectory || "");
@@ -571,7 +573,7 @@ export async function mountSettingsPage(root, settings, { app, navigate, notify,
     );
     card.append(
       folder,
-      el("p", "muted", "Everything stays on this computer. Diagnostics include versions, hardware, settings names and workspace counts. They never include messages, notes, keys or tokens."),
+      el("p", "muted", "Your workspace and saved diagnostic files stay on this computer. Saving diagnostics does not send them to us. Diagnostics include versions, hardware, settings names and workspace counts. They never include messages, notes, keys or tokens."),
       row,
       status,
     );
