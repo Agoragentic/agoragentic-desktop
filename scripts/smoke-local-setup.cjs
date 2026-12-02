@@ -25,10 +25,13 @@ fs.writeFileSync(path.join(profile, "workspace.json"), JSON.stringify({
 
 const receipt = { platform: process.platform, arch: process.arch, executablePath, profile, evidence };
 let desktop, page;
-function execBounded(file, args, timeoutMs) {
+function execBounded(file, args, timeoutMs, cwd) {
+  const began = Date.now();
   return new Promise((resolve) => {
-    execFile(file, args, { timeout: timeoutMs, windowsHide: true, maxBuffer: 256 * 1024 }, (error, stdout, stderr) => {
-      resolve({ code: error && typeof error.code === "number" ? error.code : error ? -1 : 0, stdout: String(stdout || ""), stderr: String(stderr || "") });
+    execFile(file, args, { cwd, timeout: timeoutMs, killSignal: "SIGKILL", windowsHide: true, maxBuffer: 256 * 1024 }, (error, stdout, stderr) => {
+      resolve({ code: error && typeof error.code === "number" ? error.code : error ? -1 : 0,
+        errorCode: error?.code || null, errorMessage: String(error?.message || "").slice(-4000), signal: error?.signal || null,
+        killed: error?.killed === true, elapsedMs: Date.now() - began, stdout: String(stdout || "").slice(-12000), stderr: String(stderr || "").slice(-12000) });
     });
   });
 }
@@ -47,9 +50,13 @@ async function probeMacMetal() {
   const resources = sourceLaunch ? path.join(root, "vendor", "starter") : path.resolve(path.dirname(executablePath), "..", "Resources", "starter");
   const binary = path.join(resources, "llama-server"), model = path.join(resources, "starter.gguf");
   assert.ok(fs.existsSync(binary) && fs.existsSync(model), "the packaged native engine and starter must exist");
-  const devices = await execBounded(binary, ["--list-devices"], 12000);
+  // The fresh macOS runner measured 24 seconds for its first native device
+  // discovery (127 ms warm). Allow bounded cold initialization, retaining the
+  // actual exit/timeout diagnostics rather than flattening them into -1.
+  const devices = await execBounded(binary, ["--list-devices"], 60000, resources);
+  receipt.metalDiscovery = devices;
   assert.equal(devices.code, 0, "the packaged engine must complete GPU discovery");
-  const advertised = (devices.stdout + "\n" + devices.stderr).split(/\r?\n/).find(line => /^\s*Metal\d*:\s*\S/i.test(line));
+  const advertised = (devices.stdout + "\n" + devices.stderr).split(/\r?\n/).find(line => /^\s*(?:MTL|Metal)\d*:\s*\S/i.test(line));
   if (!advertised) return { status: "unavailable", reason: "No Metal device advertised by the packaged engine on this host." };
   const port = await freePort(), token = require("node:crypto").randomBytes(24).toString("hex");
   const child = spawn(binary, ["--model", model, "--host", "127.0.0.1", "--port", String(port), "--alias", "agoragentic-metal-smoke", "--ctx-size", "2048", "--parallel", "1", "--no-webui", "--gpu-layers", "all", "--verbosity", "4"], { cwd: resources, stdio: ["ignore", "ignore", "pipe"], env: { ...process.env, LLAMA_API_KEY: token } });
