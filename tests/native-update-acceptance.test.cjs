@@ -77,7 +77,11 @@ test("failure receipt preserves installed payload version and installer outcome 
     assert.deepEqual(result.diagnostic.installerObservation, observation);
     assert.deepEqual(JSON.parse(fs.readFileSync(receipt)), result);
     assert.doesNotMatch(JSON.stringify(result), /CommandLine|EnvironmentVariables/);
-  } finally { fs.rmSync(dir, { recursive: true, force: true, maxRetries: 8, retryDelay: 250 }); }
+  } finally {
+    // Let the archive stream's close callback release its Windows file handle.
+    // Synchronous retry sleeps block that callback on a loaded runner.
+    await fs.promises.rm(dir, { recursive: true, force: true, maxRetries: 8, retryDelay: 250 });
+  }
 });
 
 test("stable release stages a prerelease candidate and promotes only after the reusable matrix", () => {
