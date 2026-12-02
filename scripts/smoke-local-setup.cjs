@@ -4,6 +4,8 @@
 // never uses the user's normal Desktop data directory.
 const { _electron: electron } = require("playwright-core");
 const assert = require("node:assert/strict");
+const { execFile, spawn } = require("node:child_process");
+const net = require("node:net");
 const fs = require("node:fs");
 const path = require("node:path");
 const root = path.resolve(__dirname, "..");
@@ -23,6 +25,66 @@ fs.writeFileSync(path.join(profile, "workspace.json"), JSON.stringify({
 
 const receipt = { platform: process.platform, arch: process.arch, executablePath, profile, evidence };
 let desktop, page;
+function execBounded(file, args, timeoutMs) {
+  return new Promise((resolve) => {
+    execFile(file, args, { timeout: timeoutMs, windowsHide: true, maxBuffer: 256 * 1024 }, (error, stdout, stderr) => {
+      resolve({ code: error && typeof error.code === "number" ? error.code : error ? -1 : 0, stdout: String(stdout || ""), stderr: String(stderr || "") });
+    });
+  });
+}
+function freePort() {
+  return new Promise((resolve, reject) => {
+    const server = net.createServer();
+    server.once("error", reject);
+    server.listen(0, "127.0.0.1", () => {
+      const port = server.address().port;
+      server.close(() => resolve(port));
+    });
+  });
+}
+async function probeMacMetal() {
+  if (process.platform !== "darwin" || process.arch !== "arm64") return { status: "not-applicable" };
+  const resources = sourceLaunch ? path.join(root, "vendor", "starter") : path.resolve(path.dirname(executablePath), "..", "Resources", "starter");
+  const binary = path.join(resources, "llama-server"), model = path.join(resources, "starter.gguf");
+  assert.ok(fs.existsSync(binary) && fs.existsSync(model), "the packaged native engine and starter must exist");
+  const devices = await execBounded(binary, ["--list-devices"], 12000);
+  assert.equal(devices.code, 0, "the packaged engine must complete GPU discovery");
+  const advertised = (devices.stdout + "\n" + devices.stderr).split(/\r?\n/).find(line => /^\s*Metal\d*:\s*\S/i.test(line));
+  if (!advertised) return { status: "unavailable", reason: "No Metal device advertised by the packaged engine on this host." };
+  const port = await freePort(), token = require("node:crypto").randomBytes(24).toString("hex");
+  const child = spawn(binary, ["--model", model, "--host", "127.0.0.1", "--port", String(port), "--alias", "agoragentic-metal-smoke", "--ctx-size", "2048", "--parallel", "1", "--no-webui", "--gpu-layers", "all", "--verbosity", "4"], { cwd: resources, stdio: ["ignore", "ignore", "pipe"], env: { ...process.env, LLAMA_API_KEY: token } });
+  let stderr = "", failure, closed = false;
+  child.on("error", error => { failure = error; });
+  const ended = new Promise(resolve => child.once("close", () => { closed = true; resolve(); }));
+  child.stderr.on("data", chunk => { stderr = (stderr + chunk.toString()).slice(-12000); });
+  const base = "http://127.0.0.1:" + port + "/v1";
+  try {
+    let ready = false;
+    for (let i = 0; i < 120; i++) {
+      if (failure) throw failure;
+      if (closed) throw Error("The Metal engine exited during startup.");
+      try { const response = await fetch(base + "/models", { headers: { authorization: "Bearer " + token }, signal: AbortSignal.timeout(500) }); if (response.ok && (await response.json()).data?.some(item => item.id === "agoragentic-metal-smoke")) { ready = true; break; } } catch {}
+      await new Promise(resolve => setTimeout(resolve, 250));
+    }
+    assert.ok(ready, "the advertised Metal device must load the starter");
+    const response = await fetch(base + "/chat/completions", { method: "POST", headers: { authorization: "Bearer " + token, "content-type": "application/json" }, body: JSON.stringify({ model: "agoragentic-metal-smoke", messages: [{ role: "user", content: "Reply with only hello." }], max_tokens: 16, stream: false }), signal: AbortSignal.timeout(30000) });
+    const json = await response.json(), reply = String(json.choices?.[0]?.message?.content || "").trim(), offload = stderr.match(/offloaded\s+(\d+)\/(\d+)\s+layers/i);
+    assert.ok(response.ok && reply, "Metal inference must return a real reply");
+    assert.ok(offload && Number(offload[1]) > 0, "Metal inference must actually offload layers");
+    return { status: "tested", backend: "metal", device: advertised.trim(), offload: offload[0] };
+  } finally {
+    if (!closed) child.kill();
+    let timer;
+    await Promise.race([ended, new Promise(resolve => { timer = setTimeout(resolve, 3000); })]);
+    clearTimeout(timer);
+    if (!closed) {
+      child.kill("SIGKILL");
+      await Promise.race([ended, new Promise(resolve => { timer = setTimeout(resolve, 3000); })]);
+      clearTimeout(timer);
+      if (!closed) { child.unref(); child.stderr.destroy(); throw Error("Metal smoke cleanup could not confirm process exit."); }
+    }
+  }
+}
 async function launch() {
   desktop = await electron.launch({ executablePath, args: sourceLaunch ? [root] : [], timeout: 60000,
     env: { ...process.env, AGORAGENTIC_DESKTOP_DATA: profile, AGORAGENTIC_DESKTOP_TEST: "1", ELECTRON_RUN_AS_NODE: undefined } });
@@ -49,7 +111,8 @@ async function goChat() {
   receipt.backend = proof.backend || null;
   receipt.replyMs = proof.replyMs;
   receipt.setupProof = { provider: proof.provider, model: proof.model, backend: proof.backend || null, replyMs: proof.replyMs };
-  if (process.platform === "darwin" && process.arch === "arm64") assert.equal(proof.backend, "metal", "Apple Silicon starter verification must use Metal");
+  assert.equal(proof.backend, "cpu", "starter setup verification should use the explicit CPU starter path");
+  receipt.metal = await probeMacMetal();
   await page.evaluate(({ model }) => window.workspace.setup("finish", { provider: "starter", model }), { model: proof.model });
   // setup.finish commits through the main process; reload to exercise the same
   // renderer boot path a packaged user sees after completing setup.
@@ -84,7 +147,7 @@ async function goChat() {
   receipt.restart = { chatPreserved: true, provider: restoredSettings.provider, setupComplete: restoredSettings.setupComplete === true };
   receipt.ok = true;
   fs.writeFileSync(path.join(evidence, "receipt.json"), JSON.stringify(receipt, null, 2));
-  console.log(JSON.stringify({ ok: true, platform: receipt.platform, backend: receipt.backend, reply: receipt.reply, recommendation: receipt.recommendation?.id || null, restart: receipt.restart, evidence }, null, 2));
+  console.log(JSON.stringify({ ok: true, platform: receipt.platform, backend: receipt.backend, metal: receipt.metal, reply: receipt.reply, recommendation: receipt.recommendation?.id || null, restart: receipt.restart, evidence }, null, 2));
 })().catch(async error => {
   receipt.error = error.stack || error.message;
   fs.writeFileSync(path.join(evidence, "receipt.json"), JSON.stringify(receipt, null, 2));
