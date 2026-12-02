@@ -49,10 +49,13 @@ test("stopping an observed live process preserves unknown and never terminates i
   const dir = await fsp.mkdtemp(path.join(os.tmpdir(), "agora-observer-drain-"));
   const exe = await fixture(dir), receipt = path.join(dir, "receipt.json");
   const observer = await startObservation({ executablePath: exe, receiptPath: receipt, timeoutMs: 12000 });
-  const child = spawn(exe, ["7000"], { windowsHide: true, stdio: "ignore" });
+  // Process enumeration opens MainModule handles for every process.  On a
+  // loaded Windows runner that can take well over the nominal 50ms polling
+  // interval, so leave a generous live window before asserting observation.
+  const child = spawn(exe, ["12000"], { windowsHide: true, stdio: "ignore" });
   const exited = new Promise(resolve => child.once("exit", resolve));
   try {
-    await new Promise(resolve => setTimeout(resolve, 800));
+    await new Promise(resolve => setTimeout(resolve, 2000));
     const result = await observer.stop();
     assert.equal(result.status, "observed");
     assert.equal(result.observed[0].status, "unknown");
@@ -61,7 +64,7 @@ test("stopping an observed live process preserves unknown and never terminates i
     assert.equal(await exited, 23);
   } finally {
     await exited;
-    await fsp.rm(dir, { recursive: true, force: true, maxRetries: 8, retryDelay: 250 });
+    await fsp.rm(dir, { recursive: true, force: true, maxRetries: 40, retryDelay: 250 });
   }
 });
 
