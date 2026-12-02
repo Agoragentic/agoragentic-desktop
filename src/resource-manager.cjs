@@ -71,7 +71,9 @@ function createResourceManager({ readSnapshot, now = () => Date.now(), policy: o
 
   function publish(next) {
     state = next;
-    onState?.(snapshot());
+    // UI/status observers are advisory. A renderer callback must never turn a
+    // valid telemetry refresh into an unknown sample or a rejected timer.
+    try { onState?.(snapshot()); } catch { /* observer failures are isolated */ }
   }
 
   function freshState() {

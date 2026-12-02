@@ -44,3 +44,94 @@ Primary references:
 - https://www.electronjs.org/docs/latest/api/power-monitor
 - https://nodejs.org/api/os.html
 - https://github.com/ggml-org/llama.cpp/blob/master/tools/server/README.md
+
+## Concrete integration map (source-preparation only)
+
+The first integration should be an admission wrapper in the main process, not a
+new renderer queue. `main.cjs:220-291` owns both `engine` and `talkEngine`, and
+`engine.cjs:146-200` already supplies the two required safety hooks: `/slots`
+active-work detection and a serialized `unloadIfIdle()` with child,
+connection, generation, and age checks. Register each engine as a resource;
+call `touchResource()` immediately before a real model request and in the
+completion/failure path. The wrapper must call `engine.unloadIfIdle()` rather
+than killing the child. The resource callback remains advisory because the
+policy cannot make an arbitrary caller callback atomic; the engine's existing
+last-moment guards remain authoritative.
+
+### Admission boundaries
+
+Use one stable work identifier per persisted run and pair every successful
+admission with `end()` in `finally`. The existing source has distinct owners:
+
+- Room goals enter through `room-agents.cjs:123-139`, carry an
+  `AbortController`, and recover through `resumeGoal()` at `:384`. A denied
+  background admission should leave the goal queued/paused with an explicit
+  resource reason; it must not become `stopped`, `failed`, or a completed
+  receipt. A running foreground/user goal is never revoked by this policy.
+- Scans already have a bounded scheduler at `scan-scheduler.cjs:46-50,137-203`:
+  at most two active runs, per-run cancellation, persisted `activeRun` and
+  `interrupted` restart receipts, and source-permission checks. The admission
+  call belongs immediately before `activeRun` is published, with `end()` in the
+  existing `finally`; denied work remains waiting for the next tick or explicit
+  Run now.
+- Chat schedules call their `send` callback through `usage.run("routines", …)`
+  (`main.cjs:550-560` and `chat-schedules.cjs:161-196`). The resource gate
+  belongs inside that callback before `chat("send", …)`, preserving the existing
+  due-time/catch-up receipt. A pressure denial is a retryable/paused outcome,
+  not a synthetic assistant response.
+- Autopilot has its own single `active` controller and stop semantics
+  (`autopilot.cjs:118-257,301-345`). Gate before `runNow` starts model work;
+  never abort an already active run. `backgroundAllowed()` at `main.cjs:265-272`
+  is only the existing battery/away policy and must not be treated as fresh
+  memory evidence.
+- Other background callers (`ownerMemory`, proactive upkeep, skills, and
+  self-started workflows) currently obtain runners via `runnerForKind()` or
+  `runnerForKind("background")` (`main.cjs:423-430,527-533,584-588,1267-1297`).
+  Their separate receipts and approval gates must remain intact. Add a small
+  admission helper at the caller boundary rather than silently changing
+  `runnerForKind()` to reject foreground work or cloud/subscription runners.
+
+### Model selection and fallback
+
+`model-lanes.cjs` and `work-routing.cjs` choose models; the resource manager
+should not mutate those selections globally. At a new background-start/model
+selection boundary, pass the catalog's required-memory estimate and target kind
+to `fallback()`. Preserve an explicit user pin and reject fallback when the
+sample is stale, failed, missing capture time, or lacks the relevant RAM/GPU
+evidence. CPU fallback checks RAM only; GPU fallback must identify the named
+device. Do not switch a cloud/subscription selection into a local model merely
+because local headroom is available.
+
+### Freshness, restart, and UI contract
+
+Telemetry must be read in the main process and published as `{level, reason,
+capturedAt, checking}`. The renderer may display that snapshot but may not make
+admission decisions from cached hardware data. Add a main IPC snapshot action
+alongside the existing model-state/status surface; expose only level, bounded
+reason, capture time, active foreground/background counts, and whether a probe
+is in flight. Do not expose raw CIM output, paths, connector data, or process
+environment.
+
+Persisted scans and room goals must retain their current interrupted/queued
+restart behavior. A process restart cannot turn an unfinished background run
+into success: the scheduler's `activeRun` recovery and the room goal's existing
+status checks remain the source of truth. Resource state itself is ephemeral;
+restart begins at `unknown`, so no background work is admitted until a fresh
+main-process sample succeeds. A foreground request can proceed and can create
+the first fresh sample without being rejected by the resource policy.
+
+### Required qualification before wiring
+
+The next source-only implementation should add integration tests with injected
+manager/engine adapters, not real model downloads: (1) queued scan/room/
+autopilot work is held under stale/critical telemetry and resumes with the
+same persisted identity; (2) foreground chat proceeds; (3) cancellation and
+restart preserve existing receipts; (4) an engine unload callback observes
+newly started work and vetoes; (5) a user-pinned model never changes; and (6)
+CPU fallback does not require GPU telemetry. Critical mutants must remove the
+freshness gate, bypass the engine's final active check, and convert a denied
+run into a success receipt; each mutation must fail the test. Then qualify the
+assembled main-process route with synthetic telemetry and mocked model/server
+effects. Real GPU telemetry, packaged binaries, queue persistence, renderer
+display, and end-to-end room/schedule runs remain separate gates; this document
+does not claim any of them are integrated or shipped.

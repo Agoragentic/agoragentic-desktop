@@ -51,6 +51,18 @@ test("a sample without a capture time cannot authorize background work", async (
   assert.equal(manager.admission("background").allowed, false);
 });
 
+test("a throwing state observer cannot reject a valid refresh or alter admission", async () => {
+  let clock = 1000;
+  const manager = createResourceManager({
+    now: () => clock,
+    readSnapshot: async () => sample(clock),
+    onState: () => { throw new Error("renderer observer failed"); },
+  });
+  await assert.doesNotReject(() => manager.refresh());
+  assert.equal(manager.snapshot().level, "normal");
+  assert.equal(manager.admission("background").allowed, true);
+});
+
 test("a hung telemetry read is bounded, aborted, and cannot overlap a later native probe", async () => {
   let reads = 0, active = 0, signal, resolveRead;
   const manager = createResourceManager({ policy: { readTimeoutMs: 10 }, readSnapshot: (input) => {
