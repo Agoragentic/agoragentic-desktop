@@ -8,34 +8,45 @@ const { execFileSync } = require("node:child_process");
 const { setTimeout: sleep } = require("node:timers/promises");
 const { _electron } = require("playwright-core");
 const asar = require("@electron/asar");
+const { startObservation } = require("./observe-windows-process.cjs");
 const defaultSite = "https://agoragentic.com/desktop/releases";
 const expectedDefaultSite = process.env.DESKTOP_ACCEPT_DEFAULT_FEED || defaultSite;
 const sourceVersion = process.env.DESKTOP_ACCEPT_SOURCE_VERSION || "0.19.1";
 
-function failureEvidence(exe, expected, receipt, error) {
+function requireInstallerExit(observation) {
+  if (observation?.status !== "observed" || !observation.observed?.length ||
+      observation.observed.some(item => item.status !== "exited" || item.exitCode !== 0)) {
+    throw Error("The downloaded installer did not have a verified successful exit.");
+  }
+}
+
+function installedVersion(exe) {
+  const resources = process.platform === "win32" ? path.join(path.dirname(exe), "resources") : path.resolve(path.dirname(exe), "../Resources");
+  try { return JSON.parse(asar.extractFile(path.join(resources, "app.asar"), "package.json")).version; } catch { return null; }
+}
+
+function failureEvidence(exe, expected, receipt, error, diagnostic = {}) {
   const appDir = path.dirname(exe);
-  const resources = process.platform === "win32" ? path.join(appDir, "resources") : path.resolve(appDir, "../Resources");
-  let asarVersion = null;
-  try { asarVersion = JSON.parse(asar.extractFile(path.join(resources, "app.asar"), "package.json")).version; } catch {}
+  const asarVersion = installedVersion(exe);
   let processes = [];
   try {
     if (process.platform === "win32") {
       const raw = execFileSync("powershell.exe", ["-NoProfile", "-NonInteractive", "-Command",
-        "Get-CimInstance Win32_Process -Filter \"Name='Agoragentic Desktop.exe'\" | Select-Object ProcessId,ExecutablePath,CommandLine | ConvertTo-Json -Compress"], { encoding: "utf8" });
+        "Get-CimInstance Win32_Process -Filter \"Name='Agoragentic Desktop.exe'\" | Select-Object ProcessId,ExecutablePath,@{n='MainProcess';e={$_.CommandLine -notmatch '--type='}} | ConvertTo-Json -Compress"], { encoding: "utf8", windowsHide: true, timeout: 15000 });
       processes = raw.trim() ? JSON.parse(raw) : [];
       if (!Array.isArray(processes)) processes = [processes];
-      processes = processes.map(({ ProcessId, ExecutablePath }) => ({ pid: ProcessId, path: ExecutablePath }));
+      processes = processes.map(({ ProcessId, ExecutablePath, MainProcess }) => ({ pid: ProcessId, path: ExecutablePath, mainProcess: MainProcess, asarVersion: ExecutablePath ? installedVersion(ExecutablePath) : null }));
     }
   } catch {}
   let installed = null;
   try {
     if (process.platform === "win32") {
       const raw = execFileSync("powershell.exe", ["-NoProfile", "-NonInteractive", "-Command",
-        "$rows=Get-ChildItem 'HKCU:\\Software\\Microsoft\\Windows\\CurrentVersion\\Uninstall' -ErrorAction SilentlyContinue | ForEach-Object { Get-ItemProperty $_.PSPath -ErrorAction SilentlyContinue } | Where-Object { $_.DisplayName -eq 'Agoragentic Desktop' } | Select-Object DisplayName,DisplayVersion,InstallLocation; $rows | ConvertTo-Json -Compress"], { encoding: "utf8" });
+        "$rows=Get-ChildItem 'HKCU:\\Software\\Microsoft\\Windows\\CurrentVersion\\Uninstall','HKLM:\\Software\\Microsoft\\Windows\\CurrentVersion\\Uninstall' -ErrorAction SilentlyContinue | ForEach-Object { Get-ItemProperty $_.PSPath -ErrorAction SilentlyContinue } | Where-Object { $_.DisplayName -match '^Agoragentic Desktop(?: |$)' } | Select-Object PSChildName,DisplayName,DisplayVersion,InstallLocation,DisplayIcon; $rows | ConvertTo-Json -Compress"], { encoding: "utf8", windowsHide: true, timeout: 15000 });
       installed = raw.trim() ? JSON.parse(raw) : null;
     }
   } catch {}
-  const result = { ok: false, error: String(error?.message || error), expected, exe, appDir, asarVersion, processes, installed, capturedAt: new Date().toISOString() };
+  const result = { ok: false, error: String(error?.message || error), expected, from: sourceVersion, exe, appDir, asarVersion, processes, installed, diagnostic, capturedAt: new Date().toISOString() };
   try { fs.writeFileSync(receipt, JSON.stringify(result, null, 2)); } catch {}
   return result;
 }
@@ -91,7 +102,7 @@ async function waitFor(read, message) {
   throw Error(message);
 }
 
-async function accept(exe, expected, receipt) {
+async function accept(exe, expected, receipt, diagnostic = {}) {
   if (!process.env.RUNNER_TEMP || process.env.GITHUB_ACTIONS !== "true") throw Error("Use a disposable native GitHub runner for installation acceptance.");
   const runner = fs.realpathSync(process.env.RUNNER_TEMP);
   exe = fs.realpathSync(exe);
@@ -106,6 +117,8 @@ async function accept(exe, expected, receipt) {
   const marker = randomUUID();
   const launch = () => _electron.launch({ executablePath:exe, timeout:60000,
     env:{...process.env,ELECTRON_RUN_AS_NODE:undefined,AGORAGENTIC_DESKTOP_DATA:undefined} });
+  diagnostic.stage = "launch-source";
+  let observer;
   let desktop = await launch();
   try {
     const page = await desktop.firstWindow();
@@ -146,6 +159,13 @@ async function accept(exe, expected, receipt) {
     // manifest-selected package, not app.asar (which is only the installed
     // application payload and is not what the updater downloaded).
     const downloaded = downloadedPackage(profile, signed.manifest);
+    diagnostic.package = { file: downloaded.file, sha256: downloaded.sha256, size: downloaded.size, manifestSha256 };
+    diagnostic.stage = "restart-request";
+    if (process.platform === "win32") {
+      observer = await startObservation({ executablePath: downloaded.file, receiptPath: receipt + ".installer.json", timeoutMs: 12 * 60_000 });
+      diagnostic.installerObserverReady = observer.ready;
+      diagnostic.installerObservationScope = "Exact downloaded installer only; inner NSIS/elevated child exit is not established.";
+    }
     const pid = desktop.process().pid;
     const oldProcess = desktop.process();
     // The restart IPC can close its own window before the response arrives.
@@ -154,6 +174,7 @@ async function accept(exe, expected, receipt) {
     });
     await Promise.all([request, waitFor(() => oldProcess.exitCode !== null || oldProcess.signalCode, "The old Desktop process remained open.")]);
     desktop = null;
+    diagnostic.stage = "waiting-for-new-installation";
     const resources = process.platform === "win32" ? path.join(appDir,"resources") : path.resolve(appDir,"../Resources");
     const newPid = await waitFor(() => {
       const running = mainProcesses(exe);
@@ -163,6 +184,9 @@ async function accept(exe, expected, receipt) {
       try { return JSON.parse(asar.extractFile(path.join(resources,"app.asar"),"package.json")).version === expected && next; }
       catch { return false; }
     }, "The updater did not automatically launch the new installation.");
+    if (observer) { diagnostic.installerObservation = await observer.stop(); observer = null; }
+    if (process.platform === "win32") requireInstallerExit(diagnostic.installerObservation);
+    diagnostic.stage = "checking-chat-continuity";
     if (process.platform === "darwin") {
       const bundle = path.resolve(appDir,"../..");
       execFileSync("codesign", ["--verify","--deep","--strict",bundle]);
@@ -181,11 +205,18 @@ async function accept(exe, expected, receipt) {
       version !== expected) throw Error("Updated installation lost the acceptance chat or receipt, or has the wrong version.");
     const appAsar = path.join(resources, "app.asar");
     const result = {id:marker, from:from.version, version, platform:process.platform, autoRelaunched:true, mainProcessCount:1, chatPreserved:true, receiptMarker:conversationMarker, feed:activeFeed, manifestSha256, packageSha256:downloaded.sha256, packageSize:downloaded.size, manifestPackage: { platform: downloaded.manifestPackage.platform, arch: downloaded.manifestPackage.arch, kind: downloaded.manifestPackage.kind, size: downloaded.manifestPackage.size, sha256: downloaded.manifestPackage.sha256, file: path.basename(downloaded.file) }, appAsarSha256: sha256File(appAsar), candidateCommit:process.env.DESKTOP_ACCEPT_CANDIDATE_COMMIT || null, lab: process.env.DESKTOP_ACCEPT_LAB === "true", testedAt:new Date().toISOString()};
+    result.diagnostic = process.env.DESKTOP_ACCEPT_DIAGNOSTIC === "true";
+    result.installerObservation = diagnostic.installerObservation || null;
     fs.writeFileSync(receipt, JSON.stringify(result,null,2));
     console.log(JSON.stringify(result));
-  } finally { await desktop?.close().catch(()=>{}); }
+  } finally {
+    if (observer) diagnostic.installerObservation = await observer.stop().catch(error => ({status: "unavailable", reason: error.message}));
+    await desktop?.close().catch(()=>{});
+  }
 }
 if (require.main === module) {
   const args = process.argv.slice(2);
-  accept(...args).catch(e=>{ failureEvidence(args[0], args[1], args[2], e); console.error(e.message); process.exitCode=1; });
+  const diagnostic = { stage: "preflight", sourceCommit: process.env.GITHUB_SHA || null, diagnosticOnly: process.env.DESKTOP_ACCEPT_DIAGNOSTIC === "true" };
+  accept(args[0], args[1], args[2], diagnostic).catch(e=>{ console.error(JSON.stringify(failureEvidence(args[0], args[1], args[2], e, diagnostic))); process.exitCode=1; });
 }
+module.exports = { installedVersion, failureEvidence, requireInstallerExit };

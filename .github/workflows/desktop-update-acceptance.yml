@@ -4,9 +4,17 @@ on:
   workflow_dispatch:
     inputs:
       expected_version:
-        description: Stable version already published in the website's signed feed
+        description: Exact version already published in the selected signed feed
         required: true
         type: string
+      feed_url:
+        description: Optional exact signed HTTPS candidate feed; blank uses the website feed
+        required: false
+        type: string
+      windows_diagnostic:
+        description: Windows-only diagnosis, logs only, never eligible for stable promotion
+        default: false
+        type: boolean
   workflow_call:
     inputs:
       expected_version:
@@ -63,7 +71,8 @@ jobs:
         env:
           DESKTOP_ACCEPT_FEED: ${{ inputs.feed_url || 'https://agoragentic.com/desktop/releases' }}
           DESKTOP_ACCEPT_SOURCE_VERSION: ${{ matrix.source_version }}
-          DESKTOP_ACCEPT_CANDIDATE_COMMIT: ${{ github.sha }}
+          DESKTOP_ACCEPT_CANDIDATE_COMMIT: ${{ github.event_name != 'workflow_dispatch' && github.sha || '' }}
+          DESKTOP_ACCEPT_DIAGNOSTIC: ${{ github.event_name == 'workflow_dispatch' }}
         shell: pwsh
         run: |
           $installer = Join-Path $env:RUNNER_TEMP 'desktop-preview.exe'
@@ -71,9 +80,13 @@ jobs:
           if ($LASTEXITCODE) { exit $LASTEXITCODE }
           $target = Join-Path $env:RUNNER_TEMP 'Desktop install'
           $process = Start-Process -FilePath $installer -ArgumentList "/S /D=$target" -WindowStyle Hidden -Wait -PassThru
+          Write-Host ('Initial installer exit: ' + $process.ExitCode + '; target: ' + $target)
           if ($process.ExitCode) { throw "Old installer exited $($process.ExitCode)" }
           node scripts/accept-native-update.cjs (Join-Path $target 'Agoragentic Desktop.exe') $env:EXPECTED_VERSION (Join-Path $env:RUNNER_TEMP ('windows-' + $env:DESKTOP_ACCEPT_SOURCE_VERSION + '.json'))
       - uses: actions/upload-artifact@v4
+        # Manual Windows diagnostics emit the complete redacted receipt to job
+        # logs instead of adding artifact storage. Release runs retain failures.
+        if: always() && !inputs.windows_diagnostic
         with:
           name: windows-upgrade-${{ matrix.source_version }}
           path: '${{ runner.temp }}/windows-*.json'
@@ -81,7 +94,7 @@ jobs:
 
   macos:
     needs: baselines
-    if: github.repository == 'Agoragentic/agoragentic-desktop'
+    if: github.repository == 'Agoragentic/agoragentic-desktop' && !inputs.windows_diagnostic
     runs-on: macos-15
     strategy:
       fail-fast: false
@@ -98,7 +111,8 @@ jobs:
         env:
           DESKTOP_ACCEPT_FEED: ${{ inputs.feed_url || 'https://agoragentic.com/desktop/releases' }}
           DESKTOP_ACCEPT_SOURCE_VERSION: ${{ matrix.source_version }}
-          DESKTOP_ACCEPT_CANDIDATE_COMMIT: ${{ github.sha }}
+          DESKTOP_ACCEPT_CANDIDATE_COMMIT: ${{ github.event_name != 'workflow_dispatch' && github.sha || '' }}
+          DESKTOP_ACCEPT_DIAGNOSTIC: ${{ github.event_name == 'workflow_dispatch' }}
         run: |
           set -euo pipefail
           dmg="$RUNNER_TEMP/preview.dmg"
@@ -113,6 +127,7 @@ jobs:
           codesign --verify --deep --strict "$bundle"
           node scripts/accept-native-update.cjs "$bundle/Contents/MacOS/Agoragentic Desktop" "$EXPECTED_VERSION" "$RUNNER_TEMP/macos-$DESKTOP_ACCEPT_SOURCE_VERSION.json"
       - uses: actions/upload-artifact@v4
+        if: always()
         with:
           name: macos-upgrade-${{ matrix.source_version }}
           path: '${{ runner.temp }}/macos-*.json'

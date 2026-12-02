@@ -7,6 +7,14 @@ const root = path.join(__dirname, "..");
 const script = fs.readFileSync(path.join(root, "scripts", "accept-native-update.cjs"), "utf8");
 const workflow = fs.readFileSync(path.join(root, ".github", "workflows", "desktop-update-acceptance.yml"), "utf8");
 
+test("installer exit failures and unknown observations cannot qualify a release", () => {
+  const { requireInstallerExit } = require("../scripts/accept-native-update.cjs");
+  assert.doesNotThrow(() => requireInstallerExit({status:"observed",observed:[{status:"exited",exitCode:0}]}));
+  for (const observed of [null,{status:"not-observed",observed:[]},{status:"observed",observed:[{status:"unknown",exitCode:null}]},{status:"observed",observed:[{status:"exited",exitCode:23}]}]) {
+    assert.throws(() => requireInstallerExit(observed), /verified successful exit/);
+  }
+});
+
 test("native update acceptance uses signed feed IPC and isolated profile", () => {
   assert.match(script, /window\.workspace\.settings\("checkUpdates"\)/);
   assert.match(script, /never exposed its signed default feed/);
@@ -42,8 +50,38 @@ test("candidate acceptance can be called with an exact GitHub release-download f
   assert.match(workflow, /workflow_call:/);
   assert.match(workflow, /feed_url:/);
   assert.match(workflow, /DESKTOP_ACCEPT_FEED:/);
-  assert.match(workflow, /DESKTOP_ACCEPT_CANDIDATE_COMMIT: \$\{\{ github\.sha \}\}/);
+  assert.match(workflow, /DESKTOP_ACCEPT_CANDIDATE_COMMIT: \$\{\{ github\.event_name != 'workflow_dispatch' && github\.sha \|\| '' \}\}/);
+  assert.match(workflow, /DESKTOP_ACCEPT_DIAGNOSTIC: \$\{\{ github\.event_name == 'workflow_dispatch' \}\}/);
   assert.match(workflow, /inputs\.feed_url/);
+});
+
+test("failure receipt preserves installed payload version and installer outcome without secret-bearing command lines", async () => {
+  const os = require("node:os");
+  const asar = require("@electron/asar");
+  const { failureEvidence } = require("../scripts/accept-native-update.cjs");
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), "desktop-failure-evidence-"));
+  try {
+    const source = path.join(dir, "source");
+    const appDir = process.platform === "win32" ? path.join(dir, "install") : path.join(dir, "install", "Contents", "MacOS");
+    const resources = process.platform === "win32" ? path.join(appDir, "resources") : path.resolve(appDir, "../Resources");
+    fs.mkdirSync(source, { recursive: true });
+    fs.mkdirSync(resources, { recursive: true });
+    fs.writeFileSync(path.join(source, "package.json"), JSON.stringify({ version: "0.19.1" }));
+    await asar.createPackage(source, path.join(resources, "app.asar"));
+    const receipt = path.join(dir, "failure.json");
+    const observation = { status: "observed", observed: [{ pid: 123, exitCode: 23, status: "exited" }] };
+    const result = failureEvidence(path.join(appDir, "Agoragentic Desktop.exe"), "0.19.5", receipt, Error("synthetic timeout"), { stage: "waiting-for-new-installation", installerObservation: observation });
+    assert.equal(result.ok, false);
+    assert.equal(result.asarVersion, "0.19.1");
+    assert.equal(result.expected, "0.19.5");
+    assert.deepEqual(result.diagnostic.installerObservation, observation);
+    assert.deepEqual(JSON.parse(fs.readFileSync(receipt)), result);
+    assert.doesNotMatch(JSON.stringify(result), /CommandLine|EnvironmentVariables/);
+  } finally {
+    // Let the archive stream's close callback release its Windows file handle.
+    // Synchronous retry sleeps block that callback on a loaded runner.
+    await fs.promises.rm(dir, { recursive: true, force: true, maxRetries: 8, retryDelay: 250 });
+  }
 });
 
 test("stable release stages a prerelease candidate and promotes only after the reusable matrix", () => {

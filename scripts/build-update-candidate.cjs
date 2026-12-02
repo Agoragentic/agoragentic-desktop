@@ -7,6 +7,7 @@ const path = require("node:path");
 const { spawnSync } = require("node:child_process");
 const { generateKeyPairSync } = require("node:crypto");
 const { patchUpdaterForLoopback } = require("./candidate-update-policy.cjs");
+const { labInstallerInclude, labPackageConfig } = require("./lab-build-config.cjs");
 
 const root = path.resolve(__dirname, "..");
 const out = path.resolve(process.argv[2] || path.join(process.env.RUNNER_TEMP || root, "update-candidate"));
@@ -17,6 +18,7 @@ const originalPkg = fs.readFileSync(pkgPath, "utf8");
 const originalPub = fs.existsSync(pubPath) ? fs.readFileSync(pubPath, "utf8") : null;
 const updaterPath = path.join(root, "src", "updater.cjs");
 const originalUpdater = fs.readFileSync(updaterPath, "utf8");
+const productionInstallerInclude = fs.readFileSync(path.join(root, "build", "installer.nsh"), "utf8");
 const key = generateKeyPairSync("ed25519");
 const privatePem = key.privateKey.export({ type: "pkcs8", format: "pem" });
 const publicPem = key.publicKey.export({ type: "spki", format: "pem" });
@@ -32,13 +34,17 @@ function prepare(script, args = []) {
 function run(version) {
   const pkg = JSON.parse(originalPkg);
   pkg.version = version;
-  pkg.build = { ...(pkg.build || {}), appId: "com.agoragentic.desktop.updater-lab" };
-  pkg.agoragentic = { ...(pkg.agoragentic || {}), updateFeed: feed };
-  fs.writeFileSync(pkgPath, JSON.stringify(pkg, null, 2) + "\n");
-  fs.writeFileSync(pubPath, publicPem);
-  fs.writeFileSync(updaterPath, patchUpdaterForLoopback(originalUpdater));
   const dest = path.join(out, version);
   fs.mkdirSync(dest, { recursive: true });
+  // Keep the generated include outside electron-builder's output directory;
+  // builders may clean that directory before reading the configuration.
+  const installerInclude = path.join(out, "lab-installer.nsh");
+  fs.writeFileSync(installerInclude, labInstallerInclude(productionInstallerInclude));
+  const configured = labPackageConfig(pkg, { installerInclude });
+  configured.agoragentic = { ...(configured.agoragentic || {}), updateFeed: feed };
+  fs.writeFileSync(pkgPath, JSON.stringify(configured, null, 2) + "\n");
+  fs.writeFileSync(pubPath, publicPem);
+  fs.writeFileSync(updaterPath, patchUpdaterForLoopback(originalUpdater));
   const builder = path.join(root, "node_modules", "electron-builder", "cli.js");
   const result = spawnSync(process.execPath, [builder, "--win", "nsis", "--x64", "--publish", "never", `--config.directories.output=${dest}`], { cwd: root, stdio: "inherit", env: { ...process.env, CSC_IDENTITY_AUTO_DISCOVERY: "false" } });
   if (result.status !== 0) throw Error(`candidate ${version} packaging failed (${result.status})`);
