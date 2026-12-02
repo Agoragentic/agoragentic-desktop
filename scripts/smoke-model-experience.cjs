@@ -48,8 +48,10 @@ async function newChat() {
   await page.screenshot({ path: path.join(evidence, "setup-recommendation.png"), animations: "disabled" });
   log("Testing recommended model: " + receipt.recommended.label);
   await page.locator(".setup-primary").click();
-  await page.waitForFunction(() => !!document.querySelector('nav button[data-page="chat"]') ||
-    document.querySelector('.setup-primary')?.textContent === 'Retry quick setup', undefined, { timeout: 240000 });
+  await page.waitForFunction(() => {
+    const button = document.querySelector('.setup-primary');
+    return !button || (button.textContent === 'Retry quick setup' && !button.disabled);
+  }, undefined, { timeout: 240000 });
   if (await page.locator('.setup-primary').count()) {
     receipt.setupRetryReason = await page.locator('.setup-progress').innerText();
     log("Retrying after safe setup failure: " + receipt.setupRetryReason);
