@@ -15,6 +15,32 @@ const {
   recommendModel,
 } = require("../src/hardware.cjs");
 const parent = path.resolve(__dirname, "..");
+
+test("display hardware shares in-flight probes, caches briefly, and execution still reads fresh memory", async t => {
+  const f = await fixture(t);
+  let calls = 0, clock = 0, release;
+  const blocked = new Promise(resolve => { release = resolve; });
+  const hardware = async () => { calls++; if (calls === 1) await blocked; return { backend: "cpu", ramMiB: 16000, availableRamMiB: calls === 1 ? 8000 : 7000 }; };
+  const lib = createModelLibrary({ ...f.options, hardware, now: () => clock });
+  const both = Promise.all([lib("hardware"), lib("recommend")]);
+  await new Promise(resolve => setTimeout(resolve, 30));
+  assert.equal(calls, 1, "setup must share one active probe");
+  release(); await both;
+  assert.equal((await lib("hardware")).availableRamMiB, 8000);
+  await lib("recommend"); assert.equal(calls, 1);
+  assert.equal((await lib("hardware", { refresh: true })).availableRamMiB, 7000);
+  assert.equal(calls, 2, "Recheck memory bypasses display cache");
+  clock = 16000; await lib("hardware"); assert.equal(calls, 3);
+  await lib("download", { id: spec.id });
+  await lib.plan({ id: spec.id }); assert.equal(calls, 4, "execution must not reuse display memory estimates");
+});
+
+test("a failed hardware check is retried instead of cached", async t => {
+  const f = await fixture(t); let calls = 0;
+  const lib = createModelLibrary({ ...f.options, hardware: async () => { if (++calls === 1) throw Error("probe failed"); return { ramMiB: 16000, backend: "cpu" }; } });
+  await assert.rejects(lib("hardware"), /probe failed/);
+  assert.equal((await lib("hardware")).ramMiB, 16000); assert.equal(calls, 2);
+});
 const blob = Buffer.from("GGUF fixture data");
 const sha = crypto.createHash("sha256").update(blob).digest("hex"),
   revision = "a".repeat(40);

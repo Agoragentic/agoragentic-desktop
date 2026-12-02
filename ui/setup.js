@@ -40,9 +40,10 @@ export function mountSetup(container, app) {
     primary.disabled=busy||loading;custom.disabled=busy||loading;
     page.querySelectorAll("details").forEach(details=>details.inert=busy);
   }
-  async function detect(){
+  async function detect(refresh=false){
     loading=true;controls();
     try {
+      if(refresh) await app.library("hardware", {refresh:true});
       const [hw,spec,library]=await Promise.all([app.library("hardware"),app.library("recommend"),app.library("list")]);
       recommendation=spec;detectionFailed=false;
       one(".setup-model").textContent=spec ? spec.label : "Included offline starter";
@@ -96,7 +97,7 @@ export function mountSetup(container, app) {
     catch(error){progress.textContent=error.message;busy=false;action("skip").disabled=false;controls();}
   };
   action("folder").onclick=()=>run(async()=>{const result=await app.library("chooseDirectory");if(!result.cancelled){one(".setup-more-local > div").replaceChildren();one(".setup-more-local").open=false;await detect();}});
-  action("check").onclick=()=>run(detect);
+  action("check").onclick=()=>run(()=>detect(true));
   action("server").onclick=()=>run(()=>finish("server",{endpoint:one("[name=endpoint]").value,model:one("[name=model]").value}));
   action("models").onclick=()=>run(async()=>{
     const list=await app.chat("models",{endpoint:one("[name=endpoint]").value});

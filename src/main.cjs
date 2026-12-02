@@ -1477,9 +1477,11 @@ async function start() {
       const s = store.getState();
       const lib = s.modelLibrary?.models || {};
       const local = [{ kind: "starter", id: "starter", label: "Built-in Qwen 2.5 0.5B" }].concat(Object.values(lib).map((m) => ({ kind: "library", id: m.id, label: m.label || m.name || m.id })));
-      const subs = await subscriptions.rpc("list", { refresh: !!input.refresh });
+      // Local choices never wait for optional CLI sign-in/model discovery.
+      const snapshot = input.snapshot ? await subscriptions.rpc("snapshot") : null;
+      const subs = snapshot ? snapshot.list : await subscriptions.rpc("list", { refresh: !!input.refresh });
       const hosted = Object.entries(PROVIDERS).map(([id, p]) => ({ id, label: p.label, hasKey: !!s.providerKeys?.[id] }));
-      return { current: { provider: s.settings.provider, model: s.settings.model || "", runtime: s.settings.runtime || null, effort: s.settings.effort || null }, local, subscriptions: subs, hosted, workRouting: workRouting.snapshot() };
+      return { current: { provider: s.settings.provider, model: s.settings.model || "", runtime: s.settings.runtime || null, effort: s.settings.effort || null }, local, subscriptions: subs, subscriptionsChecking: snapshot?.checking || false, hosted, workRouting: workRouting.snapshot() };
     }
     // Free marketplace sign-up from Settings: the new key is saved encrypted here and never sent to the page.
     if (action === "marketQuickstart") {

@@ -207,10 +207,22 @@ function createModelLibrary({
         resources && engineLayout(resources).gpu?.backend === "vulkan" ? engineLayout(resources).gpu.binary : undefined,
     }),
   catalog = CATALOG,
+  now = () => Date.now(),
 }) {
   const discovered = new Map(),
     statCache = new Map();
   let op;
+  let hardwareCache, hardwarePending;
+  // Setup and the library ask for the same GPU/RAM data together. Share that
+  // probe and briefly reuse it for display; loading a model still probes afresh.
+  async function displayHardware(refresh = false) {
+    if (hardwarePending) return hardwarePending;
+    if (!refresh && hardwareCache && now() - hardwareCache.at < 15000) return hardwareCache.value;
+    hardwarePending = Promise.resolve().then(hardware).then(value => {
+      hardwareCache = { at: now(), value }; return value;
+    }).finally(() => { hardwarePending = null; });
+    return hardwarePending;
+  }
   const state = () => getState().modelLibrary || {};
   const root = () => cleanDirectory(state().directory || defaultDirectory);
   const installed = () => state().models || {};
@@ -387,11 +399,11 @@ function createModelLibrary({
       await engine.unload();
       return { unloaded: true };
     }
-    if (action === "hardware") return hardware();
+    if (action === "hardware") return displayHardware(!!p.refresh);
     if (action === "recommend") {
       await fsp.mkdir(dir, { recursive: true });
       const disk = await fsp.statfs(dir);
-      const hw = await hardware();
+      const hw = await displayHardware(!!p.refresh);
       const availableDiskMiB = (disk.bavail * disk.bsize) / MiB;
       const details = recommendationDetails(
         hw,
