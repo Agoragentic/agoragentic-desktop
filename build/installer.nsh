@@ -39,6 +39,15 @@ Var AGA_DefaultDInstall
 
 ; Inserted just before the progress page: its header says this is an update.
 !macro customPageAfterChangeDir
+  !ifdef allowToChangeInstallationDirectory
+    !undef MUI_PAGE_CUSTOMFUNCTION_PRE
+    !define MUI_PAGE_CUSTOMFUNCTION_PRE AGA_InstFilesPre
+    Function AGA_InstFilesPre
+      ${IfNot} ${isUpdated}
+        Call instFilesPre
+      ${EndIf}
+    FunctionEnd
+  !endif
   !define MUI_PAGE_CUSTOMFUNCTION_SHOW AGA_InstFilesShow
   Function AGA_InstFilesShow
     ${if} ${isUpdated}
