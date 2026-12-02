@@ -126,3 +126,24 @@ test("idle unload rechecks a touch that arrives while slot inspection is pending
   assert.equal(await unloading, false);
   assert.equal(child.exitCode, null);
 });
+
+test("engine unload rechecks the authoritative foreground lease after slot inspection", async (t) => {
+  const root = fixture();
+  t.after(() => fs.rmSync(root, { recursive: true, force: true }));
+  let child, releaseSlots, activeCount = 0;
+  const slotsReady = new Promise((resolve) => { releaseSlots = resolve; });
+  const spawnImpl = () => { child = new EventEmitter(); child.stderr = new EventEmitter(); child.exitCode = null; child.signalCode = null; child.kill = () => { child.exitCode = 0; child.emit("exit", 0, "SIGTERM"); }; return child; };
+  const engine = createEngine(root, { platform: "linux", activeCount: () => activeCount, spawnImpl, fetchImpl: async (url) => {
+    if (url.endsWith("/v1/models")) return { ok: true, json: async () => ({ data: [{ id: "agoragentic-starter" }] }) };
+    await slotsReady;
+    return { ok: true, json: async () => [{ is_processing: false }] };
+  } });
+  await engine.connect();
+  await new Promise((resolve) => setTimeout(resolve, 5));
+  const unloading = engine.unloadIfIdle(1);
+  await new Promise((resolve) => setImmediate(resolve));
+  activeCount = 1;
+  releaseSlots();
+  assert.equal(await unloading, false);
+  assert.equal(child.exitCode, null);
+});

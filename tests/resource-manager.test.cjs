@@ -169,6 +169,17 @@ test("a pressure sweep uses a short idle threshold but still respects active wor
   assert.equal(unloads, 1);
 });
 
+test("a foreground lease keeps a model protected across an async tool wait", async () => {
+  let clock = 1000, leases = 1, unloads = 0;
+  const manager = createResourceManager({ now: () => clock, readSnapshot: async () => sample(clock) });
+  manager.registerResource("leased", { lastUsedAt: 0, activeCount: () => leases, unload: async () => { unloads++; return true; } });
+  await new Promise((resolve) => setTimeout(resolve, 5));
+  assert.deepEqual(await manager.unloadIdle(1), []);
+  leases = 0;
+  assert.deepEqual(await manager.unloadIdle(1), [{ id: "leased", unloaded: true }]);
+  assert.equal(unloads, 1);
+});
+
 test("fallback requires a measured fit and never overrides a user pin", async () => {
   let clock = 1000;
   const manager = createResourceManager({ now: () => clock, readSnapshot: async () => sample(clock, 8000, 7000), policy: { reserveMiB: 1000 } });

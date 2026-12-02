@@ -20,6 +20,7 @@ const {
 const fs = require("node:fs");
 const path = require("node:path");
 const os = require("node:os");
+const { randomUUID } = require("node:crypto");
 const platform = require("./platform.cjs");
 // Finder and the Dock start apps with a minimal PATH; add Homebrew and user tool folders on macOS.
 process.env.PATH = platform.extendedPath(process.env.PATH, process.platform, os.homedir());
@@ -109,6 +110,7 @@ let mainWindow, refitZoom = () => {}, power = { backgroundAllowed: () => true },
   engine,
   resourceManager,
   resourceTelemetry,
+  resourceLeases = { work: 0, talk: 0 },
   lab,
   autopilot,
   accounts,
@@ -225,7 +227,7 @@ async function start() {
   session.defaultSession.setPermissionCheckHandler((wc, permission, origin, details) =>
     trustedVoiceWindow(wc) && voice.permits(permission, details, origin));
   app.once("before-quit", voice.cancel);
-  engine = createEngine(modelDirectory);
+  engine = createEngine(modelDirectory, { activeCount: () => resourceLeases.work });
   async function pickPath(title, properties) {
     const selected = await dialog.showOpenDialog(mainWindow, {
       title,
@@ -249,7 +251,7 @@ async function start() {
   const connectLibrary = (id) => library.connect(id ? { id } : {});
   const workRouting = require("./work-routing.cjs").createWorkRouting(store);
   // Model lanes: a second engine keeps the small Talk model loaded beside the Work model.
-  const talkEngine = createEngine(modelDirectory);
+  const talkEngine = createEngine(modelDirectory, { activeCount: () => resourceLeases.talk });
   resourceTelemetry = createResourceTelemetry({
     platform: process.platform,
     arch: process.arch,
@@ -267,14 +269,34 @@ async function start() {
         void resourceManager.unloadIdle(1000).catch(() => {});
     },
   });
-  const touchResource = () => resourceManager.touchResource("work");
+  const touchResource = (id = "work") => resourceManager.touchResource(id);
+  function acquireResourceLease(kind) {
+    const id = kind + ":" + randomUUID();
+    const lease = resourceManager.begin(id, "foreground");
+    if (!lease.started) throw Error(lease.reason || "Local work is unavailable.");
+    resourceLeases[kind]++;
+    touchResource(kind);
+    let released = false;
+    return () => {
+      if (released) return;
+      released = true;
+      resourceLeases[kind]--;
+      resourceManager.end(id);
+      touchResource(kind);
+    };
+  }
+  async function withResourceLease(kind, work) {
+    const release = acquireResourceLease(kind);
+    try { return await work(); }
+    finally { release(); }
+  }
   resourceManager.registerResource("work", {
-    activeCount: () => 0,
-    unload: () => engine.unloadIfIdle?.(1),
+    activeCount: () => resourceLeases.work,
+    unload: () => store.getState().settings?.modelIdleMinutes === 0 ? false : engine.unloadIfIdle?.(1),
   });
   resourceManager.registerResource("talk", {
-    activeCount: () => 0,
-    unload: () => talkEngine.unloadIfIdle?.(1),
+    activeCount: () => resourceLeases.talk,
+    unload: () => store.getState().settings?.modelIdleMinutes === 0 ? false : talkEngine.unloadIfIdle?.(1),
   });
   void resourceTelemetry.refreshHardware(true);
   void resourceManager.refresh();
@@ -320,11 +342,14 @@ async function start() {
   {
     const idleSweep = () => {
       const mins = idleMinutes();
-      if (mins > 0) { engine.unloadIfIdle?.(mins * 60000); talkEngine.unloadIfIdle?.(mins * 60000); }
+      if (mins > 0) {
+        if (!resourceLeases.work) engine.unloadIfIdle?.(mins * 60000);
+        if (!resourceLeases.talk) talkEngine.unloadIfIdle?.(mins * 60000);
+      }
       setTimeout(sendModelState, 1500);
     };
     // Lock or sleep: unload now, unless something used the model in the last 30 seconds (it may be mid-reply).
-    const unloadSoon = () => { if (!power.smart()) return; engine.unloadIfIdle?.(30000); talkEngine.unloadIfIdle?.(30000); setTimeout(sendModelState, 1500); };
+    const unloadSoon = () => { if (!power.smart()) return; if (!resourceLeases.work) engine.unloadIfIdle?.(30000); if (!resourceLeases.talk) talkEngine.unloadIfIdle?.(30000); setTimeout(sendModelState, 1500); };
     powerMonitor.on("lock-screen", () => { screenLocked = true; unloadSoon(); });
     powerMonitor.on("unlock-screen", () => { screenLocked = false; });
     powerMonitor.on("suspend", unloadSoon);
@@ -350,7 +375,7 @@ async function start() {
       } catch (e) { usage.model({ provider, model: req.model, ms: Date.now() - t0, ok: false, error: e.message }); throw e; }
     };
   }
-  const lanes = require("./model-lanes.cjs").createModelLanes({ ...store, talkEngine, library, hardware: () => library("hardware"), touchResource: (id) => resourceManager.touchResource(id) });
+  const lanes = require("./model-lanes.cjs").createModelLanes({ ...store, talkEngine, library, hardware: () => library("hardware"), touchResource: (id) => resourceManager.touchResource(id), withResourceLease });
   app.once("before-quit", () => talkEngine.stop());
   const localConfig = async (settings) => {
     touchResource();
@@ -381,28 +406,35 @@ async function start() {
       );
     const route = forAgent ? workRouting.select({ kind: "agent", current: settings, explicitModel: !!override }) : null;
     if (route?.model) settings = { ...settings, ...route.model };
-    const config = settings.provider === "library" ? await connectLibrary(settings.model || store.getState().modelLibrary?.selected) : await localConfig(settings);
+    let config = settings.provider === "library" ? await connectLibrary(settings.model || store.getState().modelLibrary?.selected) : await localConfig(settings);
+    const refreshConfig = async () => {
+      config = settings.provider === "library" ? await connectLibrary(settings.model || store.getState().modelLibrary?.selected) : await localConfig(settings);
+      return config;
+    };
     const prime=forAgent && (store.getState().agentRuntime || "prime")==="prime";
     return {
       model: config.model,runtime:prime ? "Prime Agent" : "Local chat", modelChoice: { ...settings }, modelRouting: route,
-      present: (messages, signal, schema) => localPresentation(config, messages, signal, schema, fetch),
+      async present(messages, signal, schema) {
+        return withResourceLease("work", async () =>
+          localPresentation(await refreshConfig(), messages, signal, schema, fetch));
+      },
       async complete(messages, signal) {
-        touchResource();
-        try {
+        return withResourceLease("work", async () => {
+        const activeConfig = await refreshConfig();
         if (prime) {
-          return (await runPrimeTurn({...config,messages,signal})).text;
+          return (await runPrimeTurn({...activeConfig,messages,signal})).text;
         }
         const headers = { "Content-Type": "application/json" };
-        if (config.token) headers.Authorization = "Bearer " + config.token;
+        if (activeConfig.token) headers.Authorization = "Bearer " + activeConfig.token;
         const data = await query(
-          config.endpoint,
+          activeConfig.endpoint,
           "/chat/completions",
           {
             method: "POST",
             headers,
             signal: AbortSignal.any([signal, AbortSignal.timeout(90000)]),
             body: JSON.stringify({
-              model: config.model,
+              model: activeConfig.model,
               messages,
               max_tokens: 320,
               temperature: 0,
@@ -415,9 +447,9 @@ async function start() {
           90000,
           fetch,
         );
-        usage.model({ provider: settings.provider === "server" ? "server" : "local", model: config.model, inTokens: data.usage?.prompt_tokens, outTokens: data.usage?.completion_tokens });
+        usage.model({ provider: settings.provider === "server" ? "server" : "local", model: activeConfig.model, inTokens: data.usage?.prompt_tokens, outTokens: data.usage?.completion_tokens });
         return data.choices?.[0]?.message?.content?.trim() || "";
-        } finally { touchResource(); }
+        });
       },
     };
   }
@@ -447,6 +479,7 @@ async function start() {
     const runner = { ...base, lastTools: [], commitProgress(state) {
       if(runner.lastPrimeRunId)require("./prime-persistence.cjs").commitRoomRun(state,runner.lastPrimeRunId);
     }, async complete(messages, signal) {
+      return withResourceLease("work", async () => {
       const config = choice.provider === "library" ? await connectLibrary(choice.model) : await localConfig(choice);
       const turn = await require("./prime-persistence.cjs").runRoomPrime({store,run:runPrimeTurn,
         notifyActivity:notifyConversation,
@@ -457,6 +490,7 @@ async function start() {
       runner.lastPrimeProgress=turn.progress;
       runner.lastToolReceipts=turn.receipts;
       return turn.text;
+      });
     } };
     return runner;
   }
@@ -623,6 +657,7 @@ async function start() {
   }
   const guides=require("./skill-library.cjs").createSkillLibrary({...store,runner:()=>runnerForKind("background")});
   const chat = createChat({
+    acquireResourceLease,
     onActivity:notifyConversation,
     lanes, workRouting, subscriptions, usage, ownerMemory, guides,
     backupRunner:async()=>{const b=store.getState().workModels?.backup;return b && ["starter","library"].includes(b.provider)?runnerFor(null,b):null;},
@@ -705,6 +740,7 @@ async function start() {
       return true;
     }
     if (action === "verify") {
+      return withResourceLease("work", async () => {
       verified = null;
       if (!["starter", "server", "library"].includes(input.provider))
         throw new Error("Choose a local model to verify.");
@@ -764,6 +800,7 @@ async function start() {
         loadMs: config.loadMs,
         replyMs: Date.now() - askedAt,
       };
+      });
     }
     if (
       action === "finish" &&

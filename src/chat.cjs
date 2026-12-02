@@ -108,7 +108,7 @@ function createChat({
   agentContext,
   agentCommand,
   confirmTransfer = async () => false,
-  fetchImpl = fetch, lanes = null, workRouting = null, subscriptions = null, agentModel = null, usage = null, backupRunner = null, ownerMemory = null, guides = null, onActivity = null }) {
+  fetchImpl = fetch, lanes = null, workRouting = null, subscriptions = null, agentModel = null, usage = null, backupRunner = null, ownerMemory = null, guides = null, onActivity = null, acquireResourceLease = null }) {
   const busy = new Set();
   updateState((state) => {
     primePersistence.recoverJournal(state);
@@ -269,6 +269,7 @@ function createChat({
     }
     busy.add(input.id);
     updateState((next) => { const c = next.conversations?.find((x) => x.id === input.id); if (c) c.inFlight = { text: message, ...(modelRouting?.automatic ? { modelRouting } : {}), at: new Date().toISOString(), ...(input.scheduled ? { scheduled: true } : {}) }; });
+    let releaseResourceLease = null;
     try {
       const local = state.settings.provider === "starter";
       const hosted = !["starter", "server", "library"].includes(
@@ -277,6 +278,11 @@ function createChat({
       const desktop=state.settings.provider==="desktop-inference";
       const subscription=state.settings.provider==="subscription";
       const destination=desktop?inferenceIdentity(state):subscription?"subscription:"+state.settings.runtime:state.settings.provider;
+      // Hold the authoritative foreground lease across the entire local turn,
+      // including memory/profile/tool preparation before model loading. The
+      // engine also re-checks this lease after its async /slots inspection.
+      if (acquireResourceLease && (local || state.settings.provider === "library"))
+        releaseResourceLease = await acquireResourceLease("work");
       const memoryReply = agentCommand && conversation.agentId && !input.sourceRef ? agentCommand(conversation, message) : null;
       if (memoryReply) return updateState((next) => {
         const dest = find(next, input.id); dest.updated = new Date().toISOString();
@@ -515,6 +521,7 @@ function createChat({
         return dest;
       });
     } finally {
+      releaseResourceLease?.();
       busy.delete(input.id);
       updateState((next) => { const c = next.conversations?.find((x) => x.id === input.id); if (c) delete c.inFlight; });
     }

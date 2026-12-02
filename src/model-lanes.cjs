@@ -47,7 +47,7 @@ function parseRoute(raw) {
   } catch { return null; }
 }
 
-function createModelLanes({ getState, updateState, talkEngine, library, hardware = async () => ({}), fetchImpl = globalThis.fetch, now = () => Date.now(), touchResource = () => {} }) {
+function createModelLanes({ getState, updateState, talkEngine, library, hardware = async () => ({}), fetchImpl = globalThis.fetch, now = () => Date.now(), touchResource = () => {}, withResourceLease = async (_kind, work) => work() }) {
   const read = () => getState().modelLanes || {};
   const write = (fn) => updateState((s) => { s.modelLanes ??= {}; fn(s.modelLanes); });
   const enabled = () => !!read().enabled && !!read().talk;
@@ -70,6 +70,7 @@ function createModelLanes({ getState, updateState, talkEngine, library, hardware
   }
 
   async function complete(messages, { maxTokens = 400, temperature = 0.4, timeoutMs = 60000, json = false } = {}) {
+    return withResourceLease("talk", async () => {
     const c = await connectTalk();
     const headers = { "Content-Type": "application/json" };
     if (c.token) headers.Authorization = "Bearer " + c.token;
@@ -79,6 +80,7 @@ function createModelLanes({ getState, updateState, talkEngine, library, hardware
     if (!r.ok) throw Error("Talk model HTTP " + r.status);
     const j = await r.json();
     return { text: String(j.choices?.[0]?.message?.content || "").replace(/<think>[\s\S]*?<\/think>/g, "").trim(), model: c.model };
+    });
   }
 
   // How sure the Talk model must be to keep a message: more cautious after "Go deeper" corrections.

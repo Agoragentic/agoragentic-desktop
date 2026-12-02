@@ -18,7 +18,7 @@ function freePort() {
   });
 }
 
-function createEngine(resources, { platform = process.platform, arch = process.arch, spawnImpl = spawn, fetchImpl = fetch } = {}) {
+function createEngine(resources, { platform = process.platform, arch = process.arch, spawnImpl = spawn, fetchImpl = fetch, activeCount = () => 0 } = {}) {
   let pending,
     child,
     closing = false;
@@ -189,11 +189,12 @@ function createEngine(resources, { platform = process.platform, arch = process.a
       const expectedConnected = connected;
       const result = queue.then(async () => {
         if (expectedGeneration !== generation || child !== expectedChild || connected !== expectedConnected || !connected) return false;
+        if (activeCount() !== 0) return false;
         // If the server cannot report slot state, defer to the next sweep.
         if (await requestActive(connected) !== false) return false;
         // The request above yields to inference and reconnects. Re-check all
         // ownership and freshness guards before killing the child.
-        if (expectedGeneration !== generation || child !== expectedChild || connected !== expectedConnected || !connected || Date.now() - lastUsed < ms) return false;
+        if (activeCount() !== 0 || expectedGeneration !== generation || child !== expectedChild || connected !== expectedConnected || !connected || Date.now() - lastUsed < ms) return false;
         activeKey = undefined; pending = undefined; connected = undefined;
         generation++;
         await unloadChild();
