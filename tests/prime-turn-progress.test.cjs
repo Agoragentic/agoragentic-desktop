@@ -47,6 +47,27 @@ test("untrusted custom readOnly annotations never authorize read recovery",async
   await assert.rejects(turn({...base,assistantTools:{catalog:()=>[]},agentTools:{builtin:[],extra:[{wire:"custom",readOnly:true,annotations:{readOnlyHint:true},execute:()=>"same"}]}}),/repeated unverified/);
 });
 
+test("host browser read-open-read sequence is accepted while same-page duplicate effects replay once",async()=>{
+  const packets=[];let executions=0;
+  const extra=[{wire:"browser_read",host:"desktop-browser",trustedReadOnly:true,identity:()=>({page:"one",pageEpoch:1}),execute:()=>({page:"one"})},
+    {wire:"browser_open",host:"desktop-browser",trustedReadOnly:true,identity:args=>({page:"one",pageEpoch:1,target:args.url}),execute:()=>({page:"two"})},
+    {wire:"browser_click",host:"desktop-browser",trustedReadOnly:false,identity:()=>({page:"two",pageEpoch:2,elementId:"1"}),execute:()=>{executions++;return "clicked";}}];
+  const turn=createPrimeTurn(".",{spawn:runner([
+    call("read-1","browser_read"),call("open-1","browser_open"),{...call("read-2","browser_read"),arguments:{}},
+    call("click-1","browser_click"),call("click-1","browser_click"),{kind:"assistant",text:"done"}],packets)});
+  const result=await turn({...base,assistantTools:{catalog:()=>[]},agentTools:{builtin:[],extra}});
+  assert.equal(result.text,"done");
+  assert.equal(executions,1);
+  assert.equal(packets.filter(packet=>packet.result==="clicked").length,2);
+});
+
+test("host browser identity change rejects a reused call id across pages",async()=>{
+  let page=0;
+  const extra=[{wire:"browser_click",host:"desktop-browser",trustedReadOnly:false,identity:()=>({page:++page,elementId:"1"}),execute:()=>"clicked"}];
+  const turn=createPrimeTurn(".",{spawn:runner([call("same","browser_click"),call("same","browser_click")])});
+  await assert.rejects(turn({...base,assistantTools:{catalog:()=>[]},agentTools:{builtin:[],extra}}),/reused for a different request/);
+});
+
 test("terminal unknown receipt is saved after pending asynchronous progress before rejection",async()=>{
   const saved=[];let toolCalls=0;
   const turn=createPrimeAgent({requestTimeoutSeconds:1,spawn:runner([call("a")])});
@@ -185,6 +206,8 @@ test("canonical operation identity ignores object key ordering",async()=>{
   const turn=createPrimeAgent({spawn:runner([{...call("a","write"),arguments:{a:1,b:2}},{...call("b","write"),arguments:{b:2,a:1}}])});
   await assert.rejects(turn({...base,tools:[{name:"write"}],reserveTool:request=>{ids.push(request.identity);if(ids.length>1)throw Error("held");},execute:()=>"saved"}),/held/);
   assert.equal(ids.length,2);assert.equal(ids[0],ids[1]);
+  const legacy=require("node:crypto").createHash("sha256").update(JSON.stringify(["write",{a:1,b:2}])).digest("hex");
+  assert.equal(ids[0],legacy);
   await assert.rejects(createPrimeAgent({spawn:()=>{throw Error("must not spawn");}})({...base,tools:[{name:"same"},{name:"same"}]}),/Duplicate Prime tool/);
 });
 
@@ -195,4 +218,38 @@ test("hosted inference interrupted by restart has no Prime receipt",async t=>{
   createChat({...openStore(dir)});
   const chat=openStore(dir).getState().conversations[0];
   assert.equal(chat.messages.length,0);assert.match(chat.lastFailure.error,/restarted/);
+});
+
+test("a later room member failure exposes prior completed receipts immediately",async t=>{
+  const dir=fs.mkdtempSync(path.join(os.tmpdir(),"prime-room-later-failure-"));
+  t.after(()=>fs.rmSync(dir,{recursive:true,force:true,maxRetries:8,retryDelay:100}));
+  const store=openStore(dir);let writes=0;
+  store.updateState(state=>{
+    state.workspace={agents:[{id:"a",name:"Mira"},{id:"b",name:"Orbit"}]};
+    state.roomLibrary={rooms:[{id:"r",name:"Room",memberAgentIds:["a","b"]}],pages:[]};
+    state.conversations=[{id:"room",roomId:"r",messages:[]}];
+  });
+  const run=createPrimeTurn(".",{spawn:runner([call("write","write"),{kind:"assistant",text:"Saved once."}])});
+  const turns=createRoomTurns({...store,runner:async(_signal,agent,opts)=>{
+    if(!opts?.tools)return {complete:async()=>"No presentation"};
+    if(agent.id==="b")return {complete:async()=>{throw Error("second member failed");}};
+    return {complete:async()=>{
+      const turn=await persistence.runRoomPrime({store,run,conversationId:"room",agentId:"a",input:{...base,assistantTools:{catalog:()=>[]},agentTools:{builtin:[],extra:[{wire:"write",execute:()=>{writes++;return "done";}}]}}});
+      return turn.text;
+    }};
+  }});
+  await assert.rejects(turns.send("room","Save once"),/second member/);
+  const state=store.getState(),held=Object.values(state.primeToolJournal)[0];
+  assert.equal(writes,1);assert.equal(held.state,"completed");
+  const message=state.conversations[0].messages.find(m=>m.kind==="prime-room-receipt");
+  assert.match(message.content,/Saved once/);
+  assert.equal(message.toolReceipts[0].identity,held.identity);
+  // Restart preserves the immediately published receipt without posting it twice.
+  createChat({...openStore(dir)});
+  const restarted=openStore(dir);
+  assert.equal(restarted.getState().conversations[0].messages.filter(m=>m.kind==="prime-room-receipt").length,1);
+  assert.equal(Object.values(restarted.getState().primeToolJournal)[0].state,"completed");
+  restarted.updateState(next=>persistence.acknowledgeOutcome(next,next.conversations[0],{identity:held.identity,callId:held.callId,outcome:"completed"}));
+  assert.equal(Object.keys(restarted.getState().primeToolJournal).length,0);
+  assert.equal(writes,1);
 });

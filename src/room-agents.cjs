@@ -325,6 +325,7 @@ function createRoomTurns({getState,updateState,runner,resolveAttachments,notify=
       return done;
     } catch(error) {
       const current=roomGoalState(getState()).find(x=>x.id===goalId);
+      if(current?.conversationId)updateState(state=>require("./prime-persistence.cjs").publishHeldRoomReceipts(state,current.conversationId));
       if(current && !["completed","stopped"].includes(current.status))
         saveGoal(goalId,(g,state)=>finishWithoutResult(state,g,error.name==="AbortError"?"interrupted":"failed",error.message));
       return roomGoalState(getState()).find(x=>x.id===goalId);
@@ -475,6 +476,9 @@ const goal=updateState(state=>{const goals=roomGoalState(state), row={id:"roomgo
         for(const completed of completedRunners)completed.commitProgress?.(state);
         return chat;
       });
+    } catch(error) {
+      updateState(state=>require("./prime-persistence.cjs").publishHeldRoomReceipts(state,id));
+      throw error;
     } finally {working.delete(id);notify(id);}
   }
   return {send,active,activity,startGoal,resumeGoal,stopGoal,runGoal,snapshot:()=>roomGoalState(getState())};

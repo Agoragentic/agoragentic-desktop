@@ -106,6 +106,7 @@ function createAgentBrowser({
       held: new Map(),
       control: "agent",
       controlEpoch: 0,
+      pageEpoch: 0,
     };
     contexts.set(key, c);
     win.webContents.setWindowOpenHandler(({ url }) => {
@@ -116,11 +117,16 @@ function createAgentBrowser({
       if (!/^https?:/i.test(url)) e.preventDefault();
     });
     const changed = () => notify();
+    const navigated = () => {
+      c.pageEpoch++;
+      c.lastSnapshot = null;
+      notify();
+    };
     win.webContents.on("did-navigate", (_e, url) => {
       if (c.visited.at(-1) !== url) c.visited = [...c.visited, url].slice(-30);
     });
-    win.webContents.on("did-navigate", changed);
-    win.webContents.on("did-navigate-in-page", changed);
+    win.webContents.on("did-navigate", navigated);
+    win.webContents.on("did-navigate-in-page", navigated);
     win.webContents.on("page-title-updated", changed);
     win.on("closed", () => {
       contexts.delete(key);
@@ -129,6 +135,31 @@ function createAgentBrowser({
     return c;
   }
   const ensureFor = (who) => ensure(who || "default");
+  const requireSnapshot = (c, expected = c.lastSnapshot) => {
+    if (!expected || c.lastSnapshot !== expected || c.snapshotPageEpoch !== c.pageEpoch ||
+        c.win.webContents.getURL() !== expected.url)
+      throw Error("The browser page changed. Read the page again before acting.");
+    return expected;
+  };
+  const browserIdentity = (who, tool, args = {}) => {
+    const c = ensureFor(who);
+    const page = c.win.webContents.getURL() || "";
+    const context = { page };
+    if (tool === "browser_open") return { ...context, target: clean(args.url, 2048) };
+    if (tool === "browser_click" || tool === "browser_type") {
+      requireSnapshot(c);
+      const id = String(args.id ?? "");
+      const element = c.lastSnapshot?.elements.find((item) => item.id === id);
+      return {
+        ...context,
+        elementId: id,
+        elementLabel: element?.label || "",
+        elementKind: element?.kind || "",
+        elementHref: element?.href || null,
+      };
+    }
+    return context;
+  };
   const canAgentAct = (c, epoch = c.controlEpoch) => {
     if (c.control === "user")
       throw Error(
@@ -167,11 +198,15 @@ function createAgentBrowser({
   }
   async function snapshot(c, epoch = c.controlEpoch) {
     canAgentAct(c, epoch);
+    const pageEpoch = c.pageEpoch;
     const s = await c.win.webContents.executeJavaScriptInIsolatedWorld(999, [
       { code: SNAPSHOT },
     ]);
     canAgentAct(c, epoch);
+    if (pageEpoch !== c.pageEpoch || s.url !== c.win.webContents.getURL())
+      throw Error("The browser page changed while reading. Read the page again.");
     c.lastSnapshot = s;
+    c.snapshotPageEpoch = pageEpoch;
     return s;
   }
   const view = (s) => ({
@@ -212,6 +247,7 @@ function createAgentBrowser({
     return view(await snapshot(c, epoch));
   }
   const element = (c, id) => {
+    requireSnapshot(c);
     const el = c.lastSnapshot?.elements.find((e) => e.id === String(id));
     if (!el)
       throw Error("Read the page first, then use an element number from it.");
@@ -285,7 +321,9 @@ function createAgentBrowser({
   async function click(id, who) {
     const c = ensureFor(who);
     const el = element(c, id);
+    const expected = c.lastSnapshot;
     const run = async () => {
+      requireSnapshot(c, expected);
       const epoch = c.controlEpoch;
       const ok = await act(
         c,
@@ -316,7 +354,8 @@ function createAgentBrowser({
       run,
     });
   }
-  async function fill(c, id, text, submit) {
+  async function fill(c, id, text, submit, expected = c.lastSnapshot) {
+    requireSnapshot(c, expected);
     const epoch = c.controlEpoch;
     const ok = await act(
       c,
@@ -346,6 +385,7 @@ function createAgentBrowser({
   async function type(id, text, submit, who) {
     const c = ensureFor(who);
     const el = element(c, id);
+    const expected = c.lastSnapshot;
     if (el.kind !== "field" && el.kind !== "select")
       throw Error("That element isn't a text field.");
     if (el.sensitive)
@@ -353,7 +393,7 @@ function createAgentBrowser({
         "That's a password, card or code field. Ask the user to fill it in the Agent browser window themselves.",
       );
     text = String(text ?? "").slice(0, 2000);
-    const run = () => fill(c, id, text, submit);
+    const run = () => fill(c, id, text, submit, expected);
     if (
       !submit ||
       /search|query|find|^q$/i.test(el.label + " " + (el.type || ""))
@@ -404,6 +444,9 @@ function createAgentBrowser({
           properties: { url: { type: "string" } },
           required: ["url"],
         },
+        host: "desktop-browser",
+        trustedReadOnly: true,
+        identity: (a) => browserIdentity(who, "browser_open", a),
         execute: (a) => open(a.url, who),
       },
       {
@@ -411,6 +454,9 @@ function createAgentBrowser({
         label: "Browser · read",
         description: "Read the current page in this agent's private browser.",
         parameters: { type: "object", properties: {} },
+        host: "desktop-browser",
+        trustedReadOnly: true,
+        identity: (a) => browserIdentity(who, "browser_read", a),
         execute: async () => {
           const c = ensureFor(who);
           return view(await snapshot(c));
@@ -426,6 +472,9 @@ function createAgentBrowser({
           properties: { id: { type: "string" } },
           required: ["id"],
         },
+        host: "desktop-browser",
+        trustedReadOnly: false,
+        identity: (a) => browserIdentity(who, "browser_click", a),
         execute: (a) => click(a.id, who),
       },
       {
@@ -442,6 +491,9 @@ function createAgentBrowser({
           },
           required: ["id", "text"],
         },
+        host: "desktop-browser",
+        trustedReadOnly: false,
+        identity: (a) => browserIdentity(who, "browser_type", a),
         execute: (a) => type(a.id, a.text, a.submit === true, who),
       },
       {
@@ -450,6 +502,9 @@ function createAgentBrowser({
         description:
           "Fill the saved login for this exact site in this agent's private browser.",
         parameters: { type: "object", properties: {} },
+        host: "desktop-browser",
+        trustedReadOnly: false,
+        identity: (a) => browserIdentity(who, "browser_sign_in", a),
         execute: async () => {
           const c = ensureFor(who);
           return guarded(c, {
@@ -466,6 +521,9 @@ function createAgentBrowser({
         label: "Browser · back",
         description: "Go back one page in this agent's private browser.",
         parameters: { type: "object", properties: {} },
+        host: "desktop-browser",
+        trustedReadOnly: false,
+        identity: (a) => browserIdentity(who, "browser_back", a),
         execute: async () => {
           const c = ensureFor(who);
           canAgentAct(c);
@@ -488,7 +546,7 @@ function createAgentBrowser({
     if (
       tool === "sign_in"
         ? c.win.webContents.getURL() !== args.page
-        : !c.lastSnapshot || c.lastSnapshot.url !== args.page
+        : !c.lastSnapshot || c.lastSnapshot.url !== args.page || c.win.webContents.getURL() !== args.page
     )
       throw Error(
         "The browser has moved on from that page. Ask the agent to try again.",

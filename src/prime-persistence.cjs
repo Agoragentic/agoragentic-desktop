@@ -65,6 +65,18 @@ async function runRoomPrime({store,run,conversationId,agentId,agentName,input}) 
 
 function commitRoomRun(state,runId){commitRun(state,runId);if(state.primeRoomRuns)delete state.primeRoomRuns[runId];}
 
+function publishHeldRoomReceipts(state,conversationId){
+  const chat=state.conversations.find(c=>c.id===conversationId);if(!chat)return;
+  for(const run of Object.values(state.primeRoomRuns||{})){
+    if(run.conversationId!==conversationId||run.posted||!run.progress)continue;
+    const at=new Date().toISOString();
+    chat.messages.push({role:"assistant",kind:"prime-room-receipt",agentId:run.agentId,agentName:run.agentName,created:at,
+      content:run.result?`Saved before the room stopped:\n\n${run.result}`:"The room stopped with held tool outcomes. Review these receipts before retrying.",
+      primeProgress:run.progress,toolReceipts:(run.progress.receipts||[]).map(row=>({name:row.name,status:row.state,identity:row.identity,callId:row.id}))});
+    chat.updated=at;run.posted=true;
+  }
+}
+
 function acknowledgeOutcome(state,chat,{identity,callId,outcome}){
   if(!["completed","not-applied"].includes(outcome))throw Error("Confirm the outcome after checking the affected source.");
   const row=state.primeToolJournal?.[identity];
@@ -79,4 +91,4 @@ function acknowledgeOutcome(state,chat,{identity,callId,outcome}){
     primeOutcome:{identity,callId,outcome,confirmedBy:"user",at}});
   return chat;
 }
-module.exports={reserveTool,saveProgress,commitRun,recoverJournal,runRoomPrime,commitRoomRun,acknowledgeOutcome};
+module.exports={reserveTool,saveProgress,commitRun,recoverJournal,runRoomPrime,commitRoomRun,publishHeldRoomReceipts,acknowledgeOutcome};

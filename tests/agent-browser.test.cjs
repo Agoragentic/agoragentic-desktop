@@ -12,6 +12,7 @@ const {
 class FakeWindow extends EventEmitter {
   constructor(options) {
     super();
+    FakeWindow.last = this;
     this.options = options;
     this.visible = Boolean(options.show);
     this.destroyed = false;
@@ -25,7 +26,12 @@ class FakeWindow extends EventEmitter {
     this.webContents.executeJavaScriptInIsolatedWorld = async () => {
       if (FakeWindow.delay)
         await new Promise((resolve) => setTimeout(resolve, FakeWindow.delay));
-      return { url: this.url, title: "Fixture", text: "fixture", elements: [] };
+      return {
+        url: this.url,
+        title: "Fixture",
+        text: "fixture",
+        elements: [{ id: "1", kind: "link", label: this.url, href: this.url + "/next" }],
+      };
     };
   }
   async loadURL(url) {
@@ -55,7 +61,7 @@ class FakeWindow extends EventEmitter {
     this.close();
   }
 }
-function harness() {
+function harness(options = {}) {
   const partitions = [];
   const session = {
     fromPartition(partition) {
@@ -72,6 +78,7 @@ function harness() {
     trustCheck: async () => null,
     queueApproval: () => "approval",
     onChange: () => {},
+    ...options,
   });
   return { app, partitions };
 }
@@ -129,4 +136,65 @@ test("takeover fences an in-flight page read instead of allowing a late result",
   await h.app.rpc("takeover", { agentId: "orbit" });
   await assert.rejects(opening, /control changed|taken over/);
   FakeWindow.delay = 0;
+});
+
+test("browser identities bind reads and page-local element ids to host navigation context", async () => {
+  const h = harness();
+  const who = { agentId: "orbit", agentName: "Orbit", conversationId: "c1" };
+  const tools = Object.fromEntries(h.app.tools(who).map((tool) => [tool.wire, tool]));
+  await tools.browser_open.execute({ url: "https://one.test" });
+  const firstRead = tools.browser_read.identity({});
+  const firstClick = tools.browser_click.identity({ id: "1" });
+  assert.equal(tools.browser_read.trustedReadOnly, true);
+  await tools.browser_open.execute({ url: "https://two.test" });
+  const secondRead = tools.browser_read.identity({});
+  const secondClick = tools.browser_click.identity({ id: "1" });
+  assert.notDeepEqual(firstRead, secondRead);
+  assert.notDeepEqual(firstClick, secondClick);
+  assert.equal(firstClick.elementId, secondClick.elementId);
+  assert.notEqual(firstClick.page, secondClick.page);
+  assert.equal(tools.browser_click.trustedReadOnly, false);
+});
+
+test("spontaneous navigation invalidates element ids until a fresh read", async () => {
+  const h = harness();
+  const tools = Object.fromEntries(h.app.tools({ agentId: "orbit" }).map(t => [t.wire, t]));
+  await tools.browser_open.execute({ url: "https://one.test" });
+  await FakeWindow.last.loadURL("https://two.test");
+  assert.throws(() => tools.browser_click.identity({ id: "1" }), /Read the page again/);
+  await assert.rejects(tools.browser_click.execute({ id: "1" }), /Read the page again/);
+  await tools.browser_read.execute({});
+  assert.equal(tools.browser_click.identity({ id: "1" }).page, "https://two.test");
+});
+
+test("navigation during a page read cannot publish a stale snapshot", async () => {
+  const h = harness();
+  const tools = Object.fromEntries(h.app.tools({ agentId: "orbit" }).map(t => [t.wire, t]));
+  await tools.browser_open.execute({ url: "https://one.test" });
+  FakeWindow.delay = 30;
+  try {
+    const reading = tools.browser_read.execute({});
+    await new Promise(resolve => setTimeout(resolve, 5));
+    await FakeWindow.last.loadURL("https://two.test");
+    await assert.rejects(reading, /page changed while reading/);
+    assert.throws(() => tools.browser_click.identity({ id: "1" }), /Read the page again/);
+  } finally { FakeWindow.delay = 0; }
+});
+
+test("a trust-check delay cannot apply a click to a newly navigated page", async () => {
+  const h = harness({ trustCheck: async () => {
+    await FakeWindow.last.loadURL("https://two.test");
+    return { decision: "allow", quote: "Send it" };
+  } });
+  const tools = Object.fromEntries(h.app.tools({ agentId: "orbit" }).map(t => [t.wire, t]));
+  await tools.browser_open.execute({ url: "https://one.test" });
+  const win = FakeWindow.last;
+  let effects = 0;
+  win.webContents.executeJavaScriptInIsolatedWorld = async (_world, scripts) => {
+    if (scripts[0].code.includes(".click()")) { effects++; return true; }
+    return { url: win.url, title: "Fixture", text: "fixture", elements: [{ id: "1", kind: "button", label: "Send", submits: true }] };
+  };
+  await tools.browser_read.execute({});
+  await assert.rejects(tools.browser_click.execute({ id: "1" }), /Read the page again/);
+  assert.equal(effects, 0);
 });

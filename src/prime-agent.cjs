@@ -74,7 +74,9 @@ function createPrimeAgent({resources,spawn=defaultSpawn,requestTimeoutSeconds=12
         if(event.kind!=="tool_call"||finalAnswer||!names.has(event.name)||!input.execute)throw Error("Unapproved Prime tool request.");
         if(progress.snapshot().receipts.some(row=>row.state==="unknown"))throw Error("Prime stopped because a tool effect is unknown.");
         if(typeof event.call_id!=="string"||!event.call_id||event.call_id.length>256)throw Error("Invalid tool receipt identifier.");
-        const identity=digest([event.name,event.arguments]);
+        const modelIdentity=digest([event.name,event.arguments]);
+        const hostIdentity=await input.toolIdentity?.(event.name,event.arguments);
+        const identity=hostIdentity==null?modelIdentity:digest([modelIdentity,hostIdentity]);
         const prior=receipts.get(event.call_id);
         if(prior){
           if(prior.identity!==identity)throw Error("A tool receipt identifier was reused for a different request.");

@@ -114,7 +114,7 @@ function createChat({
     for (const [id,run] of Object.entries(state.primeRoomRuns || {})) {
       if (run.status === "failed") continue;
       const chat=state.conversations.find(c=>c.id===run.conversationId);
-      if (chat && run.progress) {
+      if (chat && run.progress && !run.posted) {
         const progress={...run.progress,status:"aborted",receipts:(run.progress.receipts||[]).map(row=>row.state==="requested"?{...row,state:"unknown"}:row)};
         recordPrimeFailure(chat,"Desktop restarted before the room agent completed.",progress);
       }

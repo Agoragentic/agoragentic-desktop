@@ -21,7 +21,6 @@ function createPrimeTurn(resources, runnerOptions = {}) {
       ? {role:"user",content:m.content}
       : {role:"assistant",content:[{type:"text",text:m.content}],model,stopReason:"stop",usage:{}});
     const allowed=agentTools?new Set(agentTools.builtin||[]):null;
-    const explicitReadOnly=agentTools?new Set(agentTools.readOnly||[]):new Set();
     const descriptors = assistantTools ? assistantTools.catalog().filter(t=>Object.hasOwn(supported,t.name)&&(!allowed||allowed.has(t.name))).map(t=>({
       name:t.name.replaceAll(".","_"),description:t.description,
       parameters:{type:"object",properties:supported[t.name],additionalProperties:false},
@@ -34,13 +33,19 @@ function createPrimeTurn(resources, runnerOptions = {}) {
         isReadOnly: wire => {
           const name=Object.keys(supported).find(n=>n.replaceAll(".","_")===wire);
           const custom=extra.find(t=>t.wire===wire);
-          return Boolean((name&&READ_ONLY.has(name))||(custom&&explicitReadOnly.has(wire)));
+          return Boolean((name&&READ_ONLY.has(name))||(custom?.host === "desktop-browser"&&custom.trustedReadOnly===true));
         },
         validateReadCheckpoint: (event, result, ledgerRow, checkpoint) => {
           const name=Object.keys(supported).find(n=>n.replaceAll(".","_")===event.name);
           const custom=extra.find(t=>t.wire===event.name);
-          return ledgerRow?.state==="completed"&&ledgerRow?.name===event.name&&ledgerRow?.identity===checkpoint?.identity&&ledgerRow?.resultDigest===checkpoint?.resultDigest&&/^[a-f0-9]{64}$/.test(checkpoint?.resultDigest||"")&&Boolean((name&&READ_ONLY.has(name))||(custom&&explicitReadOnly.has(event.name)))&&!["unknown","failed"].includes(result?.effectStatus);
+          return ledgerRow?.state==="completed"&&ledgerRow?.name===event.name&&ledgerRow?.identity===checkpoint?.identity&&ledgerRow?.resultDigest===checkpoint?.resultDigest&&/^[a-f0-9]{64}$/.test(checkpoint?.resultDigest||"")&&Boolean((name&&READ_ONLY.has(name))||(custom?.host === "desktop-browser"&&custom.trustedReadOnly===true))&&!["unknown","failed"].includes(result?.effectStatus);
         },
+      },
+      toolIdentity: (wire,args) => {
+        const custom=extra.find(t=>t.wire===wire);
+        return custom?.host === "desktop-browser" && typeof custom.identity === "function"
+          ? custom.identity(args&&typeof args==="object"?args:{})
+          : null;
       },
       execute:async(wire,args,toolSignal)=>{
         const custom=extra.find(t=>t.wire===wire);
