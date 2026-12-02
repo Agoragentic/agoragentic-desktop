@@ -472,7 +472,7 @@ const goal=updateState(state=>{const goals=roomGoalState(state), row={id:"roomgo
           {role:"user",content:JSON.stringify({room:first.room.name,participants:selectedMembers.map(a=>a.name),documents:first.pages.map(p=>({title:p.title,body:p.body.slice(0,600)})),history,request:message+attachmentPrompt+sourcePrompt,earlierReplies:replies.map(r=>({name:r.agentName,text:r.content.slice(0,850)}))})}
         ];
         if(peer && !proposal)messages[0].content+=' If a separate peer review or planning step would help, you may propose one for user approval. At the end of your normal reply add one line AGORAGENTIC_DELEGATE followed by a JSON object with operation (review, plan, or summarize) and excerpt (an exact nonempty excerpt from the current user request only). The peer has no account tools.';
-        const agentRunner=await runner(signal,agent,{tools:true,conversationId:id});
+        const agentRunner=await runner(signal,agent,{tools:true,conversationId:id,background:false});
         let result=await agentRunner.complete(messages,signal);
         signal.throwIfAborted();guard();
         if(peer && typeof result==="string"){

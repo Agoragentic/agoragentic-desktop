@@ -26,14 +26,14 @@ function memoryRatios(snapshot) {
   const ratios = [];
   const ramTotal = finite(snapshot?.ramMiB);
   const ramFree = finite(snapshot?.availableRamMiB);
-  if (ramTotal !== null && ramTotal > 0 && ramFree !== null && ramFree >= 0) ratios.push({ kind: "ram", freeMiB: ramFree, totalMiB: ramTotal, ratio: ramFree / ramTotal });
+  if (ramTotal !== null && ramTotal > 0 && ramFree !== null && ramFree >= 0 && ramFree <= ramTotal) ratios.push({ kind: "ram", freeMiB: ramFree, totalMiB: ramTotal, ratio: ramFree / ramTotal });
   for (const device of snapshot?.vulkanDevices || []) {
     const total = finite(device?.memoryMiB), free = finite(device?.freeMiB);
-    if (total !== null && total > 0 && free !== null && free >= 0) ratios.push({ kind: "gpu", name: device.name || "GPU", freeMiB: free, totalMiB: total, ratio: free / total });
+    if (total !== null && total > 0 && free !== null && free >= 0 && free <= total) ratios.push({ kind: "gpu", name: device.name || "GPU", freeMiB: free, totalMiB: total, ratio: free / total });
   }
   const gpu = snapshot?.gpuDevice;
   const gpuTotal = finite(gpu?.memoryMiB), gpuFree = finite(gpu?.freeMiB);
-  if (gpuTotal !== null && gpuTotal > 0 && gpuFree !== null && gpuFree >= 0 && !ratios.some((x) => x.kind === "gpu" && x.name === (gpu.name || "GPU")))
+  if (gpuTotal !== null && gpuTotal > 0 && gpuFree !== null && gpuFree >= 0 && gpuFree <= gpuTotal && !ratios.some((x) => x.kind === "gpu" && x.name === (gpu.name || "GPU")))
     ratios.push({ kind: "gpu", name: gpu.name || "GPU", freeMiB: gpuFree, totalMiB: gpuTotal, ratio: gpuFree / gpuTotal });
   return ratios;
 }
@@ -66,6 +66,7 @@ function createResourceManager({ readSnapshot, now = () => Date.now(), policy: o
   let unloadPromise = null;
   let reader = null;
   let stopped = false;
+  const admissionWaiters = new Set();
   const work = new Map();
   const resources = new Map();
 
@@ -152,19 +153,48 @@ function createResourceManager({ readSnapshot, now = () => Date.now(), policy: o
     };
   }
 
-  function admission(kind = "background") {
+  function targetLevel(targetKind = "all") {
+    if (targetKind === "all") return freshState() ? state.level : "unknown";
+    if (!freshState()) return "unknown";
+    const ratios = memoryRatios(state.sample).filter((x) => targetKind === "ram" ? x.kind === "ram" : targetKind === "gpu" ? x.kind === "gpu" : true);
+    if (!ratios.length) return "unknown";
+    const lowest = ratios.reduce((a, b) => (a.ratio <= b.ratio ? a : b));
+    return lowest.ratio <= policy.criticalRatio ? "critical" : lowest.ratio <= policy.constrainedRatio ? "constrained" : "normal";
+  }
+
+  function admission(kind = "background", targetKind = "all") {
     if (kind === "foreground") return { allowed: true, reason: "user-requested work is not stopped by the resource policy" };
-    const level = freshState() ? state.level : "unknown";
+    const level = targetLevel(targetKind);
     if (level === "normal") return { allowed: true, reason: "headroom is normal" };
     return { allowed: false, reason: level === "unknown" ? "fresh main-process memory data is unavailable" : "background work is paused until memory headroom recovers" };
   }
 
-  function begin(id, kind = "background") {
+  function begin(id, kind = "background", targetKind = "all") {
     if (!id) throw new TypeError("work id is required");
-    const gate = admission(kind);
+    const gate = admission(kind, targetKind);
     if (!gate.allowed) return { ...gate, started: false };
     work.set(String(id), { kind, active: true });
     return { ...gate, started: true };
+  }
+
+  async function waitForAdmission(kind = "background", { signal, intervalMs = 1000, targetKind = "all" } = {}) {
+    for (;;) {
+      if (stopped || signal?.aborted) throw Object.assign(new Error("Resource admission was cancelled."), { name: "AbortError" });
+      const gate = admission(kind, targetKind);
+      if (gate.allowed) return gate;
+      await refresh();
+      if (stopped || signal?.aborted) throw Object.assign(new Error("Resource admission was cancelled."), { name: "AbortError" });
+      await new Promise((resolve, reject) => {
+        const timer = setTimeout(done, Math.max(25, Math.min(5000, Number(intervalMs) || 1000)));
+        const waiter = { resolve, reject };
+        admissionWaiters.add(waiter);
+        function cleanup() { clearTimeout(timer); admissionWaiters.delete(waiter); signal?.removeEventListener("abort", abort); }
+        function done() { cleanup(); resolve(); }
+        function abort() { cleanup(); reject(Object.assign(new Error("Resource admission was cancelled."), { name: "AbortError" })); }
+        signal?.addEventListener("abort", abort, { once: true });
+        if (signal?.aborted || stopped) abort();
+      });
+    }
   }
 
   function end(id) { work.delete(String(id)); }
@@ -215,9 +245,15 @@ function createResourceManager({ readSnapshot, now = () => Date.now(), policy: o
     timer = setInterval(() => { void refresh().then(() => unloadIdle()).catch(() => {}); }, policy.sampleIntervalMs);
     timer.unref?.();
   }
-  function stop() { stopped = true; if (timer) clearInterval(timer); timer = null; reader?.controller.abort(); }
+  function stop() {
+    stopped = true;
+    if (timer) clearInterval(timer);
+    timer = null;
+    reader?.controller.abort();
+    for (const waiter of [...admissionWaiters]) waiter.reject(Object.assign(new Error("Resource admission was cancelled."), { name: "AbortError" }));
+  }
 
-  return { refresh, snapshot, admission, begin, end, registerResource, touchResource, unloadIdle, fallback, start, stop };
+  return { refresh, snapshot, levelFor: targetLevel, admission, waitForAdmission, begin, end, registerResource, touchResource, unloadIdle, fallback, start, stop };
 }
 
 module.exports = { DEFAULT_POLICY, memoryRatios, classifySnapshot, fitsRequirement, createResourceManager };

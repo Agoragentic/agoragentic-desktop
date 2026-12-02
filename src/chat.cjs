@@ -282,7 +282,7 @@ function createChat({
       // including memory/profile/tool preparation before model loading. The
       // engine also re-checks this lease after its async /slots inspection.
       if (acquireResourceLease && (local || state.settings.provider === "library"))
-        releaseResourceLease = await acquireResourceLease("work");
+        releaseResourceLease = await acquireResourceLease("work", input.scheduled ? "background" : "foreground");
       const memoryReply = agentCommand && conversation.agentId && !input.sourceRef ? agentCommand(conversation, message) : null;
       if (memoryReply) return updateState((next) => {
         const dest = find(next, input.id); dest.updated = new Date().toISOString();

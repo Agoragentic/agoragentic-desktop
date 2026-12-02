@@ -111,6 +111,8 @@ let mainWindow, refitZoom = () => {}, power = { backgroundAllowed: () => true },
   resourceManager,
   resourceTelemetry,
   resourceLeases = { work: 0, talk: 0 },
+  resourceTargets = { work: "all", talk: "all" },
+  resourceShutdown = new AbortController(),
   lab,
   autopilot,
   accounts,
@@ -259,51 +261,75 @@ async function start() {
   });
   resourceManager = createResourceManager({
     readSnapshot: resourceTelemetry.readSnapshot,
+    policy: { idleAfterMs: 0 },
     onState: (state) => {
       if (mainWindow && !mainWindow.isDestroyed()) mainWindow.webContents.send("desk:resource-state", state);
       // Under pressure, ask the existing engines to release genuinely idle
       // models quickly. The engine re-checks /slots and its generation before
       // unloading; the user's existing Always setting disables this advisory
       // sweep rather than interrupting foreground work.
-      if (["critical", "constrained"].includes(state.level) && store.getState().settings?.modelIdleMinutes !== 0)
+      const workLevel = resourceManager.levelFor(resourceTargets.work);
+      if (["critical", "constrained"].includes(workLevel) && store.getState().settings?.modelIdleMinutes !== 0)
         void resourceManager.unloadIdle(1000).catch(() => {});
     },
   });
   const touchResource = (id = "work") => resourceManager.touchResource(id);
-  function acquireResourceLease(kind) {
-    const id = kind + ":" + randomUUID();
-    const lease = resourceManager.begin(id, "foreground");
+  async function acquireResourceLease(kind, admissionKind = "foreground", signal = null, targetKind = resourceTargets[kind] || "all") {
+    const combined = signal ? AbortSignal.any([signal, resourceShutdown.signal]) : resourceShutdown.signal;
+    let lease;
+    for (;;) {
+      if (admissionKind === "background") {
+        // Autonomous work waits in bounded, cancellable cadence slices. It is
+        // not failed or converted to cloud work merely because a sample is
+        // stale/constrained; the next slice rechecks fresh main-process state.
+        await resourceManager.waitForAdmission("background", { signal: combined, intervalMs: 1000, targetKind });
+      }
+      const id = kind + ":" + randomUUID();
+      lease = resourceManager.begin(id, admissionKind, targetKind);
+      if (lease.started) {
+        // Keep the id private to the returned release closure.
+        resourceLeases[kind]++;
+        touchResource(kind);
+        let released = false;
+        return () => {
+          if (released) return;
+          released = true;
+          resourceLeases[kind]--;
+          resourceManager.end(id);
+          touchResource(kind);
+        };
+      }
+      if (admissionKind !== "background") break;
+    }
     if (!lease.started) throw Error(lease.reason || "Local work is unavailable.");
-    resourceLeases[kind]++;
-    touchResource(kind);
-    let released = false;
-    return () => {
-      if (released) return;
-      released = true;
-      resourceLeases[kind]--;
-      resourceManager.end(id);
-      touchResource(kind);
-    };
   }
-  async function withResourceLease(kind, work) {
-    const release = acquireResourceLease(kind);
+  async function withResourceLease(kind, work, admissionKind = "foreground", signal = null, targetKind = resourceTargets[kind] || "all") {
+    const release = await acquireResourceLease(kind, admissionKind, signal, targetKind);
     try { return await work(); }
     finally { release(); }
   }
   resourceManager.registerResource("work", {
     activeCount: () => resourceLeases.work,
-    unload: () => store.getState().settings?.modelIdleMinutes === 0 ? false : engine.unloadIfIdle?.(1),
+    unload: () => {
+      if (store.getState().settings?.modelIdleMinutes === 0) return false;
+      const pressure = ["critical", "constrained"].includes(resourceManager.levelFor(resourceTargets.work));
+      return engine.unloadIfIdle?.(pressure ? 1000 : Math.max(1, idleMinutes() * 60000));
+    },
   });
   resourceManager.registerResource("talk", {
     activeCount: () => resourceLeases.talk,
-    unload: () => store.getState().settings?.modelIdleMinutes === 0 ? false : talkEngine.unloadIfIdle?.(1),
+    unload: () => {
+      if (store.getState().settings?.modelIdleMinutes === 0) return false;
+      const pressure = ["critical", "constrained"].includes(resourceManager.levelFor(resourceTargets.talk));
+      return talkEngine.unloadIfIdle?.(pressure ? 1000 : Math.max(1, idleMinutes() * 60000));
+    },
   });
   void resourceTelemetry.refreshHardware(true);
   void resourceManager.refresh();
   resourceManager.start();
   const resourceGpuTimer = setInterval(() => { void resourceTelemetry.refreshHardware(); }, 60000);
   resourceGpuTimer.unref?.();
-  app.once("before-quit", () => { clearInterval(resourceGpuTimer); resourceTelemetry.stop(); resourceManager.stop(); });
+  app.once("before-quit", () => { resourceShutdown.abort(); clearInterval(resourceGpuTimer); resourceTelemetry.stop(); resourceManager.stop(); });
   // Unload local models after a quiet period (Settings → Models → Keep models loaded), so a 14B model doesn't hold
   // ~9 GB of GPU memory all day. The next message, agent turn or background job loads it again.
   // Smart power saving (Settings → Desktop, on by default): when nobody's using the app (window hidden or minimized,
@@ -379,17 +405,23 @@ async function start() {
   app.once("before-quit", () => talkEngine.stop());
   const localConfig = async (settings) => {
     touchResource();
-    if (settings.provider === "library") return connectLibrary(settings.model || store.getState().modelLibrary?.selected);
+    if (settings.provider === "library") {
+      const config = await connectLibrary(settings.model || store.getState().modelLibrary?.selected);
+      resourceTargets.work = config?.backend === "cpu" ? "ram" : "all";
+      return config;
+    }
     if (settings.provider === "server")
       return {
         endpoint: normalizeEndpoint(settings.endpoint),
         model: settings.model,
       };
-    return engine.connect();
+    const config = await engine.connect();
+    resourceTargets.work = config?.backend === "cpu" ? "ram" : "all";
+    return config;
   };
   const nativeResources = app.isPackaged ? process.resourcesPath : path.join(root,"vendor");
   const runPrimeTurn = require("./prime-turn.cjs").createPrimeTurn(nativeResources);
-  async function getLocalRunner(_signal, forAgent = false, override = null) {
+  async function getLocalRunner(_signal, forAgent = false, override = null, admissionKind = "foreground") {
     let settings = override || store.getState().settings;
     if (
       forAgent &&
@@ -406,9 +438,14 @@ async function start() {
       );
     const route = forAgent ? workRouting.select({ kind: "agent", current: settings, explicitModel: !!override }) : null;
     if (route?.model) settings = { ...settings, ...route.model };
-    let config = settings.provider === "library" ? await connectLibrary(settings.model || store.getState().modelLibrary?.selected) : await localConfig(settings);
+    // Background runners must not load a large model merely to construct a
+    // runner; admission happens inside complete/present before this connect.
+    let config = admissionKind === "background"
+      ? { model: settings.model || store.getState().modelLibrary?.selected || null }
+      : settings.provider === "library" ? await connectLibrary(settings.model || store.getState().modelLibrary?.selected) : await localConfig(settings);
     const refreshConfig = async () => {
       config = settings.provider === "library" ? await connectLibrary(settings.model || store.getState().modelLibrary?.selected) : await localConfig(settings);
+      if (settings.provider === "library") resourceTargets.work = config?.backend === "cpu" ? "ram" : "all";
       return config;
     };
     const prime=forAgent && (store.getState().agentRuntime || "prime")==="prime";
@@ -416,7 +453,7 @@ async function start() {
       model: config.model,runtime:prime ? "Prime Agent" : "Local chat", modelChoice: { ...settings }, modelRouting: route,
       async present(messages, signal, schema) {
         return withResourceLease("work", async () =>
-          localPresentation(await refreshConfig(), messages, signal, schema, fetch));
+          localPresentation(await refreshConfig(), messages, signal, schema, fetch), admissionKind, signal, resourceTargets.work);
       },
       async complete(messages, signal) {
         return withResourceLease("work", async () => {
@@ -449,26 +486,27 @@ async function start() {
         );
         usage.model({ provider: settings.provider === "server" ? "server" : "local", model: activeConfig.model, inTokens: data.usage?.prompt_tokens, outTokens: data.usage?.completion_tokens });
         return data.choices?.[0]?.message?.content?.trim() || "";
-        });
+        }, admissionKind, signal, resourceTargets.work);
       },
     };
   }
   // A runner for one agent: its own model when it has one (a subscription, a hosted key or a local model), else the
   // shared local model. Room agents and personal agents use this.
-  async function runnerFor(signal, model) {
-    if (!model) return getLocalRunner(signal, true);
+  async function runnerFor(signal, model, admissionKind = "foreground") {
+    if (!model) return getLocalRunner(signal, true, null, admissionKind);
     if (model.provider === "subscription") return { model: model.model, runtime: model.runtime === "claude" ? "Claude Code" : "Codex",
       complete: async (messages) => (await subscriptions.complete({ runtime: model.runtime, model: model.model, effort: model.effort, messages })).text };
     if (Object.hasOwn(PROVIDERS, model.provider)) return { model: model.model, runtime: PROVIDERS[model.provider].label,
       complete: async (messages) => providers.complete({ provider: model.provider, model: model.model, messages }) };
-    return getLocalRunner(signal, true, model.provider === "starter" ? { provider: "starter" } : { provider: "library", model: model.model });
+    return getLocalRunner(signal, true, model.provider === "starter" ? { provider: "starter" } : { provider: "library", model: model.model }, admissionKind);
   }
   // Models for each kind of work, as in Nod: schedules, background upkeep, subagents and self-started work can each
   // have their own model (else the shared local model), and a backup model takes over when one fails.
   // A personal agent answering in a room uses its own tools there (its browser, web search, connectors), through the
   // same tool loop as its own chat and the same trust check, on the room's conversation. Others answer as before.
   async function roomRunner(signal, agent, opts = {}) {
-    const base = await runnerFor(signal, agent?.model || null);
+    const admissionKind = opts.background === false ? "foreground" : "background";
+    const base = await runnerFor(signal, agent?.model || null, admissionKind);
     if (!opts.tools || !agent?.personal || !personalAgents) return base;
     const st = store.getState();
     if ((st.agentRuntime || "prime") !== "prime") return base;
@@ -490,22 +528,23 @@ async function start() {
       runner.lastPrimeProgress=turn.progress;
       runner.lastToolReceipts=turn.receipts;
       return turn.text;
-      });
+      }, admissionKind, signal);
     } };
     return runner;
   }
   async function runnerForKind(kind, signal) {
     const wm = store.getState().workModels || {};
-    return withBackup(await runnerFor(signal, wm[kind] || null), kind);
+    const admissionKind = ["background", "subagents", "selfStarted", "schedules"].includes(kind) ? "background" : "foreground";
+    return withBackup(await runnerFor(signal, wm[kind] || null, admissionKind), kind, admissionKind);
   }
-  function withBackup(runner, kind) {
+  function withBackup(runner, kind, admissionKind = "foreground") {
     const backup = store.getState().workModels?.backup;
     if (!backup) return runner;
     return { ...runner, async complete(messages, signal) {
       try { return await runner.complete(messages, signal); }
       catch (e) {
         if (signal?.aborted) throw e;
-        const b = await runnerFor(signal, backup);
+        const b = await runnerFor(signal, backup, admissionKind);
         usage.record({ type: "fallback", kind, from: runner.model || "", to: b.model || "", reason: String(e.message || e).slice(0, 200) });
         return b.complete(messages, signal);
       }
@@ -930,7 +969,7 @@ async function start() {
   const followUpProviders=require("./follow-up-providers.cjs").createFollowUpProviders({workAdapters,githubSource});
   const followUps=require("./follow-up-actions.cjs").createFollowUpActions({...store,openExternal:url=>shell.openExternal(url),...followUpProviders});
   const roomPlans=require("./room-plans.cjs").createRoomPlans({
-    ...store, tailnet, providers:followUpProviders, runner:signal=>getLocalRunner(signal,true), notify:notifyConversation,
+    ...store, tailnet, providers:followUpProviders, runner:(signal, opts={})=>getLocalRunner(signal,true,null,opts.background?"background":"foreground"), notify:notifyConversation,
   });
   app.once("before-quit",()=>roomPlans.close());
 

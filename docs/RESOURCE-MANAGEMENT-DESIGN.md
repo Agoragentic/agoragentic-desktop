@@ -1,6 +1,6 @@
 # Desktop resource-management prototype
 
-Status: isolated first integration slice on `codex/desktop-resource-management` at base `83e56696`. It is not part of Desktop 0.19.9 and makes no claim about released behavior. The slice wires main-process telemetry, local-engine idle observation, and a Models-page status hint only; background admission remains unshipped.
+Status: isolated source-only resource-management prototype on `codex/desktop-resource-management`, rebased onto the released main tree. It is not part of Desktop 0.19.9 and makes no claim about released behavior. The branch wires main-process telemetry, local-engine idle observation, a Models-page status hint, and a bounded local-runner admission slice; it is not a complete background-work scheduler.
 
 ## What exists today
 
@@ -15,6 +15,7 @@ The policy in `src/resource-manager.cjs` is deliberately an orchestration policy
 - Recovery uses a 30% ratio plus a 30-second dwell, preventing oscillation.
 - Unknown/stale/failed telemetry blocks new background work. A user-requested foreground turn is not interrupted or rejected by this policy.
 - Idle unload is advisory through a caller callback. It requires `activeCount() === 0`, serializes concurrent sweeps, and is one-shot until the resource is touched again. Under constrained/critical telemetry the first slice requests a 1-second idle threshold, but the engine callback still performs its own final active-work/generation check. The existing `modelIdleMinutes=0` (“Always”) setting disables that pressure-triggered unload request.
+- Normal unloads use the existing `modelIdleMinutes` setting; only a target-relevant constrained/critical sample uses the short pressure threshold. A CPU-targeted resource evaluates RAM without treating an unrelated GPU ratio as its pressure signal. An unknown target remains conservative.
 - A model fallback is returned only when the caller supplies a required-memory estimate and the latest sample proves fit. CPU fallbacks may target RAM only; GPU fallbacks may target a named GPU. A user-pinned model is never changed.
 
 This is a guard against starting more work, not a promise that a model’s true allocation will fit. Measurements can be incomplete, shared memory is platform-specific, and the controller must fail closed when evidence is stale.
@@ -23,9 +24,9 @@ This is a guard against starting more work, not a promise that a model’s true 
 
 1. **Main process telemetry (implemented).** `src/resource-telemetry.cjs` samples `os.freemem()`/`os.totalmem()` cheaply on the manager cadence and refreshes the existing platform GPU probe at a slower bounded cadence. Windows Vulkan free-memory rows and Apple unified-memory estimates are retained only when actually reported; failed/unknown probes do not become zero VRAM. `AdapterRAM` remains capacity metadata, not free VRAM.
 2. **Engine adapter (implemented for the local Work/Talk lanes).** The existing engines are registered as resources, touched at local request/connect boundaries, and unloaded only through serialized `engine.unloadIfIdle`; no raw process kill is introduced. The engine's own `/slots`, child, connection, generation, and age guards remain authoritative.
-3. **Model lanes.** Before starting a background lane, call `begin(id, "background")`; finish with `end(id)`. A user-selected foreground chat remains admitted. Apply `fallback()` only at a new model-selection boundary, with catalog memory requirements and an explicit user-pinned flag.
-4. **Rooms, schedules, autopilot, and connectors.** Treat scheduled scans, room work, autopilot, and connector reads as background admissions. Preserve their existing approval, receipt, cancellation, and restart semantics; a denied admission should remain queued/paused with a truthful reason, not become a success or cancellation receipt.
-5. **UI.** Render the main-process level and timestamp as a status hint only. Do not let cached UI hardware data make admission decisions. Expose a default-off setting for “pause background work under pressure”; keep model-pinned choices explicit.
+3. **Model lanes and admission (implemented source slice).** Foreground chat/setup/presentation and explicit room replies use immediate foreground leases. Scheduled chat sends, room-goal/approved-step runners, self-started/subagent/scheduled runners, and background upkeep use `waitForAdmission("background")`; they poll in bounded one-second slices, refresh main-process telemetry, and accept a caller or shutdown abort. A denied admission is never converted into a cloud call or a success receipt.
+4. **Remaining callers.** Scans, autopilot, connector-only reads, and some persisted queue writers still need caller-specific admission/receipt integration. They are not claimed as fully gated merely because their runner eventually uses a background lease.
+5. **UI.** Render the main-process level and timestamp as a status hint only. Do not let cached UI hardware data make admission decisions. No new default-off setting is claimed by this branch; the existing model pin and idle settings remain explicit.
 
 ## Existing upstream facilities and limits
 
@@ -35,9 +36,11 @@ The upstream llama.cpp server documents `--sleep-idle-seconds`, `--models-max`, 
 
 ## Qualification and gaps
 
-`tests/resource-manager.test.cjs` covers fresh/stale/failed/hung telemetry, strict null handling, hysteresis, background admission, foreground preservation, serialized/one-shot/pressure idle unload, RAM-only CPU fallback, GPU-sensitive fit, pinned-model preservation, and observer-failure isolation. `tests/resource-telemetry.test.cjs` covers the main-process bridge, cached real GPU fields, unknown/timed-out GPU probes, in-flight fencing, and coalesced stop behavior. The focused resource, telemetry, and model-lane suites pass 29 tests; `node --check` and `git diff --check` pass.
+`tests/resource-manager.test.cjs` covers fresh/stale/failed/hung telemetry, strict null handling, hysteresis, delayed background recovery, caller/shutdown cancellation, foreground preservation, serialized/one-shot/pressure idle unload, RAM-only CPU fallback, GPU-sensitive fit, pinned-model preservation, and observer-failure isolation. `tests/resource-telemetry.test.cjs` covers the main-process bridge, cached real GPU fields, unknown/timed-out GPU probes, in-flight fencing, and coalesced stop behavior. The focused resource/chat/engine/lane suites passed 47 tests after the first admission change; a full-suite run recorded 760 tests, 759 passed, 1 skipped, before the final stop-fence/test refinements. `node --check` and `git diff --check` remain required before handoff.
 
-Not yet covered: actual bundled llama.cpp `/slots` behavior under the new manager, queue persistence, background admission integration, Windows/macOS packaging, or a full-room/schedule/autopilot rehearsal. The GPU path uses the existing bounded hardware probe and cached evidence; no continuous full hardware inventory is performed. No performance claim is made for production; only the controller/bridge’s bounded synthetic tests were run.
+Not yet covered: persisted scan/autopilot queue receipts under pressure, connector-only admission, full room/schedule/autopilot rehearsal, Windows/macOS packaging, and a packaged release. The current runner gate protects local model loading and keeps foreground/background leases distinct; it does not prove every non-model background side effect is paused. The GPU path uses the existing bounded hardware probe and cached evidence; no continuous full hardware inventory is performed. No performance claim is made for production; only bounded synthetic tests were run.
+
+Private source qualification also exercised the existing tiny starter engine under synthetic pressure: CPU reconnect/reply and a Vulkan1 RTX 4080 Laptop GPU reconnect/reply both succeeded. The Vulkan receipt recorded 25/25 offloaded layers and process-level `nvidia-smi` readings before/load/after, but this is not a controlled VRAM-savings benchmark or a claim about other devices. The Intel Vulkan probe is retained separately because device identity matters.
 
 Primary references:
 
@@ -45,10 +48,10 @@ Primary references:
 - https://nodejs.org/api/os.html
 - https://github.com/ggml-org/llama.cpp/blob/b12818/tools/server/README.md#memory-based-unloading (the packaged release pin)
 
-## Concrete integration map (source-preparation only)
+## Remaining integration map (source-preparation only)
 
-The first integration should be an admission wrapper in the main process, not a
-new renderer queue. `main.cjs:220-291` owns both `engine` and `talkEngine`, and
+The remaining integration should extend the existing main-process admission
+wrapper, not add a renderer queue. `main.cjs:220-291` owns both `engine` and `talkEngine`, and
 `engine.cjs:146-200` already supplies the two required safety hooks: `/slots`
 active-work detection and a serialized `unloadIfIdle()` with child,
 connection, generation, and age checks. Register each engine as a resource;

@@ -15,6 +15,15 @@ test("classification uses fresh main-process RAM/GPU headroom and rejects stale 
   assert.equal(classifySnapshot(sample(1000), { now: () => 20000 }).level, "unknown");
   assert.equal(classifySnapshot({ ...sample(1000), capturedAt: undefined }, { now: () => 1000 }).level, "unknown");
   assert.equal(classifySnapshot({ ...sample(1000), availableRamMiB: null, gpuDevice: { memoryMiB: 12000, freeMiB: null } }, { now: () => 1000 }).level, "unknown");
+  assert.equal(classifySnapshot({ ...sample(1000), availableRamMiB: 17000, gpuDevice: { memoryMiB: 12000, freeMiB: 13000 } }, { now: () => 1000 }).level, "unknown");
+  assert.equal(classifySnapshot({ ...sample(1000), gpuDevice: { memoryMiB: 12000, freeMiB: 13000 } }, { now: () => 1000 }).level, "normal");
+});
+
+test("CPU-targeted admission ignores an unrelated GPU ratio while unknown target remains conservative", async () => {
+  const manager = createResourceManager({ now: () => 1000, readSnapshot: async () => sample(1000, 8000, 100) });
+  await manager.refresh();
+  assert.equal(manager.admission("background", "ram").allowed, true);
+  assert.equal(manager.admission("background", "all").allowed, false);
 });
 
 test("background admissions pause under pressure while foreground work is never interrupted", async () => {
@@ -27,6 +36,38 @@ test("background admissions pause under pressure while foreground work is never 
   manager.end("user-turn");
   clock += 1000;
   assert.equal(manager.begin("bg-2", "background").started, false);
+});
+
+test("background admission waits for recovery and then owns a lease", async () => {
+  let clock = 1000, constrained = true;
+  const manager = createResourceManager({ now: () => clock, policy: { recoveryDwellMs: 0 }, readSnapshot: async () => sample(clock, constrained ? 1000 : 8000, 7000) });
+  await manager.refresh();
+  const waiting = manager.waitForAdmission("background", { intervalMs: 25 });
+  await new Promise((resolve) => setTimeout(resolve, 35));
+  constrained = false;
+  clock += 1;
+  const gate = await waiting;
+  assert.equal(gate.allowed, true);
+  assert.equal(manager.begin("bg-after-recovery", "background").started, true);
+  manager.end("bg-after-recovery");
+});
+
+test("background admission wait is cancellable without creating a lease", async () => {
+  const manager = createResourceManager({ now: () => 1000, readSnapshot: async () => sample(1000, 1000, 7000) });
+  await manager.refresh();
+  const controller = new AbortController();
+  const waiting = manager.waitForAdmission("background", { signal: controller.signal, intervalMs: 1000 });
+  controller.abort();
+  await assert.rejects(waiting, (error) => error.name === "AbortError");
+  assert.equal(manager.snapshot().work.background, 0);
+});
+
+test("stopping the manager cancels an admission wait without caller cleanup", async () => {
+  const manager = createResourceManager({ now: () => 1000, readSnapshot: async () => sample(1000, 1000, 7000) });
+  await manager.refresh();
+  const waiting = manager.waitForAdmission("background", { intervalMs: 1000 });
+  manager.stop();
+  await assert.rejects(waiting, (error) => error.name === "AbortError");
 });
 
 test("stale or failed refreshes fail closed for new background work", async () => {
