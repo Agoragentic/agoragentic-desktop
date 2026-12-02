@@ -259,6 +259,12 @@ async function start() {
     readSnapshot: resourceTelemetry.readSnapshot,
     onState: (state) => {
       if (mainWindow && !mainWindow.isDestroyed()) mainWindow.webContents.send("desk:resource-state", state);
+      // Under pressure, ask the existing engines to release genuinely idle
+      // models quickly. The engine re-checks /slots and its generation before
+      // unloading; the user's existing Always setting disables this advisory
+      // sweep rather than interrupting foreground work.
+      if (["critical", "constrained"].includes(state.level) && store.getState().settings?.modelIdleMinutes !== 0)
+        void resourceManager.unloadIdle(1000).catch(() => {});
     },
   });
   const touchResource = () => resourceManager.touchResource("work");

@@ -177,16 +177,16 @@ function createResourceManager({ readSnapshot, now = () => Date.now(), policy: o
 
   function touchResource(id) { const item = resources.get(String(id)); if (item) { item.lastUsedAt = now(); item.unloaded = false; } }
 
-  function unloadIdle() {
+  function unloadIdle(idleAfterMs = policy.idleAfterMs) {
     if (unloadPromise) return unloadPromise;
-    unloadPromise = unloadIdleInner().finally(() => { unloadPromise = null; });
+    unloadPromise = unloadIdleInner(idleAfterMs).finally(() => { unloadPromise = null; });
     return unloadPromise;
   }
 
-  async function unloadIdleInner() {
+  async function unloadIdleInner(idleAfterMs) {
     const results = [];
     for (const item of resources.values()) {
-      if (item.unloaded || now() - item.lastUsedAt < policy.idleAfterMs) continue;
+      if (item.unloaded || now() - item.lastUsedAt < idleAfterMs) continue;
       let active;
       try { active = item.activeCount(); } catch { active = 1; }
       if (active !== 0) continue;

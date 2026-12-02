@@ -7,6 +7,7 @@ const DEFAULT_GPU_REFRESH_MS = 60_000;
 const DEFAULT_PROBE_TIMEOUT_MS = 8_000;
 
 function finite(value) {
+  if (value === null || value === undefined || value === "") return null;
   return Number.isFinite(Number(value)) ? Number(value) : null;
 }
 
@@ -23,33 +24,35 @@ function createResourceTelemetry({
 } = {}) {
   let hardware = null;
   let hardwareCapturedAt = 0;
-  let hardwarePromise = null;
+  let probeInFlight = null;
   let stopped = false;
 
   async function refreshHardware(force = false) {
     if (stopped) return hardware;
     if (!force && hardware && now() - hardwareCapturedAt < gpuRefreshMs) return hardware;
-    if (hardwarePromise) return hardwarePromise;
-    hardwarePromise = (async () => {
-      let timer;
-      try {
-        const result = await Promise.race([
-          Promise.resolve().then(() => hardwareReader({ platform, arch, vulkanBinary })),
-          new Promise((_, reject) => { timer = setTimeout(() => reject(new Error("GPU probe timed out")), probeTimeoutMs); }),
-        ]);
-        if (result && typeof result === "object") {
+    if (probeInFlight) return probeInFlight.publicResult;
+    const controller = new AbortController();
+    let timer;
+    const entry = { controller, publicResult: null };
+    const underlying = Promise.resolve().then(() => hardwareReader({ platform, arch, vulkanBinary, signal: controller.signal }))
+      .then((result) => {
+        if (!controller.signal.aborted && result && typeof result === "object") {
           hardware = result;
           hardwareCapturedAt = now();
         }
-      } catch {
-        // Preserve the last known GPU sample, but never manufacture zero free VRAM.
-      } finally {
+        return hardware;
+      })
+      .catch(() => hardware)
+      .finally(() => {
         clearTimeout(timer);
-        hardwarePromise = null;
-      }
-      return hardware;
-    })();
-    return hardwarePromise;
+        if (probeInFlight === entry) probeInFlight = null;
+      });
+    entry.publicResult = Promise.race([
+      underlying,
+      new Promise((resolve) => { timer = setTimeout(() => { controller.abort(); resolve(hardware); }, probeTimeoutMs); }),
+    ]);
+    probeInFlight = entry;
+    return entry.publicResult;
   }
 
   async function readSnapshot() {
@@ -78,9 +81,10 @@ function createResourceTelemetry({
 
   function stop() {
     stopped = true;
+    probeInFlight?.controller.abort();
   }
 
-  return { readSnapshot, refreshHardware, stop, snapshot: () => ({ hardware, capturedAt: hardwareCapturedAt, checking: !!hardwarePromise }) };
+  return { readSnapshot, refreshHardware, stop, snapshot: () => ({ hardware, capturedAt: hardwareCapturedAt, checking: !!probeInFlight }) };
 }
 
 module.exports = { createResourceTelemetry, DEFAULT_GPU_REFRESH_MS, DEFAULT_PROBE_TIMEOUT_MS };

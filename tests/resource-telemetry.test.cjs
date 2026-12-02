@@ -33,6 +33,41 @@ test("failed or timed-out GPU probes remain unknown rather than becoming zero VR
   assert.deepEqual(await telemetry.readSnapshot(), { capturedAt: 1000, ramMiB: 8192, availableRamMiB: 4096 });
 });
 
+test("missing GPU numbers stay unknown and a late aborted result is discarded", async () => {
+  let release;
+  const telemetry = createResourceTelemetry({
+    probeTimeoutMs: 5,
+    totalmem: () => 8 * 1048576 * 1024,
+    freemem: () => 4 * 1048576 * 1024,
+    hardwareReader: () => new Promise((resolve) => { release = resolve; }),
+  });
+  const pending = telemetry.refreshHardware(true);
+  await new Promise((resolve) => setTimeout(resolve, 15));
+  telemetry.stop();
+  release({ gpuDevice: { name: "late", memoryMiB: null, freeMiB: null } });
+  await pending;
+  const snapshot = await telemetry.readSnapshot();
+  assert.equal(snapshot.ramMiB, 8192);
+  assert.equal(snapshot.gpuDevice, undefined, "late aborted GPU data must not enter the next sample");
+});
+
+test("a timed-out native reader remains fenced until it settles", async () => {
+  let reads = 0, release;
+  const telemetry = createResourceTelemetry({
+    probeTimeoutMs: 5,
+    hardwareReader: () => { reads++; return new Promise((resolve) => { release = resolve; }); },
+  });
+  const first = telemetry.refreshHardware(true);
+  await new Promise((resolve) => setImmediate(resolve));
+  await new Promise((resolve) => setTimeout(resolve, 15));
+  const second = telemetry.refreshHardware(true);
+  assert.equal(reads, 1, "a timed-out reader must not overlap a second native probe");
+  telemetry.stop();
+  release({ gpuDevice: { name: "settled", memoryMiB: 4, freeMiB: 2 } });
+  await Promise.all([first, second]);
+  assert.equal(reads, 1);
+});
+
 test("concurrent GPU refreshes coalesce and stop prevents later probes", async () => {
   let probes = 0, release;
   const telemetry = createResourceTelemetry({ hardwareReader: () => { probes++; return new Promise((resolve) => { release = resolve; }); } });
@@ -42,6 +77,6 @@ test("concurrent GPU refreshes coalesce and stop prevents later probes", async (
   telemetry.stop();
   release({ gpuDevice: { name: "late", memoryMiB: 1, freeMiB: 1 } });
   await Promise.all([one, two]);
-  assert.equal((await telemetry.refreshHardware(true))?.gpuDevice?.name, "late");
+  assert.equal((await telemetry.readSnapshot()).gpuDevice, undefined, "stop discards an aborted late result");
   assert.equal(probes, 1, "stop prevents a later native probe");
 });

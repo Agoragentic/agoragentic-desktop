@@ -506,7 +506,7 @@ export async function mountLibrary(root, app, { onFinish } = {}) {
       ? "Resource monitor: normal headroom"
       : level === "unknown"
         ? "Resource monitor: waiting for fresh main-process headroom"
-        : "Resource monitor: " + level + " headroom · new background work may wait";
+        : "Resource monitor: " + level + " headroom · idle local models may be released sooner";
     resourceStatus.title = String(state.reason || "");
   };
   app.settings("resourceState").then(showResource).catch(() => {});

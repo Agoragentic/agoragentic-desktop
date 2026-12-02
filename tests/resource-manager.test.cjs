@@ -159,6 +159,16 @@ test("an idle callback that observes newly started work vetoes the unload", asyn
   assert.equal(calls, 1);
 });
 
+test("a pressure sweep uses a short idle threshold but still respects active work", async () => {
+  let clock = 1000, active = 1, unloads = 0;
+  const manager = createResourceManager({ now: () => clock, readSnapshot: async () => sample(clock) });
+  manager.registerResource("pressure", { lastUsedAt: 0, activeCount: () => active, unload: async () => { unloads++; return true; } });
+  assert.deepEqual(await manager.unloadIdle(1000), []);
+  active = 0;
+  assert.deepEqual(await manager.unloadIdle(1000), [{ id: "pressure", unloaded: true }]);
+  assert.equal(unloads, 1);
+});
+
 test("fallback requires a measured fit and never overrides a user pin", async () => {
   let clock = 1000;
   const manager = createResourceManager({ now: () => clock, readSnapshot: async () => sample(clock, 8000, 7000), policy: { reserveMiB: 1000 } });

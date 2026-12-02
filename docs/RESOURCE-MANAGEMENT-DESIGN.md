@@ -14,7 +14,7 @@ The policy in `src/resource-manager.cjs` is deliberately an orchestration policy
 - Normal/constrained/critical thresholds use the lowest reported RAM/GPU ratio: 20% and 10%.
 - Recovery uses a 30% ratio plus a 30-second dwell, preventing oscillation.
 - Unknown/stale/failed telemetry blocks new background work. A user-requested foreground turn is not interrupted or rejected by this policy.
-- Idle unload is advisory through a caller callback. It requires `activeCount() === 0`, serializes concurrent sweeps, and is one-shot until the resource is touched again. The callback must perform its own final active-work/generation check and return `false` if work began during the handoff; the controller reports no unload in that case.
+- Idle unload is advisory through a caller callback. It requires `activeCount() === 0`, serializes concurrent sweeps, and is one-shot until the resource is touched again. Under constrained/critical telemetry the first slice requests a 1-second idle threshold, but the engine callback still performs its own final active-work/generation check. The existing `modelIdleMinutes=0` (“Always”) setting disables that pressure-triggered unload request.
 - A model fallback is returned only when the caller supplies a required-memory estimate and the latest sample proves fit. CPU fallbacks may target RAM only; GPU fallbacks may target a named GPU. A user-pinned model is never changed.
 
 This is a guard against starting more work, not a promise that a model’s true allocation will fit. Measurements can be incomplete, shared memory is platform-specific, and the controller must fail closed when evidence is stale.
@@ -35,7 +35,7 @@ The upstream llama.cpp server documents `--sleep-idle-seconds`, `--models-max`, 
 
 ## Qualification and gaps
 
-`tests/resource-manager.test.cjs` covers fresh/stale/failed/hung telemetry, strict null handling, hysteresis, background admission, foreground preservation, serialized/one-shot idle unload, RAM-only CPU fallback, GPU-sensitive fit, pinned-model preservation, and observer-failure isolation. `tests/resource-telemetry.test.cjs` covers the main-process bridge, cached real GPU fields, unknown/timed-out GPU probes, and coalesced stop behavior. The focused resource, telemetry, and model-lane suites pass 23 tests; `node --check` and `git diff --check` pass.
+`tests/resource-manager.test.cjs` covers fresh/stale/failed/hung telemetry, strict null handling, hysteresis, background admission, foreground preservation, serialized/one-shot/pressure idle unload, RAM-only CPU fallback, GPU-sensitive fit, pinned-model preservation, and observer-failure isolation. `tests/resource-telemetry.test.cjs` covers the main-process bridge, cached real GPU fields, unknown/timed-out GPU probes, in-flight fencing, and coalesced stop behavior. The focused resource, telemetry, and model-lane suites pass 28 tests; `node --check` and `git diff --check` pass.
 
 Not yet covered: actual bundled llama.cpp `/slots` behavior under the new manager, queue persistence, background admission integration, Windows/macOS packaging, or a full-room/schedule/autopilot rehearsal. The GPU path uses the existing bounded hardware probe and cached evidence; no continuous full hardware inventory is performed. No performance claim is made for production; only the controller/bridge’s bounded synthetic tests were run.
 
@@ -43,7 +43,7 @@ Primary references:
 
 - https://www.electronjs.org/docs/latest/api/power-monitor
 - https://nodejs.org/api/os.html
-- https://github.com/ggml-org/llama.cpp/blob/master/tools/server/README.md
+- https://github.com/ggml-org/llama.cpp/blob/b12818/tools/server/README.md#memory-based-unloading (the packaged release pin)
 
 ## Concrete integration map (source-preparation only)
 
