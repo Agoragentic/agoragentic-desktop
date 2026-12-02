@@ -1,5 +1,6 @@
 // Settings → Schedules (Nod): what runs on its own, from chat. Run now, pause, remove, the projected monthly cost, and
 // ideas drawn from requests you've made on several days.
+import { mountScanSchedules } from "./scan-schedules.js";
 const el = (tag, cls, text) => {
   const n = document.createElement(tag);
   if (cls) n.className = cls;
@@ -43,4 +44,5 @@ export async function mountSchedules(host, app) {
     }
   }
   await act(() => app.schedules("list"));
+  await mountScanSchedules(host, app);
 }

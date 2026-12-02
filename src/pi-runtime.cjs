@@ -26,13 +26,14 @@ function safeMessages(messages) {
   });
 }
 
-async function runPiTurn({ endpoint: target, token = "", model, messages = [], descriptors = [], execute, signal, fetchImpl } = {}) {
+async function runPiTurn({ endpoint: target, token = "", model, messages = [], descriptors = [], execute, signal, fetchImpl, onToolActivity, activityRunId } = {}) {
   const baseUrl = endpoint(target);
   if (!baseUrl) throw Error("Pi requires a local OpenAI-compatible /v1 loopback endpoint.");
   if (typeof model !== "string" || !model.trim()) throw Error("Choose a local Pi model.");
   if (!Array.isArray(descriptors) || descriptors.length > MAX_TOOLS) throw Error("Too many Pi tools.");
   if (typeof execute !== "function" && descriptors.length) throw Error("Pi tools require a host executor.");
   const names = new Set();
+  const receipts = [];
   const wireToHost = new Map();
   const tools = descriptors.map((d) => {
     const name = String(d?.name || "").trim();
@@ -48,9 +49,18 @@ async function runPiTurn({ endpoint: target, token = "", model, messages = [], d
       executionMode: "sequential",
       execute: async (id, params, toolSignal) => {
         if (++toolCalls > 16) throw Error("Pi turn exceeded its tool-call limit.");
-        const result = await execute(name, params, toolSignal || signal);
-        const content = typeof result === "string" ? result : JSON.stringify(result ?? null);
-        return { content: [{ type: "text", text: content.slice(0, 12000) }], details: result ?? null };
+        const startedAt = new Date().toISOString(), start = Date.now();
+        const emit = async (status) => onToolActivity?.({ id, runId: activityRunId, name, status, startedAt,
+          ...(status !== "started" ? { completedAt: new Date().toISOString(), elapsedMs: Date.now() - start } : {}) });
+        await emit("started");
+        try {
+          const result = await execute(name, params, toolSignal || signal);
+          const status = result?.needsApproval ? "awaiting-approval" : result?.isError || result?.ok === false ? "failed" : "completed";
+          await emit(status);
+          receipts.push({ name, status, elapsedMs: Date.now() - start });
+          const content = typeof result === "string" ? result : JSON.stringify(result ?? null);
+          return { content: [{ type: "text", text: content.slice(0, 12000) }], details: result ?? null };
+        } catch (error) { await emit("failed"); throw error; }
       },
     };
   });
@@ -91,7 +101,7 @@ async function runPiTurn({ endpoint: target, token = "", model, messages = [], d
   const text = textFrom(final);
   const called = agent.state.messages.flatMap((m) => Array.isArray(m.content) ? m.content.filter((x) => x?.type === "toolCall").map((x) => x.name) : []);
   signal?.removeEventListener("abort", stop);
-  return { text, tools: [...new Set(called.map((name) => wireToHost.get(name) || name))] };
+  return { text, receipts, tools: [...new Set(called.map((name) => wireToHost.get(name) || name))] };
 }
 
 module.exports = { endpoint, runPiTurn };

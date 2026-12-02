@@ -91,6 +91,12 @@ function createRoomTurns({getState,updateState,runner,resolveAttachments,notify=
       return complete.call(model,messages,bounded,schema);
     },signal});
   }
+  const executionMeta=runner=>{
+    if(!runner || typeof runner.model!=="string" || !runner.model.trim()) return null;
+    const meta={model:runner.model.slice(0,256)};
+    if(runner.modelRouting?.automatic) meta.modelRouting=runner.modelRouting;
+    return meta;
+  };
   const saveGoal = (goalId, mutator) => updateState(state => {
     const goals=roomGoalState(state), goal=goals.find(x=>x.id===goalId);
     if(!goal) throw Error("Room goal not found.");
@@ -132,6 +138,9 @@ function createRoomTurns({getState,updateState,runner,resolveAttachments,notify=
       working.set("room-goal:"+goalId,{controller,conversationId:view.chat.id,stamp:null});
       saveGoal(goalId,g=>{g.status="running";g.startedAt??=new Date().toISOString();g.updatedAt=new Date().toISOString();});
       let current=initial,lead,synthesis,outputCheck=null;
+      const modelExecutions=[];
+      let workflowExecution=null,finalExecution=null;
+      const rememberExecution=runner=>{const meta=executionMeta(runner);if(meta)modelExecutions.push(meta);return meta;};
       if(initial.workflow){
         const run=getState().roomSkillRuns?.find(r=>r.id===initial.skillRunId);
         const input=run?.workflowInput||{roster:view.members,room:view.room.name,pages:view.pages,
@@ -160,14 +169,15 @@ function createRoomTurns({getState,updateState,runner,resolveAttachments,notify=
           memberMethod:initial.memberMethodText,signal,priorContributions:initial.contributions,priorReview:initial.workflowReview,
           peerAdvice,
           async generate(messages,_signal,agent){await checkedSource();const model=await runner(signal,agent);await checkedSource();
-            const answer=await model.complete(messages,signal);await checkedSource();return answer;},
+            const answer=await model.complete(messages,signal);await checkedSource();workflowExecution=rememberExecution(model);return answer;},
           onPhase(agent,phase){guard(getState());working.get("room-goal:"+goalId).stamp={...stamp(agent),phase};notify(view.chat.id);},
           onContribution(agent,content){saveGoal(goalId,(g,state)=>{guard(state);
-            g.contributions.push({...stamp(agent),content,created:new Date().toISOString()});
+            g.contributions.push({...stamp(agent),content,created:new Date().toISOString(),...(workflowExecution?{...workflowExecution}: {})});
+            workflowExecution=null;
             g.nextMemberIndex=g.contributions.length;g.updatedAt=new Date().toISOString();});},
           onReview(review){saveGoal(goalId,(g,state)=>{guard(state);g.workflowReview=review;});}
         });
-        synthesis=output.synthesis;outputCheck=output.outputCheck;
+        synthesis=output.synthesis;outputCheck=output.outputCheck;finalExecution=workflowExecution;
         lead=input.roster.find(agent=>agent.id===initial.workflow.leadId);
       }else if(!initial.skillId && !initial.methodText && !initial.sourceContext && !initial.delegatedStepId){
         // A team, as in Linger: the lead plans who does what, each member posts its part, a checker reviews when the
@@ -181,7 +191,9 @@ function createRoomTurns({getState,updateState,runner,resolveAttachments,notify=
         let fresh=roomGoalState(getState()).find(x=>x.id===goalId);
         if(!fresh.team){
           setPhase(lead,"planning");
-          const raw=await (await runner(signal,lead)).complete(T.planPrompt({objective:fresh.objective,members:view.members,lead,room:view.room.name,documents:view.pages}),signal); signal.throwIfAborted();
+           const planRunner=await runner(signal,lead);
+           const raw=await planRunner.complete(T.planPrompt({objective:fresh.objective,members:view.members,lead,room:view.room.name,documents:view.pages}),signal); signal.throwIfAborted();
+           rememberExecution(planRunner);
           const team=T.readPlan(raw,view.members,lead,fresh.objective);
           saveGoal(goalId,g=>{g.team=team;g.updatedAt=new Date().toISOString();});
           post({role:"assistant",kind:"room-team-plan",team,...stampOf(lead),
@@ -205,27 +217,32 @@ function createRoomTurns({getState,updateState,runner,resolveAttachments,notify=
           setPhase(agent,"working");
           // A personal agent works its part with its own tools (browser, search, connectors), as in its own chat.
           const stepRunner=await runner(signal,agent,{tools:true,conversationId:view.chat.id});
-          const result=await stepRunner.complete(T.memberPrompt({agent,assignment,plan:team,objective:fresh.objective,room:view.room.name,prior:fresh.contributions||[],documents:view.pages,sources}),signal); signal.throwIfAborted();
+           const result=await stepRunner.complete(T.memberPrompt({agent,assignment,plan:team,objective:fresh.objective,room:view.room.name,prior:fresh.contributions||[],documents:view.pages,sources}),signal); signal.throwIfAborted();
+           const stepMeta=rememberExecution(stepRunner);
           sameMembers();
           if(typeof result!=="string"||!result.trim()) throw Error(agent.name+" returned nothing.");
           const content=T.unwrap(result).slice(0,8000);
-          saveGoal(goalId,(g,state)=>{if(g.status==="stopped")return g;g.contributions??=[];g.contributions.push({content,created:new Date().toISOString(),...stampOf(agent),...(stepRunner.lastPrimeProgress?{primeProgress:stepRunner.lastPrimeProgress,toolReceipts:stepRunner.lastToolReceipts||[]}:{})});g.nextMemberIndex=index+1;g.updatedAt=new Date().toISOString();stepRunner.commitProgress?.(state);return g;});
-          post({role:"assistant",kind:"room-goal-step",content,assignment:assignment.task,...(stepRunner.lastTools?.length?{tools:[...new Set(stepRunner.lastTools)]}:{}),...(stepRunner.lastPrimeProgress?{primeProgress:stepRunner.lastPrimeProgress,toolReceipts:stepRunner.lastToolReceipts||[]}:{}),...(sources.length?{webSources:sources.map(r=>({title:String(r.title).slice(0,200),url:r.url}))}:{}),...stampOf(agent)});
+          saveGoal(goalId,(g,state)=>{if(g.status==="stopped")return g;g.contributions??=[];g.contributions.push({content,...(stepMeta||{}),created:new Date().toISOString(),...stampOf(agent),...(stepRunner.lastPrimeProgress?{primeProgress:stepRunner.lastPrimeProgress,toolReceipts:stepRunner.lastToolReceipts||[]}:{})});g.nextMemberIndex=index+1;g.updatedAt=new Date().toISOString();stepRunner.commitProgress?.(state);return g;});
+          post({role:"assistant",kind:"room-goal-step",content,assignment:assignment.task,...(stepMeta||{}),...(stepRunner.lastTools?.length?{tools:[...new Set(stepRunner.lastTools)]}:{}),...(stepRunner.lastPrimeProgress?{primeProgress:stepRunner.lastPrimeProgress,toolReceipts:stepRunner.lastToolReceipts||[]}:{}),...(sources.length?{webSources:sources.map(r=>({title:String(r.title).slice(0,200),url:r.url}))}:{}),...stampOf(agent)});
         }
         current=roomGoalState(getState()).find(x=>x.id===goalId); if(!current || current.status==="stopped") return current;
         // Draft and refine: the lead reviews, and while there are problems (at most two more rounds) the last member revises.
         if(team.pattern==="loop-until-done" && team.assignments.length){
           for(let round=(current.refineRounds||0); round<2; round++){
             setPhase(lead,"checking");
-            const review=String(await (await runner(signal,lead)).complete(T.checkPrompt({agent:lead,plan:team,objective:current.objective,prior:(current.contributions||[]).slice(-1)}),signal)).trim().slice(0,3000); signal.throwIfAborted();
+            const reviewRunner=await runner(signal,lead);
+            const review=String(await reviewRunner.complete(T.checkPrompt({agent:lead,plan:team,objective:current.objective,prior:(current.contributions||[]).slice(-1)}),signal)).trim().slice(0,3000); signal.throwIfAborted();
+            const reviewMeta=rememberExecution(reviewRunner);
             const done=/^\W*no issues\W*$/i.test(review)||/^-?\s*\**no issues/i.test(review);
-            post({role:"assistant",kind:"room-goal-check",content:done?"Looks right. No more changes needed.":review,...stampOf(lead)});
+            post({role:"assistant",kind:"room-goal-check",content:done?"Looks right. No more changes needed.":review,...(reviewMeta||{}),...stampOf(lead)});
             if(done)break;
             const last=team.assignments.at(-1), agent=view.members.find(a=>a.id===last.agentId)||lead;
             setPhase(agent,"working");
-            const revised=T.unwrap(await (await runner(signal,agent)).complete(T.memberPrompt({agent,assignment:{...last,task:"Revise the draft to fix these problems: "+review.slice(0,1200)},plan:team,objective:current.objective,room:view.room.name,prior:current.contributions||[],documents:view.pages}),signal)).slice(0,8000); signal.throwIfAborted();
-            saveGoal(goalId,g=>{g.contributions.push({content:revised,created:new Date().toISOString(),...stampOf(agent)});g.refineRounds=round+1;});
-            post({role:"assistant",kind:"room-goal-step",content:revised,assignment:"Revision "+(round+1)+": fixing the review's points",...stampOf(agent)});
+            const revisionRunner=await runner(signal,agent);
+            const revised=T.unwrap(await revisionRunner.complete(T.memberPrompt({agent,assignment:{...last,task:"Revise the draft to fix these problems: "+review.slice(0,1200)},plan:team,objective:current.objective,room:view.room.name,prior:current.contributions||[],documents:view.pages}),signal)).slice(0,8000); signal.throwIfAborted();
+            const revisionMeta=rememberExecution(revisionRunner);
+            saveGoal(goalId,g=>{g.contributions.push({content:revised,...(revisionMeta||{}),created:new Date().toISOString(),...stampOf(agent)});g.refineRounds=round+1;});
+            post({role:"assistant",kind:"room-goal-step",content:revised,assignment:"Revision "+(round+1)+": fixing the review's points",...(revisionMeta||{}),...stampOf(agent)});
             current=roomGoalState(getState()).find(x=>x.id===goalId);
           }
         }
@@ -235,9 +252,11 @@ function createRoomTurns({getState,updateState,runner,resolveAttachments,notify=
           let verdict=current.teamVerdict;
           if(!verdict){
             setPhase(lead,"judging");
-            verdict=T.readJudgement(await (await runner(signal,lead)).complete(T.judgePrompt({lead,plan:team,objective:current.objective,candidates:finalWork}),signal),finalWork); signal.throwIfAborted();
+            const judgeRunner=await runner(signal,lead);
+            verdict=T.readJudgement(await judgeRunner.complete(T.judgePrompt({lead,plan:team,objective:current.objective,candidates:finalWork}),signal),finalWork); signal.throwIfAborted();
+            const judgeMeta=rememberExecution(judgeRunner);
             saveGoal(goalId,g=>{g.teamVerdict=verdict;});
-            post({role:"assistant",kind:"room-goal-verdict",content:"I'm going with "+verdict.winner+"'s candidate. "+verdict.why+(verdict.runnerUp?" Runner-up: "+verdict.runnerUp+".":""),...stampOf(lead)});
+            post({role:"assistant",kind:"room-goal-verdict",content:"I'm going with "+verdict.winner+"'s candidate. "+verdict.why+(verdict.runnerUp?" Runner-up: "+verdict.runnerUp+".":""),...(judgeMeta||{}),...stampOf(lead)});
           }
           finalWork=finalWork.filter(c=>c.agentName===verdict.winner);
         }
@@ -245,15 +264,19 @@ function createRoomTurns({getState,updateState,runner,resolveAttachments,notify=
         if(team.checkerId && !check){
           const checker=view.members.find(a=>a.id===team.checkerId)||lead;
           setPhase(checker,"checking");
-          check=String(await (await runner(signal,checker)).complete(T.checkPrompt({agent:checker,plan:team,objective:current.objective,prior:current.contributions}),signal)).trim().slice(0,4000); signal.throwIfAborted();
+            const checkerRunner=await runner(signal,checker);
+            check=String(await checkerRunner.complete(T.checkPrompt({agent:checker,plan:team,objective:current.objective,prior:current.contributions}),signal)).trim().slice(0,4000); signal.throwIfAborted();
+            const checkerMeta=rememberExecution(checkerRunner);
           saveGoal(goalId,g=>{g.teamCheck=check;});
-          post({role:"assistant",kind:"room-goal-check",content:check,...stampOf(checker)});
+            post({role:"assistant",kind:"room-goal-check",content:check,...(checkerMeta||{}),...stampOf(checker)});
         }
         // A paired agent on another computer (Tailscale) may add a recommendation, used as reference only.
         const work=[...finalWork];
         if(mayContactPeer(current)){const advice=await pairedAdvice(current,signal);if(advice)work.push({agentName:"Paired agent (reference only)",content:advice});}
         setPhase(lead,"writing up");
-        synthesis=String(await (await runner(signal,lead)).complete(T.finalPrompt({lead,plan:team,objective:current.objective,prior:work,check}),signal)).replace(/<think>[\s\S]*?<\/think>/g,"").trim();
+        const synthesisRunner=await runner(signal,lead);
+        synthesis=String(await synthesisRunner.complete(T.finalPrompt({lead,plan:team,objective:current.objective,prior:work,check}),signal)).replace(/<think>[\s\S]*?<\/think>/g,"").trim();
+        finalExecution=rememberExecution(synthesisRunner);
         synthesis=T.unwrap(synthesis);
       }else{
         for(let index=startIndex; index<view.members.length; index++) {
@@ -272,11 +295,13 @@ function createRoomTurns({getState,updateState,runner,resolveAttachments,notify=
             {role:"system",content:"You are "+agent.name+" in a cooperative Agoragentic room goal. Your role: "+(agent.goal||agent.capabilities?.join(", ")||"Collaborate on the objective")+". Return a concise contribution with evidence, status, unresolved questions and a proposed next action. Do not claim external actions.\n\nMethod:\n"+String(fresh.memberMethodText??fresh.methodText??"").slice(0,6000)},
             {role:"user",content:JSON.stringify({objective:fresh.objective,room:view.room.name,participants:view.members.map(a=>a.name),documents:view.pages.map(p=>({title:p.title,body:p.body.slice(0,600)})),selectedSources:fresh.sourceContext?.sourceKeys||[],sourceReference,priorContributions:prior})}
           ];
-          const result=await (await runner(signal,agent)).complete(messages,signal); signal.throwIfAborted();
+          const memberRunner=await runner(signal,agent);
+          const result=await memberRunner.complete(messages,signal); signal.throwIfAborted();
+          const memberMeta=rememberExecution(memberRunner);
           const afterView=readRoom(initial.conversationId);if((fresh.memberAgentIds||[]).join("|")!==afterView.members.map(agent=>agent.id).join("|")) throw Error("Room membership changed while the goal was running.");
           if(fresh.sourceContext?.sourceKeys?.length && !(await validateSources(fresh.sourceContext.sourceKeys, fresh))) throw Error("A selected source changed while this contribution was running.");
           if(typeof result!=="string"||!result.trim()) throw Error(agent.name+" returned no contribution.");
-          saveGoal(goalId,g=>{if(g.status==="stopped")return g;g.contributions??=[];g.contributions.push({content:result.trim().slice(0,8000),created:new Date().toISOString(),...stamp});g.nextMemberIndex=index+1;g.updatedAt=new Date().toISOString();return g;});
+          saveGoal(goalId,g=>{if(g.status==="stopped")return g;g.contributions??=[];g.contributions.push({content:result.trim().slice(0,8000),created:new Date().toISOString(),...stamp,...(memberMeta||{})});g.nextMemberIndex=index+1;g.updatedAt=new Date().toISOString();return g;});
         }
         current=roomGoalState(getState()).find(x=>x.id===goalId); if(!current || current.status==="stopped") return current;
         if(current.sourceContext?.sourceKeys?.length && !(await validateSources(current.sourceContext.sourceKeys, current))) throw Error("A selected source changed before the room result was finalized.");
@@ -289,9 +314,9 @@ function createRoomTurns({getState,updateState,runner,resolveAttachments,notify=
         const sourceReference=(runContext.snapshots||[]).map(source=>({label:String(source.label||"Source").slice(0,180),provider:source.provider,excerpt:String(source.excerpt||"").slice(0,2400),url:source.url||null}));
         working.get("room-goal:"+goalId).stamp={agentId:lead.id,agentName:lead.name,agentPortrait:lead.portrait,avatarSerial:lead.avatarSerial,agentAvatarSeed:lead.avatarSeed,phase:"synthesis"}; notify(view.chat.id);
         const prompt=retry=>roomSynthesisMessages({method:current.methodText,objective:current.objective,lead:lead.name,contributions:prior,selectedSources:sourceReference,retry});
-        if(current.skillId){const reviewed=await reviewSynthesis(async retry=>{signal.throwIfAborted();const result=await (await runner(signal,lead)).complete(prompt(retry),signal);signal.throwIfAborted();return result;});synthesis=reviewed.text;outputCheck={attempts:reviewed.attempts,check:reviewed.check,outcome:reviewed.outcome};}
+        if(current.skillId){const reviewed=await reviewSynthesis(async retry=>{signal.throwIfAborted();const synthesisRunner=await runner(signal,lead);const result=await synthesisRunner.complete(prompt(retry),signal);signal.throwIfAborted();finalExecution=rememberExecution(synthesisRunner);return result;});synthesis=reviewed.text;outputCheck={attempts:reviewed.attempts,check:reviewed.check,outcome:reviewed.outcome};}
         // The summary is the lead agent's: it runs on the lead's own model, or the shared one.
-        else synthesis=await (await runner(signal,lead)).complete(prompt(false),signal);
+        else {const synthesisRunner=await runner(signal,lead);synthesis=await synthesisRunner.complete(prompt(false),signal);finalExecution=rememberExecution(synthesisRunner);}
       }
       if(typeof synthesis!=="string"||!synthesis.trim()) throw Error("The lead agent returned no synthesis.");
       if(current.sourceContext?.sourceKeys?.length && !(await validateSources(current.sourceContext.sourceKeys, current))) throw Error("A selected source changed before the room result was finalized.");
@@ -308,7 +333,8 @@ function createRoomTurns({getState,updateState,runner,resolveAttachments,notify=
         if(!room || JSON.stringify(room.memberAgentIds)!==JSON.stringify(g.memberAgentIds))
           throw Error("Room membership changed before the room result was committed.");
         const stamp=new Date().toISOString();
-        Object.assign(g,{status:"completed",completedAt:stamp,finalizedAt:stamp,updatedAt:stamp,result:finalResult.slice(0,12000)});
+        const executions=modelExecutions.slice(-24);
+        Object.assign(g,{status:"completed",completedAt:stamp,finalizedAt:stamp,updatedAt:stamp,result:finalResult.slice(0,12000),...(finalExecution?.model?{model:finalExecution.model}:{}),...(finalExecution?.modelRouting?.automatic?{modelRouting:finalExecution.modelRouting}:{}),...(executions.length>1?{modelExecutions:executions}: {})});
         if(outputCheck)g.outputCheck=outputCheck;
         const receipt=finalizeRun(state,g,"completed",stamp),keys=receipt?.sourceKeys||[];
         const chat=state.conversations.find(c=>c.id===g.conversationId);
@@ -316,7 +342,7 @@ function createRoomTurns({getState,updateState,runner,resolveAttachments,notify=
           chat.updated=stamp;
           // A team goal already shows your goal at the top; others add it with the result.
           if(!chat.messages.some(m=>m.roomGoalId===goalId && m.role==="user"))chat.messages.push({role:"user",content:"Room goal: "+g.objective,created:stamp,roomGoalId:goalId,skillRunId:g.skillRunId||null});
-          chat.messages.push({role:"assistant",content:g.result,kind:"room-goal-result",...(g.team?{agentId:lead.id,agentName:lead.name,agentPortrait:lead.portrait,avatarSerial:lead.avatarSerial,agentAvatarSeed:lead.avatarSeed}:{}),roomGoalId:goalId,roomSkillId:g.skillId||null,workflow:g.workflow||null,
+          chat.messages.push({role:"assistant",content:g.result,kind:"room-goal-result",...(g.team?{agentId:lead.id,agentName:lead.name,agentPortrait:lead.portrait,avatarSerial:lead.avatarSerial,agentAvatarSeed:lead.avatarSeed}:{}),...(g.model?{model:g.model}:{}),...(g.modelRouting?{modelRouting:g.modelRouting}:{}),...(g.modelExecutions?{modelExecutions:g.modelExecutions}:{}),roomGoalId:goalId,roomSkillId:g.skillId||null,workflow:g.workflow||null,
               skillRunId:g.skillRunId||null,skillRunReceipt:receipt,outputCheck:g.outputCheck||null,privateWork:Boolean(keys.length),
               skillSourceKeys:keys,...(keys.length?{followUpDraft:g.result.slice(lead.name.length+" synthesis:\n".length),draftOffset:lead.name.length+" synthesis:\n".length,draftId:"draft_"+require("node:crypto").randomUUID(),draftRevision:1}:{}),created:stamp});
         }
@@ -458,7 +484,8 @@ const goal=updateState(state=>{const goals=roomGoalState(state), row={id:"roomgo
         // A reply that opens by tagging a room member ("@Scout Your shop is…") reads as noise; the tag goes.
         for(const m of selectedMembers){const head=String(result).match(/^\s*@([^\s,:]+)[,:]?\s+/);if(head&&head[1].toLowerCase()===m.name.toLowerCase().replace(/\s+/g,"")){result=result.slice(head[0].length);result=(result[0]||"").toUpperCase()+result.slice(1);break;}}
         const cleanResult=result.trim().slice(0,8000), surface=await generatedSurface(cleanResult,message,signal);
-        replies.push({role:"assistant",kind:"room-agent-reply",content:cleanResult,...(agentRunner.lastTools?.length?{tools:[...new Set(agentRunner.lastTools)]}:{}),...(agentRunner.lastPrimeProgress?{primeProgress:agentRunner.lastPrimeProgress,toolReceipts:agentRunner.lastToolReceipts||[]}:{}),...(surface?{generatedSurface:surface}:{}),...stamp,...(privateTurn?{privateWork:true}:{}),agentAvatarSerial:agent.avatarSerial,created:new Date().toISOString()});
+        const replyMeta=executionMeta(agentRunner);
+        replies.push({role:"assistant",kind:"room-agent-reply",content:cleanResult,...(replyMeta||{}),...(agentRunner.lastTools?.length?{tools:[...new Set(agentRunner.lastTools)]}:{}),...(agentRunner.lastPrimeProgress?{primeProgress:agentRunner.lastPrimeProgress,toolReceipts:agentRunner.lastToolReceipts||[]}:{}),...(surface?{generatedSurface:surface}:{}),...stamp,...(privateTurn?{privateWork:true}:{}),agentAvatarSerial:agent.avatarSerial,created:new Date().toISOString()});
         completedRunners.push(agentRunner);
       }
       guard();

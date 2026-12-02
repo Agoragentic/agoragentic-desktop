@@ -41,6 +41,37 @@ for(const custom of [false,true])test(`actual Prime adapter propagates watchdog 
   assert.equal(aborted,true);assert.equal(outer.signal.aborted,false);
 });
 
+test("Prime emits host-observed activity before and after a web tool", async () => {
+  const events = [];
+  const turn = createPrimeTurn(".", { spawn: runner([
+    { ...call("search-1", "web_search"), arguments: { query: "latest news" } },
+    { kind: "assistant", text: "done" },
+  ]) });
+  const result = await turn({ ...base, assistantTools: { catalog: () => [{ name: "web.search" }], execute: async () => ({ results: [] }) }, onToolActivity: event => events.push(event), activityRunId: "run-1" });
+  assert.equal(result.text, "done");
+  assert.deepEqual(events.map(event => event.status), ["started", "completed"]);
+  assert.equal(events[0].id, "search-1");
+  assert.equal(events[0].runId, "run-1");
+  assert.equal(events[0].name, "web.search");
+  assert.equal(events[0].source.query, "latest news");
+  assert.equal(events[1].elapsedMs >= 0, true);
+});
+
+test("Prime activity redacts URL credentials and marks an error result failed", async () => {
+  const events = [];
+  const turn = createPrimeTurn(".", { spawn: runner([
+    { ...call("read-1", "web_open"), arguments: { url: "https://user:secret@example.com/read?token=hidden#key" } },
+    { kind: "assistant", text: "The page failed." },
+  ]) });
+  const result = await turn({ ...base, assistantTools: { catalog: () => [{ name: "web.open" }], execute: async () => {
+    assert.equal(events.at(-1).status, "started"); return { isError: true };
+  } }, onToolActivity: e => events.push(e) });
+  assert.deepEqual(events.map(e => e.status), ["started", "failed"]);
+  assert.equal(events[0].source.url, "https://example.com/read");
+  assert.doesNotMatch(JSON.stringify(events), /secret|hidden|token|key/);
+  assert.equal(result.receipts[0].status, "failed");
+});
+
 test("actual adapter binds read recovery to completed evidence and stops a second loop",async()=>{
   const packets=[];let reads=0;
   const turn=createPrimeTurn(".",{spawn:runner([call("a"),call("b"),call("c"),call("d"),call("e"),call("not-executed")],packets)});
@@ -176,6 +207,29 @@ test("room turn commits its tool receipts and releases completed reservations at
   assert.equal(Object.keys(final.primeRoomRuns).length,0);
   assert.equal(final.conversations[0].messages.length,2);
   assert.equal(final.conversations[0].messages[1].primeProgress.receipts[0].state,"completed");
+});
+
+test("room Prime persists host-observed activity with agent identity and safe source", async t => {
+  const dir=fs.mkdtempSync(path.join(os.tmpdir(),"prime-room-activity-"));
+  t.after(()=>fs.rmSync(dir,{recursive:true,force:true,maxRetries:8,retryDelay:100}));
+  const store=openStore(dir);
+  store.updateState(state=>{state.conversations=[{id:"room",roomId:"r",messages:[]}];});
+  const seen=[];
+  const run=async ({activityRunId,onToolActivity})=>{
+    await onToolActivity({id:"search-1",runId:activityRunId,name:"web.search",status:"started",source:{query:"latest news",secret:"do-not-store"},arguments:{token:"no"}});
+    await onToolActivity({id:"search-1",runId:activityRunId,name:"web.search",status:"completed",source:{query:"latest news"},output:"private result"});
+    return {text:"Room answer",progress:{status:"completed",receipts:[]},receipts:[]};
+  };
+  await persistence.runRoomPrime({store,run,conversationId:"room",agentId:"writer",agentName:"Writer",input:{...base},notifyActivity:(_id,event)=>seen.push(event)});
+  const trail=store.getState().conversations[0].activityTrail;
+  assert.equal(trail.length,1);
+  assert.equal(trail[0].status,"completed");
+  assert.equal(trail[0].agentId,"writer");
+  assert.equal(trail[0].agentName,"Writer");
+  assert.deepEqual(trail[0].source,{query:"latest news"});
+  assert.equal(Object.hasOwn(trail[0],"arguments"),false);
+  assert.equal(Object.hasOwn(trail[0],"output"),false);
+  assert.deepEqual(seen.map(event=>event.status),["started","completed"]);
 });
 
 test("room completed effect stays reserved if the enclosing room reply never commits",async t=>{

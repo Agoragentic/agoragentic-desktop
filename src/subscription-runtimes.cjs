@@ -68,7 +68,7 @@ function candidates(kind) {
 
 async function codexAccountAndModels(exe) {
   const result = { signedIn: null, plan: null, models: [] };
-  const send = (child, o) => child.stdin.write(JSON.stringify(o) + "\n");
+  const send = (child, o) => { try { child.stdin.write(JSON.stringify(o) + "\n"); } catch {} };
   let got = 0;
   await new Promise((resolve) => {
     const shell = /\.(cmd|bat)$/i.test(exe);
@@ -77,6 +77,8 @@ async function codexAccountAndModels(exe) {
     const end = () => { clearTimeout(timer); try { child.kill(); } catch {} resolve(); };
     const timer = setTimeout(end, 25000);
     child.on("error", end);
+    child.on("close", end);
+    child.stdin.on("error", end);
     child.stdout.on("data", (d) => {
       buf += d; let i;
       while ((i = buf.indexOf("\n")) >= 0) {
@@ -118,17 +120,35 @@ function removeLater(dir, tries = 6) {
   catch { if (tries > 0) setTimeout(() => removeLater(dir, tries - 1), 1500).unref?.(); }
 }
 
-function createSubscriptionRuntimes({ now = () => Date.now() } = {}) {
+const DISCOVERY_TTL_MS = 5 * 60 * 1000;
+const VERSION_PROBE_TIMEOUT_MS = 5000;
+
+async function boundedMap(items, limit, fn) {
+  const out = new Array(items.length);
+  let next = 0;
+  async function worker() {
+    while (true) {
+      const i = next++;
+      if (i >= items.length) return;
+      out[i] = await fn(items[i], i);
+    }
+  }
+  await Promise.all(Array.from({ length: Math.min(limit, items.length) }, worker));
+  return out;
+}
+
+function createSubscriptionRuntimes({ now = () => Date.now(), runImpl = run, candidatesImpl = candidates } = {}) {
   let cache = null, pending = null;
 
   async function inspect(kind) {
     const def = RUNTIMES[kind];
-    const found = candidates(kind);
+    const found = candidatesImpl(kind);
     if (!found.length) return { id: kind, label: def.label, status: "not_installed", message: "Install " + def.label + " to use your subscription.", models: [] };
     // The newest copy wins (PATH, npm, or Claude Desktop's own).
     let best = null;
-    for (const exe of found) {
-      const v = await run(exe, ["--version"], { timeoutMs: 15000 });
+    const probes = await boundedMap(found, 4, (exe) => runImpl(exe, ["--version"], { timeoutMs: VERSION_PROBE_TIMEOUT_MS }));
+    for (let i = 0; i < found.length; i++) {
+      const exe = found[i], v = probes[i];
       const version = (String(v.out).match(/\d+\.\d+\.\d+/) || [])[0];
       if (version && (!best || atLeast(version, best.version))) best = { exe, version };
     }
@@ -141,7 +161,7 @@ function createSubscriptionRuntimes({ now = () => Date.now() } = {}) {
       if (r.signedIn === null) return { ...base, status: "error", message: "Couldn't check the Codex sign-in.", models: [] };
       return { ...base, status: "ready", plan: r.plan, models: r.models };
     }
-    const auth = await run(best.exe, ["auth", "status", "--json"], { timeoutMs: 20000 });
+    const auth = await runImpl(best.exe, ["auth", "status", "--json"], { timeoutMs: 20000 });
     let loggedIn = null;
     try { loggedIn = JSON.parse(String(auth.out).trim()).loggedIn; } catch {}
     if (loggedIn === false) return { ...base, status: "sign_in_required", message: def.signIn, models: [] };
@@ -151,16 +171,30 @@ function createSubscriptionRuntimes({ now = () => Date.now() } = {}) {
   }
 
   async function discover({ refresh = false } = {}) {
-    if (!refresh && cache && now() - cache.at < 5 * 60 * 1000) return cache.list;
+    if (!refresh && cache && now() - cache.at < DISCOVERY_TTL_MS) return cache.list;
     pending ??= (async () => {
-      const list = [];
-      for (const kind of Object.keys(RUNTIMES)) { try { list.push(await inspect(kind)); } catch (e) { list.push({ id: kind, label: RUNTIMES[kind].label, status: "error", message: e.message, models: [] }); } }
+      const list = await Promise.all(Object.keys(RUNTIMES).map(async (kind) => {
+        try { return await inspect(kind); }
+        catch (e) { return { id: kind, label: RUNTIMES[kind].label, status: "error", message: e.message, models: [] }; }
+      }));
       cache = { at: now(), list };
       return list;
     })().finally(() => { pending = null; });
     return pending;
   }
   const publicList = (list) => list.map(({ path: _p, ...r }) => r);
+
+  // The model picker must not wait on CLI startup, account reads or model catalog calls.
+  // A snapshot returns the last completed result and starts one coalesced background refresh.
+  function snapshot({ refresh = false } = {}) {
+    const fresh = !!cache && now() - cache.at < DISCOVERY_TTL_MS;
+    const shouldCheck = refresh || !fresh;
+    if (shouldCheck) void discover({ refresh }).catch(() => {});
+    const list = cache?.list || Object.keys(RUNTIMES).map((id) => ({
+      id, label: RUNTIMES[id].label, status: "checking", message: "Checking " + RUNTIMES[id].label + "…", models: [],
+    }));
+    return { list: publicList(list), checking: !!pending || shouldCheck };
+  }
 
   // One answer from a subscription model. Messages are flattened into one prompt (system, then the conversation).
   async function complete({ runtime, model, effort, messages, timeoutMs = 240000 }) {
@@ -196,6 +230,7 @@ function createSubscriptionRuntimes({ now = () => Date.now() } = {}) {
 
   async function rpc(action, p = {}) {
     if (action === "list") return publicList(await discover({ refresh: !!p.refresh }));
+    if (action === "snapshot") return snapshot({ refresh: !!p.refresh });
     throw Error("Unknown subscription runtime action.");
   }
   return { rpc, discover, complete };

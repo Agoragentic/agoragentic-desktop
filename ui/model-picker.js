@@ -7,43 +7,52 @@ const el = (tag, cls, text) => {
   if (text !== undefined) n.textContent = text;
   return n;
 };
-const STATUS = { ready: "Ready", update_needed: "Update needed", sign_in_required: "Sign-in required", not_installed: "Not installed", error: "Unavailable" };
+const STATUS = { ready: "Ready", checking: "Checking…", update_needed: "Update needed", sign_in_required: "Sign-in required", not_installed: "Not installed", error: "Unavailable" };
 const EFFORT = { minimal: "Minimal", low: "Low", medium: "Medium", high: "High", xhigh: "Extra high", max: "Max" };
 
 export function chatModelLabel(s) {
-  if (!s?.provider || s.provider === "starter") return "Qwen 2.5 · Built-in local model";
+  if (!s?.provider || s.provider === "starter") return "Qwen 2.5 0.5B · Basic offline starter";
   if (s.provider === "subscription") return (s.model || "") + " · " + (s.runtime === "claude" ? "Claude Code" : "Codex") + (s.effort ? " · " + (EFFORT[s.effort] || s.effort) : "");
   return s.model || s.provider;
 }
 
 // With `agent`, it edits that agent's own model (or Default, the chat model everyone else uses), as Linger's
 // Runtime settings do per agent.
-export async function openModelPicker(app, { onSaved, openSettings, agent = null, saveChoice = null, defaultLabel = null, defaultNote = null } = {}) {
+export async function openModelPicker(app, { onSaved, openSettings, openSetup, agent = null, saveChoice = null, defaultLabel = null, defaultNote = null } = {}) {
   const modal = el("dialog", "workspace-dialog model-picker-dialog");
   modal.setAttribute("aria-label", "Model for replies");
   const head = el("div", "model-picker-head");
   head.append(el("h2", "", agent ? "Model for " + agent.name : "Model for replies"));
   const close = el("button", "btn ghost icon", "✕"); close.type = "button"; close.setAttribute("aria-label", "Close"); close.onclick = () => modal.close();
   head.append(close);
-  const body = el("div", "model-picker-body", "Checking runtimes…");
+  const body = el("div", "model-picker-body", "Opening model choices…");
   const status = el("p", "status"); status.setAttribute("role", "status");
   const actions = el("div", "model-picker-actions");
   modal.append(head, body, status, actions);
   modal.addEventListener("close", () => modal.remove(), { once: true });
   document.body.append(modal); modal.showModal();
 
-  let data;
+  let data, draft, generation = 0;
   async function load(refresh) {
-    body.textContent = refresh ? "Checking again…" : "Checking runtimes…";
-    try { data = await app.settings("chatModels", { refresh }); } catch (e) { body.textContent = e.message; return; }
-    render();
+    const current = ++generation;
+    try {
+      data = await app.settings("chatModels", { snapshot: true });
+      if (current !== generation || !modal.isConnected) return;
+      render();
+      if (refresh || data.subscriptionsChecking) {
+        status.textContent = "Checking Codex and Claude in the background. Local models are ready to choose.";
+        const checked = await app.settings("chatModels", { refresh: !!refresh });
+        if (current !== generation || !modal.isConnected) return;
+        data = checked; render(); status.textContent = "";
+      }
+    } catch (e) { if (current === generation && modal.isConnected) status.textContent = e.message; }
   }
   function row(label, control) { const r = el("label", "model-picker-row"); r.append(el("span", "muted", label), control); return r; }
 
   function render() {
     const def = data.current;
     // For an agent: its own model, or Default.
-    const c = agent ? (agent.model ? { provider: agent.model.provider, model: agent.model.model || "", runtime: agent.model.runtime || null, effort: agent.model.effort || null } : { provider: "default" }) : def;
+    const c = draft || (agent ? (agent.model ? { provider: agent.model.provider, model: agent.model.model || "", runtime: agent.model.runtime || null, effort: agent.model.effort || null } : { provider: "default" }) : def);
     // Runtimes: this computer, each subscription, each hosted provider.
     const runtimes = (agent ? [{ id: "default", label: "Default · " + (defaultLabel || chatModelLabel(def)), status: "ready", models: [] , isDefault: true }] : []).concat([{ id: "local", label: "On this computer", status: "ready", models: data.local.map((m) => ({ id: m.id, label: m.label, kind: m.kind })) }]
       .concat(data.subscriptions.map((r) => ({ id: r.id, label: r.label, status: r.status, message: r.message, version: r.version, sub: true, models: r.models })))
@@ -89,11 +98,23 @@ export async function openModelPicker(app, { onSaved, openSettings, agent = null
       const want = c.provider === "subscription" && c.model === m?.id ? c.effort : m?.defaultEffort;
       if (want && (m?.efforts || []).includes(want)) effortSelect.value = want;
     }
-    rtSelect.onchange = fill; modelSelect.onchange = fillEffort;
+    function rememberChoice() {
+      const r = runtimes.find(x => x.id === rtSelect.value);
+      draft = r.isDefault ? { provider: "default" } : r.id === "local"
+        ? { provider: modelSelect.value === "starter" ? "starter" : "library", model: modelSelect.value }
+        : r.provider ? { provider: r.provider, model: modelInput.value }
+        : { provider: "subscription", runtime: r.id, model: modelSelect.value, effort: effortSelect.value };
+    }
+    rtSelect.onchange = () => { fill(); rememberChoice(); };
+    modelSelect.onchange = () => { fillEffort(); rememberChoice(); };
+    modelInput.oninput = rememberChoice; effortSelect.onchange = rememberChoice;
     body.replaceChildren(row("Runtime", rtSelect), modelRow, effortRow, note);
+    const routing = data.workRouting;
+    if (routing?.ready) body.append(el("p", "muted model-picker-note", "Automatic local routing is " + (routing.enabled ? "on" : "off") + ". Work model: " + (routing.target?.label || routing.model?.model) + ". " + (agent ? "Choose Default to allow harder work to use it; a specific model pins this agent to that choice." : "Harder requests can use it when you select a smaller local model. Change routing in Settings → Models.")));
+    else body.append(el("p", "muted model-picker-note", "The included 0.5B model is a basic offline starter. Find a model for this computer to download, test and enable a stronger local Work model."));
 
     const refresh = el("button", "btn ghost", "Check again"); refresh.type = "button"; refresh.onclick = () => load(true);
-    const more = el("button", "btn ghost", "More in Settings"); more.type = "button"; more.onclick = () => { modal.close(); openSettings?.(); };
+    const more = el("button", "btn ghost", "Find a model for this computer"); more.type = "button"; more.onclick = () => { modal.close(); (openSetup || openSettings)?.(); };
     const cancel = el("button", "btn", "Cancel"); cancel.type = "button"; cancel.onclick = () => modal.close();
     const save = el("button", "btn primary", "Save"); save.type = "button";
     save.onclick = async () => {

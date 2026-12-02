@@ -20,8 +20,11 @@ test("observes a unique harmless process exit without termination", { skip: proc
   const dir = await fsp.mkdtemp(path.join(os.tmpdir(), "agora-observer-test-"));
   const exe = await fixture(dir);
   const receipt = path.join(dir, "receipt.json");
-  const observer = await startObservation({ executablePath: exe, receiptPath: receipt, timeoutMs: 10000 });
-  const child = spawn(exe, ["1500"], { windowsHide: true, stdio: "ignore" });
+  // A loaded Windows runner can spend several seconds enumerating MainModule
+  // handles. Keep the harmless fixture alive long enough for the observer's
+  // ready handshake and a complete poll before asserting its real exit code.
+  const observer = await startObservation({ executablePath: exe, receiptPath: receipt, timeoutMs: 30000 });
+  const child = spawn(exe, ["12000"], { windowsHide: true, stdio: "ignore" });
   const exited = new Promise(resolve => child.once("exit", resolve));
   await exited;
   const result = await observer.stop();

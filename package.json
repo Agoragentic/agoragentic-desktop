@@ -1,8 +1,9 @@
 {
   "name": "agoragentic-desktop",
   "productName": "Agoragentic Desktop",
-  "version": "0.19.8",
+  "version": "0.19.9",
   "private": true,
+  "license": "Apache-2.0",
   "description": "A local workspace for conversations, Marketplace capabilities, and agent handoffs.",
   "author": "Agoragentic",
   "main": "src/main.cjs",
@@ -35,6 +36,8 @@
       "!**/*.map",
       "package.json",
       "README.md",
+      "LICENSE",
+      "NOTICE",
       "THIRD-PARTY-NOTICES.txt"
     ],
     "extraResources": [

@@ -156,7 +156,7 @@ for ARCH in "${ARCHES[@]}"; do
   # 4. The fixed snapshot: sources, tracked vendor files, and node_modules with this architecture's speech addon.
   for d in src ui docs build licenses; do ditto "$d" "$STAGE/$d"; done
   ditto vendor/mermaid "$STAGE/vendor/mermaid"
-  cp package.json package-lock.json README.md THIRD-PARTY-NOTICES.txt "$STAGE/"
+  cp package.json package-lock.json README.md LICENSE NOTICE THIRD-PARTY-NOTICES.txt "$STAGE/"
   ditto node_modules "$STAGE/node_modules"
   rm -rf "$STAGE"/node_modules/sherpa-onnx-win-* "$STAGE"/node_modules/sherpa-onnx-linux-* "$STAGE"/node_modules/sherpa-onnx-darwin-*
   (cd "$BUILD" && npm pack --silent "sherpa-onnx-darwin-$ARCH@$SHERPA_VERSION" >/dev/null)
@@ -222,6 +222,8 @@ for ARCH in "${ARCHES[@]}"; do
   if [ "${SKIP_SMOKE:-0}" != 1 ]; then
     node scripts/smoke-personal-agent.cjs "$APP/Contents/MacOS/$PRODUCT" || { echo "The verified app failed its startup test." >&2; exit 1; }
     node scripts/smoke-usage-reporting.cjs "$APP/Contents/MacOS/$PRODUCT" || { echo "The verified app failed its usage consent and restart test." >&2; exit 1; }
+    node scripts/smoke-local-setup.cjs "$APP/Contents/MacOS/$PRODUCT" || { echo "The verified app failed local model inference and restart checks." >&2; exit 1; }
+    node scripts/smoke-model-discovery.cjs "$APP/Contents/MacOS/$PRODUCT" || { echo "The verified app failed responsive model discovery checks." >&2; exit 1; }
   fi
 
   # 6. dmg and .app.tar.gz from the verified app. With your Developer ID electron-builder signs with the hardened

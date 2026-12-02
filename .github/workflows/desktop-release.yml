@@ -106,6 +106,8 @@ jobs:
           $exe = (Resolve-Path (Join-Path $target 'Agoragentic Desktop.exe')).Path
           node scripts/smoke-personal-agent.cjs $exe
           if ($LASTEXITCODE) { exit $LASTEXITCODE }
+          node scripts/smoke-model-discovery.cjs $exe
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
       - uses: actions/upload-artifact@v4
         with:
           name: desktop-windows
@@ -126,7 +128,13 @@ jobs:
       - uses: actions/setup-node@v4
         with: {node-version: 22}
       - run: npm ci
-      - run: node --test tests/mac-platform.test.cjs tests/updater.test.cjs tests/updates-from-releases.test.cjs tests/usage-reporting.test.cjs
+      - name: Test Mac models, scheduling, privacy and updates
+        run: >-
+          node --test tests/mac-platform.test.cjs tests/model-library.test.cjs
+          tests/work-routing.test.cjs tests/work-routing-integration.test.cjs
+          tests/subscription-runtimes.test.cjs tests/models-page-ui.test.cjs
+          tests/room-agents.test.cjs tests/chat-schedules.test.cjs tests/scan-scheduler.test.cjs
+          tests/updater.test.cjs tests/updates-from-releases.test.cjs tests/usage-reporting.test.cjs
       - name: Package and launch the Apple Silicon disk image
         env:
           CSC_LINK: ${{ needs.prepare.outputs.channel == 'stable' && secrets.MACOS_CSC_LINK || '' }}
@@ -148,6 +156,15 @@ jobs:
             unset CSC_LINK CSC_KEY_PASSWORD
           fi
           bash scripts/package-mac.sh arm64
+      - name: Retain native Mac model evidence
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: local-model-macos
+          path: ${{ needs.prepare.outputs.project }}/.smoke-local-setup-*/receipt.json
+          if-no-files-found: warn
+          include-hidden-files: true
+          retention-days: 7
       - uses: actions/upload-artifact@v4
         with:
           name: desktop-macos

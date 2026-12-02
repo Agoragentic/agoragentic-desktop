@@ -145,22 +145,38 @@ function recommendModel(
   catalog,
   freeDiskMiB = Infinity,
 ) {
+  return recommendationDetails(hardware, catalog, freeDiskMiB).model;
+}
+function memoryBudgetMiB(hardware) {
+  const { availableRamMiB, ramMiB } = hardware || {};
+  const free = availableRamMiB ?? ramMiB;
+  if (!Number.isFinite(free)) return 0;
+  const gpu = gpuOf(hardware);
+  return gpu
+    ? Math.min(gpu.freeMiB * 0.82, gpu.freeMiB - 1600)
+    : free - Math.max(1600, free * 0.33);
+}
+function recommendationDetails(hardware, catalog, freeDiskMiB = Infinity) {
   const { availableRamMiB, ramMiB } = hardware;
   const free = availableRamMiB ?? ramMiB;
-  if (!Number.isFinite(free) || free < 1300) return null;
   const gpu = gpuOf(hardware);
-  const budget = gpu
-      ? Math.min(gpu.freeMiB * 0.82, gpu.freeMiB - 1600)
-      : free - Math.max(1600, free * 0.33);
-  return (
-    catalog
+  const budgetMiB = memoryBudgetMiB(hardware);
+  if (!Number.isFinite(free) || free < 1300) return { model: null, budgetMiB, reason: "Not enough free system memory for a larger catalog model." };
+  const model = catalog
       .filter(
         (s) =>
-          s.sizeMiB <= budget &&
+          s.sizeMiB <= budgetMiB &&
           (s.installed || s.sizeMiB + 256 <= freeDiskMiB),
       )
-      .sort((a, b) => b.sizeMiB - a.sizeMiB)[0] || null
-  );
+      .sort((a, b) => b.sizeMiB - a.sizeMiB)[0] || null;
+  const resource = gpu ? "estimated free GPU memory" : "estimated free system-memory budget";
+  return {
+    model,
+    budgetMiB,
+    reason: model
+      ? `Largest catalog model that fits ${resource} and the selected drive's free space.`
+      : `No catalog model fits ${resource} and the selected drive's free space.`,
+  };
 }
 module.exports = {
   inspectHardware,
@@ -171,6 +187,8 @@ module.exports = {
   deviceFor,
   withGpuReserve,
   engineLabel,
+  memoryBudgetMiB,
+  recommendationDetails,
   parseVulkanDevices,
   parseGpuJson,
   recommendModel,

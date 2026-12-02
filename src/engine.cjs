@@ -69,18 +69,22 @@ function createEngine(resources, { platform = process.platform, arch = process.a
     const proc = spawnImpl(binary, args, {
       cwd: path.dirname(binary),
       windowsHide: true,
-      stdio: ["ignore", "ignore", "pipe"],
+      stdio: ["ignore", "pipe", "pipe"],
       env: { ...process.env, LLAMA_API_KEY: token },
     });
     child = proc;
-    let offload = null,
-      tail = "";
-    proc.stderr.on("data", (b) => {
-      const log = tail + b.toString();
-      const m = log.match(/offloaded (\d+)\/(\d+) layers to GPU/i);
-      if (m) offload = m[1] + "/" + m[2];
-      tail = log.slice(-100);
-    });
+    let offload = null;
+    // Current llama.cpp writes informational load evidence to stdout; older
+    // engines use stderr. Keep a bounded, separate partial line per stream.
+    for (const stream of [proc.stdout, proc.stderr]) {
+      let tail = "";
+      stream?.on("data", (b) => {
+        const log = tail + b.toString();
+        const m = log.match(/offloaded (\d+)\/(\d+) layers to GPU/i);
+        if (m) offload = m[1] + "/" + m[2];
+        tail = log.slice(-100);
+      });
+    }
     let failure;
     proc.once("error", (error) => {
       failure = error.message;

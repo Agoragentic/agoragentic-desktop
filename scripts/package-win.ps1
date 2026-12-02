@@ -26,7 +26,7 @@ try {
   }
   & (Join-Path $PSScriptRoot 'prepare-prime-goals.ps1') -OutputRoot (Join-Path $stage 'vendor')
   & (Join-Path $PSScriptRoot 'prepare-prime-agent.ps1') -OutputRoot (Join-Path $stage 'vendor')
-  foreach($name in @('package.json','package-lock.json','README.md','THIRD-PARTY-NOTICES.txt')) {
+  foreach($name in @('package.json','package-lock.json','README.md','LICENSE','NOTICE','THIRD-PARTY-NOTICES.txt')) {
     Copy-Item -LiteralPath (Join-Path $root $name) -Destination $stage
   }
   $builder = Join-Path $stage 'node_modules/electron-builder/cli.js'

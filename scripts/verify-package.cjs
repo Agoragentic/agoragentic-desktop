@@ -78,7 +78,7 @@ function verifyPackage(appDir,source,{signed=false}={}) {
         verifySignedNative(relative,bytes,staged,source);
       }else if(bytes.length!==entry.size || !entry.integrity?.hash || hash(bytes)!==entry.integrity.hash)
         throw Error("Archive content failed verification: "+relative);
-      if(/^(src\/|ui\/|docs\/|README\.md$|THIRD-PARTY-NOTICES\.txt$)/.test(relative)){
+      if(/^(src\/|ui\/|docs\/|README\.md$|LICENSE$|NOTICE$|THIRD-PARTY-NOTICES\.txt$)/.test(relative)){
         if(!bytes.equals(fs.readFileSync(path.join(source,relative))))throw Error("Source differs from archive: "+relative);
         checkProgram(relative,bytes);
         sourceFiles++;
@@ -87,6 +87,10 @@ function verifyPackage(appDir,source,{signed=false}={}) {
     }
   }
   check(header);
+  for(const name of ["LICENSE","NOTICE"]){
+    if(!asar.extractFile(file,name).equals(fs.readFileSync(path.join(source,name))))
+      throw Error("Project license differs from source: "+name);
+  }
   for(const dir of ["src","ui"]){
     for(const entry of fs.readdirSync(path.join(source,dir),{recursive:true,withFileTypes:true})){
       if(!entry.isFile())continue;

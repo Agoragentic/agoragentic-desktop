@@ -243,6 +243,7 @@ async function start() {
       ]),
   });
   const connectLibrary = (id) => library.connect(id ? { id } : {});
+  const workRouting = require("./work-routing.cjs").createWorkRouting(store);
   // Model lanes: a second engine keeps the small Talk model loaded beside the Work model.
   const talkEngine = createEngine(modelDirectory);
   // Unload local models after a quiet period (Settings → Models → Keep models loaded), so a 14B model doesn't hold
@@ -316,7 +317,7 @@ async function start() {
   const lanes = require("./model-lanes.cjs").createModelLanes({ ...store, talkEngine, library, hardware: () => library("hardware") });
   app.once("before-quit", () => talkEngine.stop());
   const localConfig = async (settings) => {
-    if (settings.provider === "library") return connectLibrary();
+    if (settings.provider === "library") return connectLibrary(settings.model || store.getState().modelLibrary?.selected);
     if (settings.provider === "server")
       return {
         endpoint: normalizeEndpoint(settings.endpoint),
@@ -341,10 +342,12 @@ async function start() {
       throw new Error(
         "Choose a local chat model in Models before running this workflow.",
       );
-    const config = override?.provider === "library" ? await connectLibrary(override.model) : await localConfig(settings);
+    const route = forAgent ? workRouting.select({ kind: "agent", current: settings, explicitModel: !!override }) : null;
+    if (route?.model) settings = { ...settings, ...route.model };
+    const config = settings.provider === "library" ? await connectLibrary(settings.model || store.getState().modelLibrary?.selected) : await localConfig(settings);
     const prime=forAgent && (store.getState().agentRuntime || "prime")==="prime";
     return {
-      model: config.model,runtime:prime ? "Prime Agent" : "Local chat",
+      model: config.model,runtime:prime ? "Prime Agent" : "Local chat", modelChoice: { ...settings }, modelRouting: route,
       present: (messages, signal, schema) => localPresentation(config, messages, signal, schema, fetch),
       async complete(messages, signal) {
         if (prime) {
@@ -397,7 +400,7 @@ async function start() {
     if (!opts.tools || !agent?.personal || !personalAgents) return base;
     const st = store.getState();
     if ((st.agentRuntime || "prime") !== "prime") return base;
-    const choice = agent.model || st.settings;
+    const choice = base.modelChoice || agent.model || st.settings;
     if (!["library", "server"].includes(choice?.provider)) return base;
     const ctx = personalAgents.context({ agentId: agent.id, id: opts.conversationId });
     if (!ctx || (!ctx.builtin.length && !ctx.extra.length)) return base;
@@ -406,6 +409,7 @@ async function start() {
     }, async complete(messages, signal) {
       const config = choice.provider === "library" ? await connectLibrary(choice.model) : await localConfig(choice);
       const turn = await require("./prime-persistence.cjs").runRoomPrime({store,run:runPrimeTurn,
+        notifyActivity:notifyConversation,
         conversationId:opts.conversationId,agentId:agent.id,agentName:agent.name,
         input:{ ...config, messages, signal, assistantTools, agentTools: { builtin: ctx.builtin, extra: ctx.extra } }});
       runner.lastTools = turn.tools || [];
@@ -532,11 +536,24 @@ async function start() {
     app.once("before-quit",()=>{clearTimeout(first);clearInterval(hourly);});
   }
   // Schedules from chat (Nod): offers to repeat a check, Run now, a projected monthly cost, and ideas.
+  const scans=require("./scan-scheduler.cjs").createScanScheduler({...store,
+    search:(input)=>webSearch.search(input), open:(input)=>webSearch.open(input),
+    canRead:(id,tool)=>{const c=store.getState().conversations?.find(x=>x.id===id);if(!c)return false;
+      return !c.agentId || !!store.getState().personalAgents?.agents?.find(a=>a.id===c.agentId)?.tools?.includes(tool);},
+    notify:(event)=>event.title?desktopNotify(event):notifyConversation(event.conversationId)});
+  {
+    const pulse=()=>void scans.tick().catch(()=>{});
+    const first=setTimeout(pulse,1000);first.unref();
+    const timer=setInterval(pulse,30000);timer.unref();
+    app.once("before-quit",()=>{clearTimeout(first);clearInterval(timer);scans.close();});
+  }
   const schedules=require("./chat-schedules.cjs").createChatSchedules({...store,
     send:(conversationId,text,scheduleId)=>usage.run("routines",async()=>{
-      await chat("send",{id:conversationId,text,scheduled:scheduleId});
+      const response=await chat("send",{id:conversationId,text,scheduled:scheduleId});
       store.updateState((st)=>{const c=st.conversations.find((x)=>x.id===conversationId);const m=c&&[...c.messages].reverse().find((x)=>x.role==="user"&&x.content===text&&!x.kind);if(m){m.kind="scheduled";m.scheduleId=scheduleId;}});
-      notifyConversation?.(conversationId,"Scheduled run finished");
+      notifyConversation?.(conversationId);
+      const answer=response?.messages?.at(-1);
+      return {status:answer?.toolReceipts?.length||answer?.tool?"responded":"unverified"};
     }),
     estimateCost:()=>{const ev=(store.getState().usage?.events||[]).filter((e)=>e.type==="model"&&e.source==="chat").slice(-20);return ev.length?ev.reduce((t,e)=>t+(e.cost||0),0)/ev.length:0;}});
   {
@@ -547,6 +564,11 @@ async function start() {
     if(action!=="send"||input.scheduled||input.replaceLast)return chat(action,input);
     const c=store.getState().conversations?.find((x)=>x.id===input.id);
     const plain=c&&!c.roomId&&!c.agentInbox&&!c.githubRepo&&!input.sourceRef&&!(input.attachmentIds||[]).length;
+    // Scanning setup and status are host-owned. A plain model reply cannot start a monitor.
+    if(plain&&typeof input.text==="string"){
+      const handled=scans.handleMessage(input.id,input.text);
+      if(handled)return handled;
+    }
     const offer=plain&&typeof input.text==="string"?schedules.offerFor(input.text):null;
     if(offer?.explicit){
       // "… every weekday at 8": offer the schedule instead of asking a model to pretend it can.
@@ -561,7 +583,8 @@ async function start() {
   }
   const guides=require("./skill-library.cjs").createSkillLibrary({...store,runner:()=>runnerForKind("background")});
   const chat = createChat({
-    lanes, subscriptions, usage, ownerMemory, guides,
+    onActivity:notifyConversation,
+    lanes, workRouting, subscriptions, usage, ownerMemory, guides,
     backupRunner:async()=>{const b=store.getState().workModels?.backup;return b && ["starter","library"].includes(b.provider)?runnerFor(null,b):null;},
     agentModel:(conversation)=>personalAgents?.modelFor(conversation)||null,
     desktopInference, inferenceIdentity, inferenceLabel,
@@ -658,6 +681,7 @@ async function start() {
       const headers = { "Content-Type": "application/json" };
       if (config.token) headers.Authorization = "Bearer " + config.token;
       const askedAt = Date.now();
+      const testedItem = input.provider === "library" ? store.getState().modelLibrary?.models?.[input.id] : null;
       const data = await query(
         config.endpoint,
         "/chat/completions",
@@ -687,6 +711,9 @@ async function start() {
         endpoint: input.provider === "server" ? config.endpoint : null,
         model: config.model,
         verifiedAt: new Date().toISOString(),
+        replyMs: Date.now() - askedAt,
+        backend: config.backend || input.provider,
+        ...(testedItem ? { sha256: testedItem.sha256, path: testedItem.path } : {}),
       };
       return {
         ...verified,
@@ -711,6 +738,7 @@ async function start() {
       if (verified.provider === "library")
         await library("select", { id: verified.libraryId });
       store.updateState((s) => {
+        require("./model-setup.cjs").activateTestedModel(s, verified);
         s.settings.provider = verified.provider;
         if (verified.provider === "library") s.settings.model = verified.model;
         if (verified.endpoint) {
@@ -1437,14 +1465,23 @@ async function start() {
   }
   const WORK_KINDS = { schedules: "Schedules", background: "Background upkeep", subagents: "Subagents", selfStarted: "Self-started work", backup: "Backup model" };
   async function chatModelSettings(action, input = {}) {
+    if (action === "workRouting") {
+      if (typeof input.enabled === "boolean") {
+        if (input.enabled && !workRouting.snapshot().ready) throw Error("Run Quick setup to download and test a Work model first.");
+        store.updateState(s => { s.workRouting ??= {}; s.workRouting.enabled = input.enabled; });
+      }
+      return workRouting.snapshot();
+    }
     // The model picker in the chat: local models, subscriptions (Codex, Claude Code) and hosted keys in one list.
     if (action === "chatModels") {
       const s = store.getState();
       const lib = s.modelLibrary?.models || {};
       const local = [{ kind: "starter", id: "starter", label: "Built-in Qwen 2.5 0.5B" }].concat(Object.values(lib).map((m) => ({ kind: "library", id: m.id, label: m.label || m.name || m.id })));
-      const subs = await subscriptions.rpc("list", { refresh: !!input.refresh });
+      // Local choices never wait for optional CLI sign-in/model discovery.
+      const snapshot = input.snapshot ? await subscriptions.rpc("snapshot") : null;
+      const subs = snapshot ? snapshot.list : await subscriptions.rpc("list", { refresh: !!input.refresh });
       const hosted = Object.entries(PROVIDERS).map(([id, p]) => ({ id, label: p.label, hasKey: !!s.providerKeys?.[id] }));
-      return { current: { provider: s.settings.provider, model: s.settings.model || "", runtime: s.settings.runtime || null, effort: s.settings.effort || null }, local, subscriptions: subs, hosted };
+      return { current: { provider: s.settings.provider, model: s.settings.model || "", runtime: s.settings.runtime || null, effort: s.settings.effort || null }, local, subscriptions: subs, subscriptionsChecking: snapshot?.checking || false, hosted, workRouting: workRouting.snapshot() };
     }
     // Free marketplace sign-up from Settings: the new key is saved encrypted here and never sent to the page.
     if (action === "marketQuickstart") {
@@ -1579,7 +1616,7 @@ async function start() {
       tray?.refresh();
       return publicSettings();
     }
-    if (["chatModels", "chatModel", "workModels", "workModel", "marketQuickstart", "marketAccount"].includes(action)) return chatModelSettings(action, input);
+    if (["chatModels", "chatModel", "workModels", "workModel", "workRouting", "marketQuickstart", "marketAccount"].includes(action)) return chatModelSettings(action, input);
     if (action === "powerSaving") {
       const v = input.mode === "off" ? "off" : "smart";
       store.updateState((s) => { s.settings.powerSaving = v; });
@@ -1797,6 +1834,7 @@ async function start() {
     },
     guides:(a,p)=>guides.rpc(a,p),
     schedules:(a,p)=>schedules.rpc(a,p),
+    scans:(a,p)=>scans.rpc(a,p),
     agentBrowser:(a,p)=>agentBrowser.rpc(a,p),
     vault:(a,p)=>vault.rpc(a,p),
     wallet:(a,p)=>wallet.rpc(a,p),

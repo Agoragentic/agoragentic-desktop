@@ -219,6 +219,13 @@
 .model-picker-note { margin:2px 0 0; font-size:12.5px; }
 .model-picker-actions { display:flex; gap:8px; align-items:center; margin-top:12px; }
 .model-picker-actions .spacer { flex:1; }
+.model-upgrade-hint { display:flex; align-items:center; justify-content:space-between; gap:12px; padding:9px 12px; margin-bottom:8px; border:1px solid var(--line); border-radius:12px; color:var(--muted); font-size:12px; }
+.model-upgrade-hint .btn { flex-shrink:0; }
+.model-routing-receipt { display:flex; flex-wrap:wrap; gap:6px; align-items:center; margin-top:8px; color:var(--muted); font-size:12px; }
+.model-routing-progress { flex-basis:100%; color:var(--muted); font-size:12px; padding-top:5px; }
+.working-line:has(.model-routing-progress) { flex-wrap:wrap; }
+.model-picker { max-width:100%; white-space:normal; text-align:left; }
+@media (max-width:720px) { .model-upgrade-hint { align-items:flex-start; flex-direction:column; } }
 .agent-card-model { display:flex; align-items:center; gap:6px; margin:2px 0 0; font-size:12.5px; }
 .agent-card-model strong { font-weight:600; color:#dbe4f0; overflow:hidden; text-overflow:ellipsis; white-space:nowrap; }
 .agents-room-section{margin-top:28px}

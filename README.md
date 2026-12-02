@@ -18,7 +18,7 @@
 
 ## Run your first agent locally
 
-On the welcome screen, choose **Set up a local model**. Expand **Customize**, choose **Use included offline starter** and start a chat. The installer includes the Prime Agent runner, llama.cpp and a small Qwen model. You can try a complete local conversation without an API key, a provider account or a separate model download. Inference on your own hardware has no per-token provider fee. Between jobs, Desktop can unload its models to give GPU memory and RAM back to other apps. [Idle model settings](#give-gpu-memory-back-between-jobs)
+On the welcome screen, choose **Set up a local model**. Desktop checks available RAM, GPU memory and storage, then offers **Download, test & use** for a model that fits. You can choose the drive under **Customize**. It verifies the model file and tests a real reply before selecting it. Already have the same verified file? Desktop reuses it. For a quick offline start without a download, choose **Customize → Use included offline starter**. The installer includes the Prime Agent runner, llama.cpp and Qwen2.5 0.5B. Inference on your own hardware has no per-token provider fee. Between jobs, Desktop can unload its models to give GPU memory and RAM back to other apps. [Idle model settings](#give-gpu-memory-back-between-jobs)
 
 <picture>
   <source media="(max-width: 600px)" srcset="assets/readme/studio/local-mobile.webp">
@@ -46,7 +46,7 @@ For a larger local model, let setup inspect the GPU, RAM and storage, choose the
 
 ## Choose where inference runs
 
-Quick setup checks available RAM, usable GPU memory and free disk space. You can search Hugging Face for a compatible GGUF, inspect model details and choose a different drive. Desktop verifies the downloaded file and separately tests whether the runtime can produce an answer. Windows supports Vulkan and CPU inference. Apple Silicon uses Metal and unified memory.
+Quick setup checks available RAM, usable GPU memory and free disk space. Its recommendation is the largest model in the built-in catalog that fits the estimated budget, not a claim that it wins every benchmark. You can search Hugging Face for a compatible GGUF, inspect model details and choose a different drive. Desktop verifies the downloaded file and separately tests whether the runtime can produce an answer. Windows supports Vulkan and CPU inference. Apple Silicon uses Metal and unified memory.
 
 <picture>
   <source media="(max-width: 600px)" srcset="assets/readme/studio/models-mobile.webp">
@@ -103,7 +103,7 @@ In Smart mode, optional memory learning pauses while the workspace is hidden or 
 
 </details>
 
-The **model picker in chat** also lists installed subscription runtimes, sign-in status, available models and supported reasoning levels. It asks before sharing an existing local conversation with a subscription provider. You can choose a small **Talk** model for short exchanges and a **Work** model for deeper tasks. Room agents use the shared local model by default. You can assign a particular agent its own local, subscription or hosted model. A hosted assignment sends the prompt and relevant context for that agent to the selected provider. For ordinary chat you can also configure OpenAI, Anthropic, Gemini or OpenRouter directly in Settings. [Subscription runtime tests](tests/subscription-runtimes.test.cjs)
+The **Change model** button beside the chat composer lists local models, installed subscription runtimes, sign-in status and supported reasoning levels. It asks before sharing an existing local conversation with a subscription provider. After Quick setup tests a supported catalog model, **Settings → Models → Stronger model for agent work** can automatically move harder requests, room goals, schedules and subagent work from a smaller default local model to that tested model. Chat records the handoff. This uses bounded task rules and known catalog parameter sizes; it does not promise that a larger model will always answer better. It never downloads another model or selects a hosted provider just because a task looks difficult. Pick **Default** for an agent to allow routing; assigning a particular model pins that agent to your choice. You can turn automatic routing off, or separately configure the optional **Talk** and **Work** lanes. A hosted assignment sends the prompt and relevant context for that agent to the selected provider. For ordinary chat you can also configure OpenAI, Anthropic, Gemini or OpenRouter directly in Settings. [Subscription runtime tests](tests/subscription-runtimes.test.cjs)
 
 ## Give a room a goal
 
@@ -263,5 +263,11 @@ Use `npm start` to launch the workspace from source. Run `npm test` for the test
 The native build workflow installs the Windows executable in a chosen folder and launches the Mac app from its mounted DMG. The smoke test creates a room, edits a page, corrects and forgets a profile fact, inspects installed runtimes and calls a workspace tool. [Native release checks](https://github.com/Agoragentic/agoragentic-desktop/actions/workflows/desktop-release.yml) · [Signing and publishing](docs/RELEASING.md)
 
 ## Projects behind Desktop
+
+Agoragentic Desktop's project-authored code and documentation are licensed under
+[Apache-2.0](LICENSE). Third-party components keep their respective licenses;
+see [NOTICE](NOTICE) and the component notices below. The license permits
+commercial reuse and forks, with its attribution and patent terms, and does not
+grant rights to use Agoragentic trademarks beyond Section 6.
 
 The app embeds Prime Intellect’s Prime Agent runner and uses llama.cpp for local inference. Its native chat renderer adapts the OpenIntelligentUI table catalog. Agoragentic supplies the room harness, Memory, evidence tools, Risk Fork, permission checks and receipts. The skill comparison uses decision logic adapted from Recursive Self-Improving Loopers. [Third-party notices and component licenses](THIRD-PARTY-NOTICES.txt) · [Loopers](https://github.com/eelbaz/Recursive-Self-Improving-Loopers)

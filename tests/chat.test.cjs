@@ -36,6 +36,39 @@ test("Prime progress is persisted on the real chat inFlight/assistant surfaces",
   assert.equal(reply.primeProgress.receipts[0].state, "completed");
 });
 
+test("host-observed Prime activity is durably appended and notified without raw arguments", async (t) => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), "agora-chat-activity-trail-"));
+  t.after(() => fs.rmSync(dir, { recursive: true, force: true }));
+  const store = openStore(dir);
+  const engine = { connect: async () => ({ endpoint: "http://127.0.0.1:12800/v1", model: "fixture" }) };
+  const notified = [];
+  const chat = createChat({ ...store, engine, onActivity: (_id, event) => notified.push(event), primeTurn: async ({ onToolActivity, activityRunId }) => {
+    await onToolActivity({ id: "tool-1", runId: activityRunId, name: "web.search", status: "started", startedAt: "2026-12-02T00:00:00.000Z", source: { query: "public news" }, args: { secret: "must not persist" } });
+    await onToolActivity({ id: "tool-1", runId: activityRunId, name: "web.search", status: "completed", startedAt: "2026-12-02T00:00:00.000Z", completedAt: "2026-12-02T00:00:01.000Z", elapsedMs: 1000, source: { query: "public news" }, output: "must not persist" });
+    return { text: "I searched.", tools: ["web.search"], receipts: [{ name: "web.search", status: "completed" }], progress: { status: "completed", receipts: [] } };
+  } });
+  const { id } = await chat("new");
+  await chat("send", { id, text: "Search the news." });
+  const trail = openStore(dir).getState().conversations[0].activityTrail;
+  assert.equal(trail.length, 1);
+  assert.equal(trail[0].status, "completed");
+  assert.equal(trail[0].source.query, "public news");
+  assert.equal("args" in trail[0], false);
+  assert.equal("output" in trail[0], false);
+  assert.deepEqual(notified.map(event => event.status), ["started", "completed"]);
+});
+
+test("startup marks a pending activity trail entry interrupted", async (t) => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), "agora-chat-activity-restart-"));
+  t.after(() => fs.rmSync(dir, { recursive: true, force: true }));
+  const store = openStore(dir);
+  store.updateState(state => state.conversations.push({ id: "old", title: "Old", messages: [], activityTrail: [{ id: "tool-1", runId: "run-1", name: "web.open", status: "started", startedAt: "2026-12-02T00:00:00.000Z", source: { url: "https://example.test" } }] }));
+  createChat({ ...openStore(dir) });
+  const row = openStore(dir).getState().conversations[0];
+  assert.equal(row.activityTrail[0].status, "interrupted");
+  assert.ok(row.activityTrail[0].completedAt);
+});
+
 test("startup marks persisted inFlight effects unknown without replay", async (t) => {
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), "agora-chat-prime-restart-"));
   t.after(() => fs.rmSync(dir, { recursive: true, force: true }));

@@ -1,0 +1,133 @@
+{
+  "audit": {
+    "date": "2026-12-02",
+    "revision": "c0abe8eec776f0dbac552b47182660c4903e4239",
+    "scope": "Source-only SignPath Foundation eligibility inventory; official registry tarball metadata/license read in memory; no dependency, build, account, or external repository changes.",
+    "workflowTrace": {
+      "mode": "single-agent multi-lens",
+      "lenses": ["license/provenance", "packaging", "dependency coverage", "docs-vs-reality"],
+      "verification": [
+        "package.json and package-lock.json read",
+        "THIRD-PARTY-NOTICES.txt and shipped license files read",
+        "prime-agent-loop and prime-sidecar Cargo.toml/Cargo.lock read",
+        "vendor and packaging references inspected",
+        "npm registry metadata queried read-only for direct dependencies"
+      ],
+      "gaps": [
+        "No complete transitive license export was generated",
+        "No binaries, models, node_modules tree, or packaged ASAR were scanned",
+        "SignPath acceptance remains a human decision"
+      ]
+    }
+  },
+  "blockingOrHighRisk": [
+    {
+      "severity": "baseline",
+      "finding": "Project license was missing at the audited base revision",
+      "evidence": ["LICENSE and NOTICE are absent at revision c0abe8e", "candidate worktree now contains Apache-2.0 LICENSE/NOTICE and package.json:6 declares license=Apache-2.0"],
+      "impact": "The base revision was not ready to claim a project license; the candidate licensing change is present but publication and complete component qualification remain pending.",
+      "nextStep": "Keep Apache-2.0 project-authored licensing separate from third-party terms and qualify the candidate release contents."
+    },
+    {
+      "severity": "blocking",
+      "finding": "WalletConnect uses a proprietary community license, not Apache/MIT",
+      "evidence": [
+        "Official npm tarball @walletconnect/sign-client@2.26.1 package/LICENSE.md identifies the WALLETCONNECT COMMUNITY LICENSE AGREEMENT, release date 20 August 2025",
+        "Reproducible tarball SHA-256 is 090f0bd51d9f6c428d5507fe509335ec47a71a624704d998098e6ae4c1ae4744; extracted package/LICENSE.md SHA-256 is 1cb6f8cfe21f54ab1105105717eaa2ba08343037a2a9c41dfd5ab09e3ce270fc (20,091 bytes)",
+        "The license grants non-transferable and non-sublicensable rights and requires a proprietary Reown gateway/network connection for use or redistribution",
+        "The license requires a Reown copyright notice, a copy of the license, and applicable branding when distributed"
+      ],
+      "impact": "This is a concrete non-OSI/proprietary component in the production dependency graph and conflicts with SignPath Foundation's all-components open-source/no-proprietary-code condition.",
+      "nextStep": "Remove or replace @walletconnect/sign-client from the signed product, or use a separate signing/legal route; do not claim Foundation eligibility while it remains bundled."
+    },
+    {
+      "severity": "high",
+      "finding": "Loopers-derived decision logic has no identified upstream license",
+      "evidence": [
+        "README.md:267 says the skill comparison uses decision logic adapted from Recursive-Self-Improving-Loopers",
+        "src/skill-replay.cjs:72-73 labels an independent implementation of the pinned Loopers decision boundary",
+        "GitHub API metadata for eelbaz/Recursive-Self-Improving-Loopers reports license=null and the repository root has no LICENSE file"
+      ],
+      "impact": "The code may be an independent implementation of an algorithmic rule, but the upstream repository's code-license status is unresolved; copied expression or constants cannot be treated as Apache-compatible.",
+      "nextStep": "Keep the implementation explicitly independent and obtain provenance/legal review for any copied expression or constants; do not assert an upstream license."
+    },
+    {
+      "severity": "high",
+      "finding": "Transitive dependency license coverage is incomplete",
+      "evidence": ["package-lock.json contains 561 node_modules package entries", "Cargo.lock contains 142 unique runner packages and 12 sidecar packages"],
+      "impact": "The notices file is not a complete SBOM/license inventory; permissive direct-dependency metadata does not prove every transitive/native license.",
+      "nextStep": "Generate an offline SBOM with license expressions and source checksums for the exact production package and Rust lockfiles."
+    }
+  ],
+  "directNpmDependencies": [
+    {"name":"@earendil-works/pi-agent-core","version":"1.5.2","license":"MIT","source":"https://github.com/earendil-works/pi.git"},
+    {"name":"@earendil-works/pi-ai","version":"1.5.2","license":"MIT","source":"https://github.com/earendil-works/pi.git"},
+    {"name":"@modelcontextprotocol/sdk","version":"1.32.2","license":"MIT","source":"https://github.com/modelcontextprotocol/typescript-sdk.git"},
+    {"name":"@walletconnect/sign-client","version":"2.26.1","license":"WALLETCONNECT COMMUNITY LICENSE AGREEMENT (proprietary/non-OSI; package LICENSE.md)","source":"https://registry.npmjs.org/@walletconnect/sign-client/-/sign-client-2.26.1.tgz","integrity":"sha512-whXnixyot8/8Nyw/TYdfDPmHlVJ7v0ez23sfKZbQOGQm15g5M4pSGfuZAAqRPNASFYLRX5Kwow/FaAaqPolyNg==","tarballSha256":"090f0bd51d9f6c428d5507fe509335ec47a71a624704d998098e6ae4c1ae4744","licenseSha256":"1cb6f8cfe21f54ab1105105717eaa2ba08343037a2a9c41dfd5ab09e3ce270fc","licenseBytes":20091},
+    {"name":"@x402/core","version":"2.32.0","license":"Apache-2.0","source":"registry metadata; repository not returned by query"},
+    {"name":"@x402/evm","version":"2.32.0","license":"Apache-2.0","source":"registry metadata; repository not returned by query"},
+    {"name":"@x402/fetch","version":"2.32.0","license":"Apache-2.0","source":"registry metadata; repository not returned by query"},
+    {"name":"agoragentic","version":"1.7.1","license":"MIT","source":"https://github.com/rhein1/agoragentic-integrations.git"},
+    {"name":"agoragentic-ecf-core","version":"1.5.1","license":"Apache-2.0","source":"https://github.com/rhein1/agoragentic-ecf-core.git"},
+    {"name":"agoragentic-harness-core","version":"0.4.2","license":"Apache-2.0","source":"https://github.com/rhein1/agoragentic-harness-core.git"},
+    {"name":"agoragentic-micro-ecf","version":"0.1.5","license":"Apache-2.0","source":"https://github.com/rhein1/agoragentic-micro-ecf.git"},
+    {"name":"agoragentic-premortem-golden-loop","version":"0.1.7","license":"MIT","source":"https://github.com/rhein1/agoragentic-premortem-golden-loop.git"},
+    {"name":"qrcode","version":"1.5.4","license":"MIT","source":"https://github.com/soldair/node-qrcode.git"},
+    {"name":"sherpa-onnx-node","version":"2.0.3","license":"Apache-2.0","source":"https://github.com/csukuangfj/sherpa-onnx.git"},
+    {"name":"viem","version":"2.58.8","license":"MIT","source":"https://github.com/wevm/viem.git"},
+    {"name":"zod","version":"4.6.7","license":"MIT","source":"https://github.com/colinhacks/zod.git"}
+  ],
+  "directDevDependencies": [
+    {"name":"electron","version":"45.5.0","license":"MIT","source":"https://github.com/electron/electron.git"},
+    {"name":"electron-builder","version":"26.18.0","license":"MIT","source":"https://github.com/electron-userland/electron-builder.git"},
+    {"name":"playwright-core","version":"1.65.1","license":"Apache-2.0","source":"https://github.com/microsoft/playwright.git"}
+  ],
+  "rust": {
+    "workspaceLicense": "MIT",
+    "runner": {"package":"agoragentic-pa-runner","version":"0.10.5","lockUniquePackages":142,"upstream":"pa-agent 0.10.5; Prime Intellect source is cited in THIRD-PARTY-NOTICES.txt"},
+    "sidecar": {"package":"agoragentic-prime-sidecar","version":"0.1.0","lockUniquePackages":12},
+    "licenseGap": "Cargo.lock records checksums and sources but not a complete license expression for each transitive crate in this audit."
+  },
+  "shippedOrReferenced": [
+    {"component":"Electron/Chromium","status":"shipped runtime","licenseClaim":"Electron MIT; Chromium notices referenced","evidence":"THIRD-PARTY-NOTICES.txt:3-5; package.json build files"},
+    {"component":"llama.cpp and OpenMP/Vulkan runtime","status":"starter distribution","licenseClaim":"llama.cpp MIT; runtime notices included","evidence":"THIRD-PARTY-NOTICES.txt:7-11"},
+    {"component":"Qwen2.5 GGUF","status":"starter model / model-specific terms","licenseClaim":"Apache-2.0 per notice","evidence":"THIRD-PARTY-NOTICES.txt:13-16"},
+    {"component":"Fonts","status":"shipped","licenseClaim":"SIL OFL 1.1","evidence":"THIRD-PARTY-NOTICES.txt:18-22; package.json:101-104,183-186"},
+    {"component":"Prime Agent runner and sidecar","status":"shipped native binaries","licenseClaim":"MIT notices; runner embeds upstream pa-agent","evidence":"THIRD-PARTY-NOTICES.txt:48-54; package.json:56-60"},
+    {"component":"GitHub CLI","status":"packaged when present","licenseClaim":"MIT","evidence":"THIRD-PARTY-NOTICES.txt:48-50; package.json:75-83"},
+    {"component":"sherpa-onnx and ONNX Runtime","status":"native speech runtime","licenseClaim":"Apache-2.0 and MIT per notice","evidence":"THIRD-PARTY-NOTICES.txt:60-62; package.json:25-29,221"},
+    {"component":"Windows System.Speech bridge","status":"system library, not redistributed","licenseClaim":"Windows license applies","evidence":"vendor/voice/README.md:1-12"},
+    {"component":"Optional downloaded speech models","status":"remote optional downloads, not shipped","licenseClaim":"model-specific; SenseVoice MODEL_LICENSE and Whisper MIT cited","evidence":"THIRD-PARTY-NOTICES.txt:64-67"}
+  ],
+  "notEvidenceOfIneligibility": [
+    "package.json private=true is package publication metadata, not proof that the repository is privately owned or that source is proprietary.",
+    "WalletConnect is a proven restrictive component; no additional proprietary component was proven by this bounded inventory, and Windows system libraries are expressly treated separately by SignPath policy.",
+    "The notices identify many permissive licenses; WalletConnect is separately proven restrictive, and notices alone do not establish complete native/Rust coverage."
+  ],
+  "upstreamProvenance": {
+    "recursiveSelfImprovingLoopers": {
+      "source": "https://github.com/eelbaz/Recursive-Self-Improving-Loopers",
+      "licenseMetadata": null,
+      "localUse": ["README.md:267", "src/skill-replay.cjs:72-73", "scripts/compare-loopers-gate.cjs"],
+      "status": "UNRESOLVED_UPSTREAM_LICENSE"
+    }
+  },
+  "productionLockLicenseSummary": {
+    "allLockEntries": 561,
+    "entries": 324,
+    "expressions": {"MIT":226,"Apache-2.0":51,"ISC":18,"BSD-3-Clause":13,"SEE LICENSE IN LICENSE.md":4,"0BSD":8,"Unlicense":1,"BSD-2-Clause":1,"(Apache-2.0 AND MIT)":1,"BlueOak-1.0.0":1},
+    "seeLicensePackages": ["@walletconnect/core@2.26.1","@walletconnect/sign-client@2.26.1","@walletconnect/types@2.26.1","@walletconnect/utils@2.26.1"],
+    "method": "package-lock.json entries excluding root and entries marked dev; includes optional/platform packages, not an exact installed-tree SBOM; metadata only, no full source/license scan"
+  },
+  "decision": "BLOCKED_BY_PROPRIETARY_WALLETCONNECT_AND_UNRESOLVED_LOOPERS_PROVENANCE",
+  "candidateLicenseStatus": {
+    "projectLicense": "Apache-2.0 added in candidate worktree LICENSE, NOTICE, package.json, and package-lock.json",
+    "publicationStatus": "pending; this audit does not establish merge, release, or SignPath acceptance"
+  },
+  "requiredBeforeApplication": [
+    "remove or replace WalletConnect or choose a non-SignPath signing route; retain its license only if the product is not claiming Foundation eligibility",
+    "resolve Loopers provenance/license and all transitive package/Rust/native license expressions",
+    "generate exact release SBOM and verify packaged ASAR/installer contents",
+    "review privacy/security behavior and prepare SignPath code-signing policy documentation"
+  ]
+}

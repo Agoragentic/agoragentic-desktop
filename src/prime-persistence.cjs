@@ -1,5 +1,6 @@
 "use strict";
 const {randomUUID}=require("node:crypto");
+const {cleanActivity}=require("./tool-activity.cjs");
 
 // These mutations run inside the workspace store's atomic transaction.
 function reserveTool(state, runId, {identity,name,callId,readOnly}) {
@@ -27,7 +28,7 @@ function recoverJournal(state) {
   for (const row of Object.values(state.primeToolJournal || {})) if (row.state==="requested") row.state="unknown";
 }
 
-async function runRoomPrime({store,run,conversationId,agentId,agentName,input}) {
+async function runRoomPrime({store,run,conversationId,agentId,agentName,input,notifyActivity}) {
   const runId=randomUUID();let progress=null;
   const turn=await run({...input,
     reserveTool:request=>store.updateState(state=>reserveTool(state,runId,request)),
@@ -38,6 +39,22 @@ async function runRoomPrime({store,run,conversationId,agentId,agentName,input}) 
         state.primeRoomRuns ||= {};
         state.primeRoomRuns[runId]={runId,conversationId,agentId,progress:value};
       });
+    },
+    activityRunId:runId,
+    onToolActivity:async event=>{
+      const item=cleanActivity({...event,runId:event?.runId||runId,agentId,agentName});
+      if(!item)return;
+      let saved;
+      await store.updateState(state=>{
+        const chat=state.conversations?.find(c=>c.id===conversationId);
+        if(!chat)throw Error("The room disappeared before its tool activity could be saved.");
+        chat.activityTrail=Array.isArray(chat.activityTrail)?chat.activityTrail:[];
+        const existing=chat.activityTrail.find(row=>row.id===item.id&&row.runId===item.runId);
+        if(existing)Object.assign(existing,item);else chat.activityTrail.push(item);
+        chat.activityTrail=chat.activityTrail.slice(-60);
+        saved={...chat.activityTrail.find(row=>row.id===item.id&&row.runId===item.runId)};
+      });
+      try{await notifyActivity?.(conversationId,saved);}catch{/* UI notification is advisory; durable activity is authoritative. */}
     },
   }).catch(error=>{
     progress=error.primeProgress||progress;

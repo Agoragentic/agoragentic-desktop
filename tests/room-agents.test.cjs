@@ -8,10 +8,10 @@ test("new agents keep distinct stable serials even after all six portraits have 
 });
 test("two room members reply locally in order; second sees first and working state is real",async()=>{
   const state={workspace:{agents:[{id:"a",name:"Mira"},{id:"b",name:"Orbit"}]},roomLibrary:{rooms:[{id:"r",name:"Planning",memberAgentIds:["a","b"]}],pages:[]},conversations:[{id:"c",roomId:"r",messages:[]}]};
-  const seen=[],runner=async()=>({complete:async msgs=>{seen.push([turns.active("c").agentId,JSON.parse(msgs[1].content)]);return "turn "+seen.length;}});
+  const seen=[],runner=async(_signal,agent)=>({model:agent?.id==="a"?"starter-a":"starter-b",modelRouting:agent?.id==="b"?{automatic:true,reason:"test",toLabel:"Work"}:null,complete:async msgs=>{seen.push([turns.active("c").agentId,JSON.parse(msgs[1].content)]);return "turn "+seen.length;}});
   const turns=createRoomTurns({getState:()=>structuredClone(state),updateState:fn=>fn(state),runner});
   const result=await turns.send("c","Plan the review");assert.deepEqual(seen.map(x=>x[0]),["a","b"]);
-  assert.equal(seen[1][1].earlierReplies[0].text,"turn 1");assert.deepEqual(result.messages.slice(1).map(x=>x.agentName),["Mira","Orbit"]);assert.equal(turns.active("c"),null);
+  assert.equal(seen[1][1].earlierReplies[0].text,"turn 1");assert.deepEqual(result.messages.slice(1).map(x=>x.agentName),["Mira","Orbit"]);assert.deepEqual(result.messages.slice(1).map(x=>x.model),["starter-a","starter-b"]);assert.equal(result.messages[2].modelRouting.toLabel,"Work");assert.equal(turns.active("c"),null);
 });
 test("opted-in room goal asks peer with only original objective and reuses advice",async()=>{
   const state={workspace:{agents:[{id:"a",name:"Mira"}]},roomLibrary:{rooms:[{id:"r",name:"Planning",memberAgentIds:["a"]}],pages:[]},conversations:[{id:"c",roomId:"r",messages:[]}],roomGoals:[]};
@@ -63,4 +63,68 @@ test("a sequential room goal's summary runs on the lead agent's model",async()=>
   await turns.waitForGoal?.(goal.id);
   for(let i=0;i<50&&!(state.roomGoals||[]).some(g=>g.status==="completed"||g.status==="failed");i++)await new Promise(r=>setTimeout(r,20));
   assert.deepEqual(used,["Mira","Mira","Orbit","Mira"],"the lead's plan, each member's part, then the lead's final result: "+used.join(", "));
+});
+
+async function waitForGoal(state,id){
+  for(let i=0;i<100;i++){
+    const goal=(state.roomGoals||[]).find(g=>g.id===id);
+    if(goal && ["completed","failed","interrupted","stopped"].includes(goal.status)) return goal;
+    await new Promise(resolve=>setTimeout(resolve,5));
+  }
+  throw Error("room goal did not settle");
+}
+
+test("skill/source goal final result records the successful synthesis model",async()=>{
+  const state={workspace:{agents:[{id:"a",name:"Mira"}]},roomLibrary:{rooms:[{id:"r",name:"Planning",memberAgentIds:["a"]}],pages:[]},conversations:[{id:"c",roomId:"r",messages:[]}],roomGoals:[]};
+  let calls=0;
+  const runner=async()=>({model:"qwen3-8b-q4km",modelRouting:{automatic:true,reason:"difficult work",toLabel:"Qwen3 8B"},complete:async()=>{calls++;return "A grounded skill result.";}});
+  const turns=createRoomTurns({getState:()=>state,updateState:fn=>fn(state),runner});
+  const started=turns.startGoal("c","Summarize the selected source",{skillId:"skill-1",methodText:"Read and summarize",sourceContext:{sourceKeys:[],snapshots:[]}});
+  const done=await waitForGoal(state,started.id);
+  assert.equal(done.status,"completed");assert.ok(calls>=2);
+  assert.equal(done.model,"qwen3-8b-q4km");assert.equal(done.modelRouting.toLabel,"Qwen3 8B");
+  const message=state.conversations[0].messages.find(m=>m.kind==="room-goal-result");
+  assert.equal(message.model,done.model);assert.equal(message.modelRouting.toLabel,"Qwen3 8B");
+  assert.ok(done.contributions.every(c=>c.model==="qwen3-8b-q4km"));
+});
+
+test("workflow replay contributions preserve successful runner metadata",async()=>{
+  const state={workspace:{agents:[{id:"a",name:"Mira"},{id:"b",name:"Orbit"}]},roomLibrary:{rooms:[{id:"r",name:"Planning",memberAgentIds:["a","b"]}],pages:[]},conversations:[{id:"c",roomId:"r",messages:[]}],roomGoals:[]};
+  const runner=async(_signal,agent)=>({model:agent.id==="a"?"qwen3-14b-q4km":"qwen3-8b-q4km",modelRouting:agent.id==="a"?{automatic:true,reason:"difficult work",toLabel:"Qwen3 14B"}:null,complete:async()=>"workflow output"});
+  const turns=createRoomTurns({getState:()=>state,updateState:fn=>fn(state),runner});
+  const started=turns.startGoal("c","Run the saved workflow",{workflow:{tools:[],steps:["contribute","synthesize"],leadId:"a"}});
+  const done=await waitForGoal(state,started.id);
+  assert.equal(done.status,"completed");assert.ok(done.contributions.length>0);
+  assert.ok(done.contributions.every(c=>typeof c.model==="string"));
+  assert.ok(done.modelExecutions?.length>=2);
+  assert.equal(state.conversations[0].messages.find(m=>m.kind==="room-goal-result").model,done.model);
+});
+
+test("a failed runner does not publish successful model metadata",async()=>{
+  const state={workspace:{agents:[{id:"a",name:"Mira"}]},roomLibrary:{rooms:[{id:"r",name:"Planning",memberAgentIds:["a"]}],pages:[]},conversations:[{id:"c",roomId:"r",messages:[]}],roomGoals:[]};
+  const runner=async()=>({model:"qwen3-14b-q4km",modelRouting:{automatic:true,reason:"difficult work"},complete:async()=>{throw Error("synthetic runner failure");}});
+  const turns=createRoomTurns({getState:()=>state,updateState:fn=>fn(state),runner});
+  const started=turns.startGoal("c","Fail before a result",{skillId:"skill-1",methodText:"Read and summarize"});
+  const done=await waitForGoal(state,started.id);
+  assert.equal(done.status,"failed");assert.equal(done.model,undefined);assert.equal(done.modelRouting,undefined);assert.equal(done.modelExecutions,undefined);
+  assert.equal(state.conversations[0].messages.some(m=>m.kind==="room-goal-result"),false);
+});
+
+function teamState(agents){return {workspace:{agents},roomLibrary:{rooms:[{id:"r",name:"Planning",memberAgentIds:agents.map(a=>a.id)}],pages:[]},conversations:[{id:"c",roomId:"r",messages:[]}],roomGoals:[]};}
+test("team checker and synthesis retain every runner model",async()=>{
+  const state=teamState([{id:"a",name:"Mira"},{id:"b",name:"Orbit",goal:"reviewer"}]);
+  const models=["plan-model","member-a","member-b","checker-model","synthesis-model"];let calls=0;
+  const runner=async()=>{const model=models[calls++];return {model,complete:async()=>model==="plan-model"?JSON.stringify({pattern:"adversarial-verification",assignments:[{name:"Mira",task:"Draft the first part."},{name:"Orbit",task:"Check the second part."}],checker:"Orbit",deliverable:["a checked result"]}):model==="checker-model"?"No issues.":model+" output"};};
+  const turns=createRoomTurns({getState:()=>state,updateState:fn=>fn(state),runner});
+  const started=turns.startGoal("c","Produce an accurate checked result");const done=await waitForGoal(state,started.id);
+  assert.equal(done.status,"completed");assert.deepEqual(done.modelExecutions.map(x=>x.model),models);
+  const messages=state.conversations[0].messages;assert.equal(messages.find(m=>m.kind==="room-goal-check").model,"checker-model");assert.equal(messages.find(m=>m.kind==="room-goal-result").model,"synthesis-model");
+});
+test("team revision and tournament runners retain their model metadata",async()=>{
+  const loopState=teamState([{id:"a",name:"Mira"},{id:"b",name:"Orbit"}]);const loopModels=["plan","member-a","member-b","review-1","revision","review-2","synthesis"];let loopCalls=0;
+  const loopRunner=async()=>{const model=loopModels[loopCalls++];return {model,complete:async()=>model==="plan"?JSON.stringify({pattern:"loop-until-done",assignments:[{name:"Mira",task:"Draft."},{name:"Orbit",task:"Improve."}]}):model==="review-1"?"Needs revision.":model==="review-2"?"No issues.":model+" output"};};
+  const loopTurns=createRoomTurns({getState:()=>loopState,updateState:fn=>fn(loopState),runner:loopRunner});const loop=loopTurns.startGoal("c","Refine the draft");const loopDone=await waitForGoal(loopState,loop.id);assert.equal(loopDone.status,"completed");assert.ok(loopDone.modelExecutions.some(x=>x.model==="revision"));assert.ok(loopState.conversations[0].messages.some(m=>m.model==="review-1"));
+  const tournamentState=teamState([{id:"a",name:"Mira"},{id:"b",name:"Orbit"},{id:"c",name:"Nova"}]);const tournamentModels=["plan","candidate-b","candidate-c","judge","synthesis"];let tournamentCalls=0;
+  const tournamentRunner=async()=>{const model=tournamentModels[tournamentCalls++];return {model,complete:async()=>model==="plan"?JSON.stringify({pattern:"tournament",assignments:[{name:"Orbit",task:"Candidate."},{name:"Nova",task:"Candidate."}]}):model==="judge"?JSON.stringify({winner:"Orbit",why:"Best fit."}):model+" output"};};
+  const tournamentTurns=createRoomTurns({getState:()=>tournamentState,updateState:fn=>fn(tournamentState),runner:tournamentRunner});const tournament=tournamentTurns.startGoal("c","Pick the best title");const tournamentDone=await waitForGoal(tournamentState,tournament.id);assert.equal(tournamentDone.status,"completed");assert.ok(tournamentDone.modelExecutions.some(x=>x.model==="judge"));assert.equal(tournamentState.conversations[0].messages.find(m=>m.kind==="room-goal-verdict").model,"judge");
 });
