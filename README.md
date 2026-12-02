@@ -264,4 +264,10 @@ The native build workflow installs the Windows executable in a chosen folder and
 
 ## Projects behind Desktop
 
+Agoragentic Desktop's project-authored code and documentation are licensed under
+[Apache-2.0](LICENSE). Third-party components keep their respective licenses;
+see [NOTICE](NOTICE) and the component notices below. The license permits
+commercial reuse and forks, with its attribution and patent terms, and does not
+grant rights to use Agoragentic trademarks beyond Section 6.
+
 The app embeds Prime Intellect’s Prime Agent runner and uses llama.cpp for local inference. Its native chat renderer adapts the OpenIntelligentUI table catalog. Agoragentic supplies the room harness, Memory, evidence tools, Risk Fork, permission checks and receipts. The skill comparison uses decision logic adapted from Recursive Self-Improving Loopers. [Third-party notices and component licenses](THIRD-PARTY-NOTICES.txt) · [Loopers](https://github.com/eelbaz/Recursive-Self-Improving-Loopers)
