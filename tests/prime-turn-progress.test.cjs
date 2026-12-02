@@ -10,6 +10,12 @@ const {openStore}=require("../src/store.cjs");
 const {createChat}=require("../src/chat.cjs");
 const persistence=require("../src/prime-persistence.cjs");
 const {createRoomTurns}=require("../src/room-agents.cjs");
+function keepFakeChildAlive(child){
+  const hold=setInterval(()=>{},1000);
+  const cleanup=()=>clearInterval(hold);
+  child.once("close",cleanup);
+  return cleanup;
+}
 function runner(events, packets=[]){
   return ()=>{
     const child=new EventEmitter();child.stdout=new PassThrough();child.stderr=new PassThrough();
@@ -19,7 +25,8 @@ function runner(events, packets=[]){
       if(event)setImmediate(()=>{child.stdout.write(JSON.stringify(event)+"\n");if(event.kind==="assistant")child.emit("close",0);});
       done();
     }});
-    child.kill=()=>true;return child;
+    const cleanup=keepFakeChildAlive(child);
+    child.kill=()=>{cleanup();return true;};return child;
   };
 }
 const base={endpoint:"http://127.0.0.1:1234/v1",model:"fixture",messages:[{role:"user",content:"Check the workspace"}]};

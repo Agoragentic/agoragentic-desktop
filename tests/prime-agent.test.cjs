@@ -12,6 +12,12 @@ test("Prime Agent wrapper rejects non-loopback endpoints before spawning", async
 
 const {EventEmitter}=require("node:events");
 const {PassThrough,Writable}=require("node:stream");
+function keepFakeChildAlive(child){
+  const hold=setInterval(()=>{},1000);
+  const cleanup=()=>clearInterval(hold);
+  child.once("close",cleanup);
+  return cleanup;
+}
 function scripted(events, requests=[]){
   return ()=>{
     const child=new EventEmitter();
@@ -26,7 +32,8 @@ function scripted(events, requests=[]){
       });
       done();
     }});
-    child.kill=()=>true;
+    const cleanup=keepFakeChildAlive(child);
+    child.kill=()=>{cleanup();return true;};
     return child;
   };
 }
@@ -86,7 +93,8 @@ test("actual agent watchdog aborts a silent runner at the bounded idle deadline"
     const child=new EventEmitter();
     child.stdout=new PassThrough();child.stderr=new PassThrough();
     child.stdin=new Writable({write(_chunk,_encoding,done){done();}});
-    child.kill=()=>{child.emit("close",1);return true;};
+    const cleanup=keepFakeChildAlive(child);
+    child.kill=()=>{cleanup();child.emit("close",1);return true;};
     return child;
   };
   const turn=createPrimeAgent({requestTimeoutSeconds:1,spawn:silent});
