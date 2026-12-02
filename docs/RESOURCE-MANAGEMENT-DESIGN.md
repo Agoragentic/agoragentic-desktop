@@ -35,7 +35,7 @@ The upstream llama.cpp server documents `--sleep-idle-seconds`, `--models-max`, 
 
 ## Qualification and gaps
 
-`tests/resource-manager.test.cjs` covers fresh/stale/failed/hung telemetry, strict null handling, hysteresis, background admission, foreground preservation, serialized/one-shot/pressure idle unload, RAM-only CPU fallback, GPU-sensitive fit, pinned-model preservation, and observer-failure isolation. `tests/resource-telemetry.test.cjs` covers the main-process bridge, cached real GPU fields, unknown/timed-out GPU probes, in-flight fencing, and coalesced stop behavior. The focused resource, telemetry, and model-lane suites pass 28 tests; `node --check` and `git diff --check` pass.
+`tests/resource-manager.test.cjs` covers fresh/stale/failed/hung telemetry, strict null handling, hysteresis, background admission, foreground preservation, serialized/one-shot/pressure idle unload, RAM-only CPU fallback, GPU-sensitive fit, pinned-model preservation, and observer-failure isolation. `tests/resource-telemetry.test.cjs` covers the main-process bridge, cached real GPU fields, unknown/timed-out GPU probes, in-flight fencing, and coalesced stop behavior. The focused resource, telemetry, and model-lane suites pass 29 tests; `node --check` and `git diff --check` pass.
 
 Not yet covered: actual bundled llama.cpp `/slots` behavior under the new manager, queue persistence, background admission integration, Windows/macOS packaging, or a full-room/schedule/autopilot rehearsal. The GPU path uses the existing bounded hardware probe and cached evidence; no continuous full hardware inventory is performed. No performance claim is made for production; only the controller/bridge’s bounded synthetic tests were run.
 
