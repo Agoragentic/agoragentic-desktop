@@ -40,5 +40,7 @@ try {
   Set-Content -LiteralPath (Join-Path $buildRoot 'archive-verification.json') -Value $evidence -Encoding utf8
   & node (Join-Path $PSScriptRoot 'smoke-personal-agent.cjs') (Join-Path $unpacked 'Agoragentic Desktop.exe')
   if($LASTEXITCODE -ne 0){throw 'The verified archive failed its application startup test.'}
+  & node (Join-Path $PSScriptRoot 'smoke-usage-reporting.cjs') (Join-Path $unpacked 'Agoragentic Desktop.exe')
+  if($LASTEXITCODE -ne 0){throw 'The verified archive failed its usage consent and restart test.'}
   & (Join-Path $PSScriptRoot 'finish-package.ps1') -BuildRoot $buildRoot
 } finally {Pop-Location}

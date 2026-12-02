@@ -253,6 +253,17 @@ async function start() {
   // the charger; your replies, agent work and the schedules you set still run.
   const { powerMonitor } = require("electron");
   let screenLocked = false;
+  const usageReporting = require("./usage-reporting.cjs").createUsageReporting({
+    ...store, version: app.getVersion(), platform: process.platform, arch: process.arch,
+    isProduction: () => app.isPackaged && !process.env.CI && !process.env.AGORAGENTIC_DESKTOP_TEST &&
+      !process.argv.some(arg => /^--(?:inspect|remote-debugging)(?:[=-]|$)/.test(arg)),
+    isActive: () => {
+      if (exiting || screenLocked || !mainWindow || mainWindow.isDestroyed() ||
+          !mainWindow.isVisible() || mainWindow.isMinimized() || !mainWindow.isFocused()) return false;
+      try { return powerMonitor.getSystemIdleTime() < 60; } catch { return false; }
+    },
+  });
+  app.once("before-quit", () => usageReporting.dispose());
   power = {
     smart: () => store.getState().settings?.powerSaving !== "off",
     onBattery: () => { try { return powerMonitor.isOnBatteryPower(); } catch { return false; } },
@@ -1477,6 +1488,14 @@ async function start() {
   app.once("before-quit", () => { void openset.stop().catch(() => {}); });
   function settings(action, input) {
     if (action === "get") return publicSettings();
+    if (action === "usageReporting") return usageReporting.snapshot();
+    if (action === "setUsageReporting") {
+      if (!input || Object.keys(input).length !== 2 || typeof input.enabled !== "boolean" ||
+          input.consentVersion !== "2026-12-02") throw Error("Choose whether to share basic app usage.");
+      const result = usageReporting.setConsent(input.enabled);
+      if (input.enabled) void usageReporting.report().catch(() => {});
+      return result;
+    }
     if (action === "theme") {
       const t = ["light", "dark", "system"].includes(input?.theme) ? input.theme : "light";
       store.updateState((s) => { s.uiTheme = t; });
@@ -2042,6 +2061,9 @@ async function start() {
     app.once("will-quit", () => clearInterval(presenceTimer));
   }
   await mainWindow.loadURL(entry);
+  usageReporting.start(60000);
+  mainWindow.on("focus", () => { void usageReporting.report().catch(() => {}); });
+  void usageReporting.report().catch(() => {});
   startPresence();
   roomPlans.wake();
   githubRepo.start();

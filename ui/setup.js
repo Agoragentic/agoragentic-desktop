@@ -2,6 +2,7 @@ import { mountDesktopInference } from "./desktop-inference.js";
 import { mountLibrary } from "./library.js";
 import { mountProviders } from "./providers.js";
 import { gpuOf } from "./os.js";
+import { mountUsageReporting } from "./usage-reporting.js";
 
 const gib = bytes => (bytes / 1073741824).toFixed(1) + " GiB";
 
@@ -24,6 +25,7 @@ export function mountSetup(container, app) {
     </fieldset></details>
     <button class="btn" data-action="skip">Open workspace without setup</button>`;
   container.replaceChildren(page);
+  void mountUsageReporting(page, app);
   const one = selector => page.querySelector(selector);
   const action = name => one('[data-action="'+name+'"]');
   const primary = action("quick"), cancel=action("cancel"), meter=one("progress");
