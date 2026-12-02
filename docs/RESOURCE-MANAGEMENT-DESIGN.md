@@ -35,7 +35,7 @@ The upstream llama.cpp server documents `--sleep-idle-seconds`, `--models-max`, 
 
 ## Qualification and gaps
 
-`tests/resource-manager.test.cjs` covers fresh/stale/failed/hung telemetry, strict null handling, hysteresis, background admission, foreground preservation, serialized/one-shot idle unload, RAM-only CPU fallback, GPU-sensitive fit, and pinned-model preservation. Nine tests pass with `node --test`; `node --check` and `git diff --check` pass.
+`tests/resource-manager.test.cjs` covers fresh/stale/failed/hung telemetry, strict null handling, hysteresis, background admission, foreground preservation, serialized/one-shot idle unload, RAM-only CPU fallback, GPU-sensitive fit, pinned-model preservation, and observer-failure isolation. Thirteen tests pass with `node --test`; `node --check` and `git diff --check` pass.
 
 Not yet covered: integration with `main.cjs`, actual bundled llama.cpp `/slots`, real GPU telemetry, queue persistence, renderer display, Windows/macOS packaging, or a full-room/schedule/autopilot rehearsal. No performance claim is made for production; only the controller’s bounded synthetic tests were run.
 
