@@ -33,14 +33,38 @@ while (-not (Test-Path -LiteralPath $StopPath) -and $deadline.ElapsedMillisecond
     try { $row.executablePath = [IO.Path]::GetFullPath($p.MainModule.FileName) } catch {}
     try { $row.startedAt = $p.StartTime.ToUniversalTime().ToString('o') } catch {}
     try {
-      # Retain the process handle while waiting; no kill/close/termination operation is used.
-      $handle = $p.Handle
-      while (-not $p.HasExited -and -not (Test-Path -LiteralPath $StopPath) -and $deadline.ElapsedMilliseconds -lt $TimeoutMs) { [Threading.Thread]::Sleep(50) }
-      if ($p.HasExited) {
-        $row.exitAt = [DateTime]::UtcNow.ToString('o')
-        try { $row.exitCode = $p.ExitCode; $row.status = 'exited' } catch { $row.status = 'unknown' }
+      # Retain a handle while the process is alive so ExitCode remains readable
+      # after termination. If acquisition fails, later reads may remain unknown;
+      # retries after exit cannot recover a safe exit code.
+      $handle = $null
+      try { $handle = $p.Handle } catch { }
+      # The caller may create StopPath immediately after the child exits. Drain
+      # briefly after that signal and refresh before reading HasExited/ExitCode.
+      $exited = $false
+      $drain = $null
+      while ($deadline.ElapsedMilliseconds -lt $TimeoutMs) {
+        try { $p.Refresh(); if ($p.HasExited) { $exited = $true; break } } catch { }
+        if (Test-Path -LiteralPath $StopPath) {
+          if ($null -eq $drain) { $drain = [Diagnostics.Stopwatch]::StartNew() }
+          if ($drain.ElapsedMilliseconds -ge 2000) { break }
+        }
+        [Threading.Thread]::Sleep(25)
       }
-    } catch { $row.status = 'unknown' }
+      if ($exited) {
+        $row.exitAt = [DateTime]::UtcNow.ToString('o')
+        [void]$p.WaitForExit(0)
+        $p.Refresh()
+        $code = $p.ExitCode
+        if ($code -is [int]) {
+          $row.exitCode = $code
+          $row.status = 'exited'
+        }
+      }
+    } catch {
+      # Preserve unknown when the process cannot be read safely; never infer a
+      # successful installer exit from a failed observation.
+      $row.status = 'unknown'
+    }
     $events.Add([pscustomobject]$row)
     $p.Dispose()
   }

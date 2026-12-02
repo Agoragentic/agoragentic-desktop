@@ -37,7 +37,8 @@ async function startObservation({ executablePath, receiptPath, timeoutMs = 36000
     ready: JSON.parse(await fsp.readFile(readyPath, "utf8")),
     async stop() {
       await fsp.writeFile(stopPath, "stop", "utf8");
-      if (child.exitCode === null) await Promise.race([new Promise(resolve => child.once("exit", resolve)), sleep(2000)]);
+      // Allow the native observer's bounded two-second drain to write its receipt.
+      if (child.exitCode === null) await Promise.race([new Promise(resolve => child.once("exit", resolve)), sleep(5000)]);
       if (child.exitCode === null) child.kill(); // bounded cleanup of our watcher only
       if (child.exitCode === null) await Promise.race([new Promise(resolve => child.once("exit", resolve)), sleep(1000)]);
       try {

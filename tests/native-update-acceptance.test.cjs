@@ -77,7 +77,7 @@ test("failure receipt preserves installed payload version and installer outcome 
     assert.deepEqual(result.diagnostic.installerObservation, observation);
     assert.deepEqual(JSON.parse(fs.readFileSync(receipt)), result);
     assert.doesNotMatch(JSON.stringify(result), /CommandLine|EnvironmentVariables/);
-  } finally { fs.rmSync(dir, { recursive: true, force: true }); }
+  } finally { fs.rmSync(dir, { recursive: true, force: true, maxRetries: 8, retryDelay: 250 }); }
 });
 
 test("stable release stages a prerelease candidate and promotes only after the reusable matrix", () => {
