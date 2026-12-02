@@ -50,3 +50,13 @@ test("a changed model cannot inherit an old response test or activate routing",(
     assert.equal(h.state.workRouting,undefined);
   }
 });
+
+test("incomplete server or hosted selections cannot become an automatic local switch",()=>{
+  const h=harness();
+  const routing=createWorkRouting({getState:()=>h.state,updateState:f=>f(h.state)});
+  for(const current of [{provider:"server",model:""},{provider:"openai"},{provider:"subscription",model:""},null]){
+    const result=routing.select({kind:"agent",current});
+    assert.equal(result.automatic,false);
+    assert.equal(result.model,null);
+  }
+});

@@ -81,6 +81,8 @@ function createWorkRouting({ getState, updateState, now = () => Date.now() } = {
     let from = copyModel(rawCurrent);
     if (rawCurrent?.provider === "library" && !from) from = copyModel({ provider: "library", model: (getState() || {}).modelLibrary?.selected });
     if (explicitModel) return { model: null, reason: "explicit model selected", from, to: from, automatic: false };
+    if (!rawCurrent || !["starter", "library"].includes(rawCurrent.provider))
+      return { model: null, reason: "current model strength is unknown for automatic local routing", from, to: from, automatic: false };
     if (!difficultRequest(text, kind, hasTools === true, hasSources === true)) return { model: null, reason: "simple request stays on the current model", from, to: from, automatic: false };
     const ready = read().enabled === true ? verified() : null;
     if (!ready) return { model: null, reason: "no verified stronger local model is ready", from, to: from, automatic: false };
