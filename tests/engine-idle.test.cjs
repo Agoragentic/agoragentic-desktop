@@ -21,6 +21,32 @@ function fixture() {
   return root;
 }
 
+test("engine retains offload evidence from either native output stream across long logs", async (t) => {
+  const root = fixture();
+  t.after(() => fs.rmSync(root, { recursive: true, force: true }));
+  for (const output of ["stdout", "stderr"]) {
+    let child;
+    const spawnImpl = (file, args, options) => {
+      assert.deepEqual(options.stdio, ["ignore", "pipe", "pipe"]);
+      child = new EventEmitter();
+      child.stdout = new EventEmitter(); child.stderr = new EventEmitter();
+      child.exitCode = null; child.signalCode = null;
+      child.kill = () => { child.exitCode = 0; child.emit("exit", 0, "SIGTERM"); };
+      return child;
+    };
+    const engine = createEngine(root, { platform: "linux", spawnImpl, fetchImpl: async () => {
+      child[output].emit("data", Buffer.from("load_tensors: offloaded 25/"));
+      child[output === "stdout" ? "stderr" : "stdout"].emit("data", Buffer.from("unrelated stream\n"));
+      child[output].emit("data", Buffer.from("25 layers to GPU\n"));
+      child[output].emit("data", Buffer.from("later inference log\n".repeat(2000)));
+      return { ok: true, json: async () => ({ data: [{ id: "agoragentic-starter" }] }) };
+    } });
+    const config = await engine.connect();
+    assert.equal(config.offload, "25/25", output);
+    engine.stop();
+  }
+});
+
 test("idle unload defers while llama reports an active slot, then unloads after it clears", async (t) => {
   const root = fixture();
   t.after(() => fs.rmSync(root, { recursive: true, force: true }));
