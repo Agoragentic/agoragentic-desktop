@@ -1,4 +1,5 @@
 "use strict";
+const { randomUUID } = require("node:crypto");
 const { createPrimeAgent } = require("./prime-agent.cjs");
 const supported = Object.freeze({
   "workspace.snapshot": {},
@@ -12,10 +13,17 @@ const supported = Object.freeze({
   "project.shell": {projectName:{type:"string"},operation:{type:"string",enum:["list","summary"]}},
 });
 const READ_ONLY = new Set(["workspace.snapshot", "integrations.search", "knowledge.search", "knowledge.latest_brief", "connections.snapshot", "web.search", "web.open", "project.shell"]);
+function activitySource(name, args) {
+  if (name === "web.open" && typeof args?.url === "string") {
+    try { const u = new URL(args.url); u.username = ""; u.password = ""; u.search = ""; u.hash = ""; return { url: u.href.slice(0, 2048) }; } catch { return undefined; }
+  }
+  if (name === "web.search" && typeof args?.query === "string") return { query: args.query.slice(0, 400) };
+  return undefined;
+}
 function createPrimeTurn(resources, runnerOptions = {}) {
   const run = createPrimeAgent({...runnerOptions,resources});
   // agentTools (optional): {builtin:[names the agent may use], extra:[{wire,description,parameters,execute(args,signal)}]}
-  return async ({endpoint,token,model,messages,signal,assistantTools,agentTools,onProgress,reserveTool})=>{
+  return async ({endpoint,token,model,messages,signal,assistantTools,agentTools,onProgress,reserveTool,onToolActivity,activityRunId})=>{
     const systemPrompt=messages.filter(m=>m.role==="system").map(m=>m.content).join("\n");
     const history=messages.filter(m=>m.role==="user"||m.role==="assistant").map(m=>m.role==="user"
       ? {role:"user",content:m.content}
@@ -47,24 +55,46 @@ function createPrimeTurn(resources, runnerOptions = {}) {
           ? custom.identity(args&&typeof args==="object"?args:{})
           : null;
       },
-      execute:async(wire,args,toolSignal)=>{
+      execute:async(wire,args,toolSignal,callId)=>{
         const custom=extra.find(t=>t.wire===wire);
+        const id = typeof callId === "string" && callId ? callId : randomUUID();
+        const runId = typeof activityRunId === "string" && activityRunId ? activityRunId : randomUUID();
+        const name = custom ? (custom.label || wire) : Object.keys(supported).find(n=>n.replaceAll(".","_")===wire) || wire;
+        const startedAt = new Date().toISOString(), started = Date.now();
+        const source = activitySource(name, args);
+        const activity = async (status, extraFields = {}) => {
+          if (typeof onToolActivity !== "function") return;
+          await onToolActivity({ id, runId, name, status, startedAt, ...(status !== "started" ? { completedAt: new Date().toISOString(), elapsedMs: Date.now() - started } : {}), ...(source ? { source } : {}), ...extraFields });
+        };
+        await activity("started");
         if(custom){
-          const start=Date.now();
-          const value=await custom.execute(args&&typeof args==="object"?args:{},toolSignal);
-          receipts.push({name:custom.label||wire,status:value?.needsApproval?"awaiting-approval":"completed",elapsedMs:Date.now()-start});
-          tools.push(custom.label||wire);
-          return value;
+          try {
+            const value=await custom.execute(args&&typeof args==="object"?args:{},toolSignal);
+            const status = value?.needsApproval ? "awaiting-approval" : value?.isError || value?.ok === false ? "failed" : "completed";
+            await activity(status);
+            receipts.push({name,status,elapsedMs:Date.now()-started});
+            tools.push(custom.label||wire);
+            return value;
+          } catch (error) {
+            await activity("failed");
+            throw error;
+          }
         }
-        const name=Object.keys(supported).find(n=>n.replaceAll(".","_")===wire);
-        if(!assistantTools || !name || !descriptors.some(d=>d.name===wire))throw Error("Unknown Prime tool.");
+        const builtinName=Object.keys(supported).find(n=>n.replaceAll(".","_")===wire);
+        if(!assistantTools || !builtinName || !descriptors.some(d=>d.name===wire)) { await activity("failed"); throw Error("Unknown Prime tool."); }
         const input={signal:toolSignal};
-        for(const field of Object.keys(supported[name]))if(typeof args?.[field]==="string")input[field]=args[field].slice(0,field==="url"?2048:400);
-        const start=Date.now();
-        const value=await assistantTools.execute(name,input);
-        receipts.push({name,status:"completed",elapsedMs:Date.now()-start});
-        tools.push(name);
-        return value;
+        for(const field of Object.keys(supported[builtinName]))if(typeof args?.[field]==="string")input[field]=args[field].slice(0,field==="url"?2048:400);
+        try {
+          const value=await assistantTools.execute(builtinName,input);
+          const status = value?.needsApproval ? "awaiting-approval" : value?.isError || value?.ok === false ? "failed" : "completed";
+          await activity(status);
+          receipts.push({name:builtinName,status,elapsedMs:Date.now()-started});
+          tools.push(builtinName);
+          return value;
+        } catch (error) {
+          await activity("failed");
+          throw error;
+        }
       },
     });
     if(!result?.text?.trim())throw Error("Prime Agent returned no final answer.");

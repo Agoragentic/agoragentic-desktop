@@ -33,9 +33,13 @@ test("actual Pi loop is exercised when pinned SDKs are installed", async (t) => 
     return new Response(body, { status: 200, headers: { "content-type": "text/event-stream" } });
   };
   const calls = [];
-  const out = await runPiTurn({ endpoint: "http://127.0.0.1:1234/v1", model: "local", messages: [{ role: "user", content: "Read" }], descriptors: [{ name: "knowledge.read", description: "Read knowledge", parameters: { type: "object", properties: { q: { type: "string" } } } }], execute: async (name, args) => { calls.push([name, args]); return "knowledge result"; }, fetchImpl });
+  const activity = [];
+  const out = await runPiTurn({ endpoint: "http://127.0.0.1:1234/v1", model: "local", messages: [{ role: "user", content: "Read" }], descriptors: [{ name: "knowledge.read", description: "Read knowledge", parameters: { type: "object", properties: { q: { type: "string" } } } }], execute: async (name, args) => { assert.equal(activity.at(-1).status, "started"); calls.push([name, args]); return "knowledge result"; }, onToolActivity: e => activity.push(e), activityRunId: "pi-test", fetchImpl });
   assert.equal(out.text, "Done");
   assert.deepEqual(calls, [["knowledge.read", { q: "hello" }]]);
   assert.deepEqual(out.tools, ["knowledge.read"]);
   assert.equal(requests.length, 2);
+  assert.deepEqual(activity.map(e => e.status), ["started", "completed"]);
+  assert.equal(activity[0].runId, "pi-test");
+  assert.equal(out.receipts[0].status, "completed");
 });

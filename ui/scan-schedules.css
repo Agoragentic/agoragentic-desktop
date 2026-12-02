@@ -1,0 +1,23 @@
+.scan-offer,
+.scan-result { display: grid; align-items: stretch; gap: 8px; }
+.scan-offer-fields { display: grid; gap: 6px; }
+.scan-offer-fields label { color: var(--muted); font-size: 12px; font-weight: 600; }
+.scan-offer-fields input,
+.scan-offer-fields textarea { box-sizing: border-box; width: 100%; min-width: 0; resize: vertical; }
+.scan-result-source { display: grid; gap: 3px; padding: 8px 0; border-top: 1px solid var(--line, rgba(127, 127, 127, .2)); }
+.scan-result-source p { overflow-wrap: anywhere; }
+.activity-trail { display: grid; gap: 7px; margin: 0 0 10px; padding: 10px 12px; border: 1px solid var(--line, rgba(127, 127, 127, .2)); border-radius: 12px; background: var(--panel, rgba(127, 127, 127, .06)); }
+.activity-trail[hidden] { display: none; }
+.activity-trail-heading { display: flex; align-items: center; justify-content: space-between; gap: 8px; font-size: 12px; }
+.activity-trail-event { display: flex; flex-wrap: wrap; align-items: baseline; gap: 6px; font-size: 12px; }
+.activity-trail-status { border-radius: 999px; padding: 2px 7px; background: var(--soft, rgba(127, 127, 127, .14)); text-transform: capitalize; }
+.activity-trail-status--running,
+.activity-trail-status--checking,
+.activity-trail-status--started { color: var(--accent, #d85b32); }
+.activity-trail-status--failed,
+.activity-trail-status--interrupted { color: #b33a34; }
+.activity-trail-history { display: grid; gap: 6px; }
+.activity-trail-history summary { cursor: pointer; color: var(--muted); font-size: 12px; }
+.activity-heartbeat { display: flex; flex-wrap: wrap; align-items: baseline; gap: 6px; font-size: 12px; }
+.scan-progress-card { display: grid; gap: 6px; margin-top: 8px; padding: 8px 10px; border: 1px solid var(--line, rgba(127, 127, 127, .2)); border-radius: 10px; }
+.scan-progress-card p { margin: 0; overflow-wrap: anywhere; }

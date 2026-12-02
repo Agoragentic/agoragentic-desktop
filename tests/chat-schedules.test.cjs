@@ -10,6 +10,10 @@ test("reads schedules from plain words", () => {
   assert.equal(parseSchedule("summarize GitHub PRs daily at 5:30 pm").minute, 30);
   assert.deepEqual(parseSchedule("Every Monday and Thursday at 9, send me the news").weekdays, [1, 4]);
   assert.equal(parseSchedule("each morning give me the weather").hour, 8);
+  assert.deepEqual(parseSchedule("check the news every 30 minutes"), { kind: "interval", intervalMinutes: 30, prompt: "check the news" });
+  assert.deepEqual(parseSchedule("check the news every 2 hours"), { kind: "interval", intervalMinutes: 120, prompt: "check the news" });
+  assert.deepEqual(parseSchedule("check the news hourly"), { kind: "interval", intervalMinutes: 60, prompt: "check the news" });
+  assert.equal(parseSchedule("check the news every 10 minutes"), null);
   assert.equal(parseSchedule("What is a daily standup?"), null);
   assert.equal(parseSchedule("Write my daily standup notes"), null);
   assert.equal(parseSchedule("How do I run a backup every day at 2?"), null);
@@ -38,12 +42,62 @@ test("offers, creates, runs when due and records the result", async () => {
   t += 2 * 60000;
   const done = await sch.tick();
   assert.equal(done.length, 1); assert.equal(sent[0].text, "check my inbox"); assert.equal(sent[0].sid, s.id);
-  assert.equal(state.chatSchedules[0].lastRun.result, "ran");
+  assert.equal(state.chatSchedules[0].lastRun.result, "responded");
   assert.ok(state.chatSchedules[0].next > t);
   // A run missed by more than six hours is skipped, not run late.
   t += 3 * 86400000;
   assert.equal((await sch.tick()).length, 0);
   assert.equal(state.chatSchedules[0].lastRun.result, "skipped");
+});
+
+test("unsupported explicit recurrences never become weekday offers", () => {
+  const state = { conversations: [{ id: "c", messages: [] }] };
+  const sch = createChatSchedules({ getState: () => state, updateState: (f) => f(state) });
+  assert.equal(sch.offerFor("check the news every 2 weeks"), null);
+  assert.equal(sch.offerFor("check the news 24/7"), null);
+  assert.equal(sch.offerFor("check the news every 10 minutes"), null);
+});
+
+test("interval schedules validate bounds, describe cost and preserve next across recreation", async () => {
+  let t = new Date(2026, 10, 30, 7, 59).getTime();
+  const state = { conversations: [{ id: "c", messages: [] }] };
+  const sent = [];
+  const options = { getState: () => state, updateState: (f) => f(state), now: () => t, send: async (...args) => { sent.push(args); return { status: "verified" }; } };
+  const first = createChatSchedules(options);
+  await assert.rejects(() => first.rpc("create", { conversationId: "c", prompt: "check news", kind: "interval", intervalMinutes: 10 }), /15 minutes/);
+  const schedule = await first.rpc("create", { conversationId: "c", prompt: "check news", kind: "interval", intervalMinutes: 30 });
+  assert.equal(schedule.label, "every 30 minutes");
+  assert.equal(schedule.cost.runsPerMonth, 1440);
+  const expectedNext = t + 30 * 60000;
+  assert.equal(state.chatSchedules[0].next, expectedNext);
+  const restarted = createChatSchedules(options);
+  assert.equal(state.chatSchedules[0].next, expectedNext);
+  t = expectedNext;
+  const done = await restarted.tick();
+  assert.equal(done[0].result, "verified");
+  assert.equal(sent.length, 1);
+});
+
+test("same schedule cannot overlap tick and runNow, and failures are recorded", async () => {
+  let release;
+  const state = { conversations: [{ id: "c", messages: [] }] };
+  const pending = new Promise((resolve) => { release = resolve; });
+  const sch = createChatSchedules({ getState: () => state, updateState: (f) => f(state), send: async () => pending });
+  const s = await sch.rpc("create", { conversationId: "c", prompt: "check news", kind: "daily", hour: 0, minute: 0 });
+  const first = sch.rpc("runNow", { id: s.id });
+  await new Promise((resolve) => setImmediate(resolve));
+  assert.deepEqual(await sch.rpc("runNow", { id: s.id }), { result: "busy", error: "A run is already in progress." });
+  release();
+  assert.equal((await first).result, "responded");
+  assert.equal(state.chatSchedules[0].lastRun.result, "responded");
+});
+
+test("a persisted running run is recovered as interrupted without moving its next slot", () => {
+  const next = Date.now() + 3600000;
+  const state = { conversations: [{ id: "c", messages: [] }], chatSchedules: [{ id: "s", conversationId: "c", prompt: "check news", kind: "daily", hour: 8, minute: 0, enabled: true, next, lastRun: { at: new Date().toISOString(), result: "running" }, history: [] }] };
+  createChatSchedules({ getState: () => state, updateState: (f) => f(state) });
+  assert.equal(state.chatSchedules[0].next, next);
+  assert.equal(state.chatSchedules[0].lastRun.result, "interrupted");
 });
 
 test("ideas come from checks asked on different days", async () => {
@@ -55,6 +109,20 @@ test("ideas come from checks asked on different days", async () => {
   const sch = createChatSchedules({ getState: () => state, updateState: (f) => f(state), send: async () => {} });
   const { ideas } = await sch.rpc("list");
   assert.equal(ideas.length, 1); assert.equal(ideas[0].days, 2);
+});
+
+test("idle construction does not write; persistence failure releases the running lock", async () => {
+  const state = { conversations: [{ id: "c", messages: [] }] };
+  let fail = false, writes = 0, sends = 0;
+  const scheduler = createChatSchedules({ getState: () => state, updateState: fn => { writes++; if (fail) throw Error("disk unavailable"); return fn(state); }, send: async () => { sends++; } });
+  assert.equal(writes, 0);
+  const job = await scheduler.rpc("create", { conversationId: "c", prompt: "Check the inbox", kind: "interval", intervalMinutes: 30 });
+  fail = true;
+  await assert.rejects(scheduler.rpc("runNow", { id: job.id }), /disk unavailable/);
+  assert.equal(sends, 0);
+  fail = false;
+  assert.equal((await scheduler.rpc("runNow", { id: job.id })).result, "responded");
+  assert.equal(sends, 1);
 });
 
 test("the trust check sees the message in progress, but not one a schedule sent", async () => {

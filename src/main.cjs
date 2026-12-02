@@ -406,6 +406,7 @@ async function start() {
     }, async complete(messages, signal) {
       const config = choice.provider === "library" ? await connectLibrary(choice.model) : await localConfig(choice);
       const turn = await require("./prime-persistence.cjs").runRoomPrime({store,run:runPrimeTurn,
+        notifyActivity:notifyConversation,
         conversationId:opts.conversationId,agentId:agent.id,agentName:agent.name,
         input:{ ...config, messages, signal, assistantTools, agentTools: { builtin: ctx.builtin, extra: ctx.extra } }});
       runner.lastTools = turn.tools || [];
@@ -532,11 +533,24 @@ async function start() {
     app.once("before-quit",()=>{clearTimeout(first);clearInterval(hourly);});
   }
   // Schedules from chat (Nod): offers to repeat a check, Run now, a projected monthly cost, and ideas.
+  const scans=require("./scan-scheduler.cjs").createScanScheduler({...store,
+    search:(input)=>webSearch.search(input), open:(input)=>webSearch.open(input),
+    canRead:(id,tool)=>{const c=store.getState().conversations?.find(x=>x.id===id);if(!c)return false;
+      return !c.agentId || !!store.getState().personalAgents?.agents?.find(a=>a.id===c.agentId)?.tools?.includes(tool);},
+    notify:(event)=>event.title?desktopNotify(event):notifyConversation(event.conversationId)});
+  {
+    const pulse=()=>void scans.tick().catch(()=>{});
+    const first=setTimeout(pulse,1000);first.unref();
+    const timer=setInterval(pulse,30000);timer.unref();
+    app.once("before-quit",()=>{clearTimeout(first);clearInterval(timer);scans.close();});
+  }
   const schedules=require("./chat-schedules.cjs").createChatSchedules({...store,
     send:(conversationId,text,scheduleId)=>usage.run("routines",async()=>{
-      await chat("send",{id:conversationId,text,scheduled:scheduleId});
+      const response=await chat("send",{id:conversationId,text,scheduled:scheduleId});
       store.updateState((st)=>{const c=st.conversations.find((x)=>x.id===conversationId);const m=c&&[...c.messages].reverse().find((x)=>x.role==="user"&&x.content===text&&!x.kind);if(m){m.kind="scheduled";m.scheduleId=scheduleId;}});
-      notifyConversation?.(conversationId,"Scheduled run finished");
+      notifyConversation?.(conversationId);
+      const answer=response?.messages?.at(-1);
+      return {status:answer?.toolReceipts?.length||answer?.tool?"responded":"unverified"};
     }),
     estimateCost:()=>{const ev=(store.getState().usage?.events||[]).filter((e)=>e.type==="model"&&e.source==="chat").slice(-20);return ev.length?ev.reduce((t,e)=>t+(e.cost||0),0)/ev.length:0;}});
   {
@@ -547,6 +561,11 @@ async function start() {
     if(action!=="send"||input.scheduled||input.replaceLast)return chat(action,input);
     const c=store.getState().conversations?.find((x)=>x.id===input.id);
     const plain=c&&!c.roomId&&!c.agentInbox&&!c.githubRepo&&!input.sourceRef&&!(input.attachmentIds||[]).length;
+    // Scanning setup and status are host-owned. A plain model reply cannot start a monitor.
+    if(plain&&typeof input.text==="string"){
+      const handled=scans.handleMessage(input.id,input.text);
+      if(handled)return handled;
+    }
     const offer=plain&&typeof input.text==="string"?schedules.offerFor(input.text):null;
     if(offer?.explicit){
       // "… every weekday at 8": offer the schedule instead of asking a model to pretend it can.
@@ -561,6 +580,7 @@ async function start() {
   }
   const guides=require("./skill-library.cjs").createSkillLibrary({...store,runner:()=>runnerForKind("background")});
   const chat = createChat({
+    onActivity:notifyConversation,
     lanes, subscriptions, usage, ownerMemory, guides,
     backupRunner:async()=>{const b=store.getState().workModels?.backup;return b && ["starter","library"].includes(b.provider)?runnerFor(null,b):null;},
     agentModel:(conversation)=>personalAgents?.modelFor(conversation)||null,
@@ -1797,6 +1817,7 @@ async function start() {
     },
     guides:(a,p)=>guides.rpc(a,p),
     schedules:(a,p)=>schedules.rpc(a,p),
+    scans:(a,p)=>scans.rpc(a,p),
     agentBrowser:(a,p)=>agentBrowser.rpc(a,p),
     vault:(a,p)=>vault.rpc(a,p),
     wallet:(a,p)=>wallet.rpc(a,p),

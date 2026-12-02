@@ -279,9 +279,9 @@ const personalAgentsById=new Map();
 async function loadPersonalSeeds(){try{for(const a of (await window.workspace.personalAgents("snapshot")).agents){personalSeeds.set(a.id,a.avatarSeed);personalAgentsById.set(a.id,a);}}catch{}}
 api.onOpenChat?.(id => app.openChat(id));
 api.onBrief?.(id => {
-  if (page === "chat" && activeId === id && !sending.has(id)) {
+  if (page === "chat" && activeId === id) {
     if (refreshRepoThread) void refreshRepoThread().catch(e=>notify(e.message));
-    else if (!drafts.get(id) && !currentAttachments?.hasDraft?.()) void navigate("chat");
+    else if (!sending.has(id) && !drafts.get(id) && !currentAttachments?.hasDraft?.()) void navigate("chat");
   }
   void refreshHistory().catch(e=>notify(e.message));
 });
@@ -588,6 +588,159 @@ function renderChat(root, chat, settings) {
     thread.setAttribute("role", "log");
     thread.setAttribute("aria-label","Conversation timeline");
     thread.tabIndex = 0;
+    const activityPanel = el("section", "activity-trail");
+    activityPanel.setAttribute("aria-label", "Live agent activity");
+    const formatActivityTime = (value) => value ? new Date(value).toLocaleTimeString([], { hour: "numeric", minute: "2-digit", second: "2-digit" }) : "";
+    const activityTarget = (event) => {
+      const target = event?.source || event?.target || {};
+      if (typeof target.url === "string") return target.url;
+      if (typeof target.webURL === "string") return target.webURL;
+      if (typeof target.query === "string") return "Search: " + target.query;
+      if (typeof event?.webURL === "string") return event.webURL;
+      if (typeof event?.query === "string") return "Search: " + event.query;
+      return "";
+    };
+    const drawActivity = (trail = [], heartbeats = []) => {
+      const historyOpen = activityPanel.querySelector(".activity-trail-history")?.open || false;
+      heartbeats = heartbeats.filter(heartbeat => heartbeat.conversationId === id || (chat?.agentId && heartbeat.agentId === chat.agentId));
+      activityPanel.replaceChildren();
+      const events = Array.isArray(trail) ? trail.slice(-24) : [];
+      const active = events.filter(event => !["completed", "failed", "interrupted"].includes(event.status));
+      const completed = events.filter(event => ["completed", "failed", "interrupted"].includes(event.status));
+      if (!events.length && !heartbeats.length) { activityPanel.hidden = true; return; }
+      activityPanel.hidden = false;
+      const heading = el("div", "activity-trail-heading");
+      heading.append(el("strong", "", "Live activity"), el("span", "muted", active.length ? active.length + " active" : "Recent work"));
+      activityPanel.append(heading);
+      const renderEvent = (event) => {
+        const row = el("div", "activity-trail-event");
+        row.append(el("span", "activity-trail-status activity-trail-status--" + String(event.status || "running").replace(/[^a-z-]/gi, ""), String(event.status || "running").replace(/[-_]/g, " ")),
+          el("strong", "", event.name || "Agent activity"));
+        if (event.agentName) row.append(el("span", "muted", event.agentName));
+        const target = activityTarget(event);
+        if (target) row.append(el("span", "muted", target));
+        const times = [formatActivityTime(event.startedAt), formatActivityTime(event.completedAt)].filter(Boolean).join(" → ");
+        if (times || Number.isFinite(event.elapsedMs)) row.append(el("small", "muted", times + (Number.isFinite(event.elapsedMs) ? " · " + event.elapsedMs + " ms" : "")));
+        return row;
+      };
+      for (const event of active) activityPanel.append(renderEvent(event));
+      if (completed.length) {
+        const details = el("details", "activity-trail-history");
+        details.open = historyOpen;
+        details.append(el("summary", "", "Completed activity · " + completed.length));
+        for (const event of completed.slice().reverse()) details.append(renderEvent(event));
+        activityPanel.append(details);
+      }
+      for (const heartbeat of heartbeats) {
+        const row = el("div", "activity-heartbeat");
+        row.append(el("strong", "", (heartbeat.name || heartbeat.agentId || "Agent") + " scan heartbeat"), el("span", "muted", String(heartbeat.status || "idle").replace(/[-_]/g, " ") +
+          " · last tick " + formatActivityTime(heartbeat.lastTickAt) + " · next " + formatActivityTime(heartbeat.nextAt)));
+        activityPanel.append(row);
+      }
+    };
+    drawActivity(chat?.activityTrail);
+    if (typeof api.scans === "function") void api.scans("list").then(snapshot => drawActivity(chat?.activityTrail, snapshot?.heartbeats || [])).catch(() => {});
+    const scanSources = (text) => String(text || "").split(/\r?\n/).map(line => line.trim()).filter(Boolean).map(line => {
+      if (/^https?:\/\//i.test(line)) {
+        const url = new URL(line);
+        if (url.protocol !== "https:") throw new Error("Scan URLs must use HTTPS.");
+        return { kind: "url", url: url.href };
+      }
+      return { kind: "search", query: line };
+    });
+    const appendScanOffer = (article, offer) => {
+      const card = el("div", "schedule-offer scan-offer");
+      card.setAttribute("role", "group");
+      card.setAttribute("aria-label", "Source scan offer");
+      if (offer.scanId) {
+        card.append(el("strong", "", "Scan already saved"), el("p", "muted", "This monitoring request is already scheduled. You can run it again or manage it in Settings → Schedules."),
+          button("Run now", "btn ghost small", async () => { try { await api.scans("runNow", { id: offer.scanId }); await navigate("chat"); } catch (error) { notify(error.message); } }),
+          button("Open settings", "btn ghost small", () => navigate("settings")));
+        article.append(card);
+        return;
+      }
+      card.append(el("strong", "", "Set up a source scan"), el("p", "muted", "Choose the HTTPS pages or search queries to check and how often. Desktop runs it while the app is open and awake."));
+      const sourcesInput = el("textarea");
+      sourcesInput.rows = 3;
+      sourcesInput.placeholder = "https://example.com/news\nsearch query for updates";
+      sourcesInput.setAttribute("aria-label", "Scan sources and queries");
+      sourcesInput.value = (offer.sources || []).map(source => source.kind === "url" ? source.url : source.query).filter(Boolean).join("\n");
+      const interval = el("input");
+      interval.type = "number";
+      interval.min = "15";
+      interval.max = "1440";
+      interval.step = "15";
+      interval.value = String(Math.min(1440, Math.max(15, Number(offer.intervalMinutes) || 60)));
+      interval.setAttribute("aria-label", "Scan interval in minutes");
+      const fields = el("div", "scan-offer-fields");
+      fields.append(el("label", "", "Sources or search queries"), sourcesInput, el("label", "", "Check every (minutes)"), interval);
+      const status = el("p", "status");
+      const save = button("Save & start", "btn primary small", async () => {
+        save.disabled = true;
+        try {
+          const minutes = Number(interval.value);
+          if (!Number.isInteger(minutes) || minutes < 15 || minutes > 1440) throw new Error("Choose an interval from 15 to 1440 minutes.");
+          const sources = scanSources(sourcesInput.value);
+          if (!sources.length) throw new Error("Add at least one HTTPS URL or search query.");
+          if (sources.length > 8) throw new Error("Choose no more than 8 sources or queries.");
+          const scan = await api.scans("create", { conversationId: activeId, prompt: offer.prompt, intervalMinutes: minutes, sources, draftId: offer.draftId });
+          await api.scans("runNow", { id: scan.id });
+          await navigate("chat");
+        } catch (error) {
+          status.textContent = error?.message || String(error);
+          save.disabled = false;
+        }
+      });
+      card.append(fields, status, save);
+      article.append(card);
+    };
+    const appendScanResult = (article, message) => {
+      const receipt = message.scanReceipt;
+      if (!receipt) return;
+      article.querySelectorAll(".scan-progress-card, .scan-result").forEach(node => node.remove());
+      const card = el("div", "scan-result");
+      card.setAttribute("role", "group");
+      card.setAttribute("aria-label", "Source scan result");
+      const status = String(receipt.status || "completed");
+      const total = (receipt.sources || []).length;
+      const checked = (receipt.sources || []).filter(source => source.status === "checked").length;
+      const incomplete = ["partial", "failed", "cancelled", "interrupted", "checking"].includes(status);
+      const summary = incomplete ? "Comparison incomplete · checked " + checked + " of " + total + " selected source" + (total === 1 ? "" : "s") :
+        status === "baseline" ? "Baseline recorded for " + checked + " selected source" + (checked === 1 ? "" : "s") :
+        "Checked " + checked + " selected source" + (checked === 1 ? "" : "s");
+      card.append(el("strong", "", "Source scan · " + status.replace(/[-_]/g, " ")), el("p", "muted", summary + (receipt.nextAt ? " · next " + new Date(receipt.nextAt).toLocaleString([], { weekday: "short", hour: "numeric", minute: "2-digit" }) : "")));
+      for (const source of receipt.sources || []) {
+        const row = el("div", "scan-result-source");
+        row.append(el("strong", "", source.kind === "url" ? source.url : "Search: " + source.query), el("span", "muted", " · " + String(source.status || "checked").replace(/[-_]/g, " ")));
+        for (const result of source.results || []) row.append(el("p", "muted", (result.title || result.url || "Result") + (result.url ? " · " + result.url : "") + (result.snippet ? " — " + result.snippet : "")));
+        if (source.error) row.append(el("p", "muted", "Error: " + source.error));
+        card.append(row);
+      }
+      if (receipt.changes?.length) {
+        card.append(el("strong", "", "Changes"));
+        for (const change of receipt.changes) card.append(el("p", "muted", (change.kind || "changed") + " · " + (change.title || change.url || "source")));
+      } else if (incomplete) card.append(el("p", "muted", "No complete comparison is claimed for this run."));
+      else if (status === "baseline") card.append(el("p", "muted", "This first successful check is the comparison baseline."));
+      else card.append(el("p", "muted", "No changes were reported by the selected sources."));
+      const actions = el("div", "owner-memory-actions");
+      actions.append(button("Run now", "btn ghost small", async () => { try { await api.scans("runNow", { id: receipt.scanId }); await navigate("chat"); } catch (error) { notify(error.message); } }), button("Pause", "btn ghost small", async () => { try { await api.scans("setEnabled", { id: receipt.scanId, enabled: false }); await navigate("chat"); } catch (error) { notify(error.message); } }), button("Open settings", "btn ghost small", () => navigate("settings")));
+      card.append(actions);
+      article.append(card);
+    };
+    const appendScanProgress = (article, message) => {
+      const receipt = message.scanReceipt;
+      if (!receipt) return;
+      article.querySelectorAll(".scan-progress-card, .scan-result").forEach(node => node.remove());
+      const card = el("div", "scan-progress-card");
+      card.setAttribute("role", "status");
+      card.append(el("strong", "", "Source scan · checking"), el("p", "muted", "Started " + (receipt.startedAt ? new Date(receipt.startedAt).toLocaleTimeString([], { hour: "numeric", minute: "2-digit", second: "2-digit" }) : "now") + " · source progress updates as each selected source is read."));
+      for (const source of receipt.sources || []) {
+        const row = el("p", "muted");
+        row.append(el("strong", "", source.kind === "url" ? source.url : "Search: " + source.query), document.createTextNode(" · " + String(source.status || "checking").replace(/[-_]/g, " ")));
+        card.append(row);
+      }
+      article.append(card);
+    };
     thread.addEventListener("keydown", event => {
       if (event.target !== thread || event.ctrlKey || event.metaKey || event.altKey || event.shiftKey) return;
       const distance = Math.max(1, thread.clientHeight - 32);
@@ -844,6 +997,9 @@ function renderChat(root, chat, settings) {
         thread.append(sep);
         lastDay = day;
       }
+      if (m.scanReceipt?.scanId && ["scan-progress", "scan-result"].includes(m.kind)) {
+        [...thread.querySelectorAll("[data-scan-id]")].filter(node => node.dataset.scanId === m.scanReceipt.scanId && node.dataset.scanRunId === (m.scanReceipt.runId || "")).forEach(node => node.remove());
+      }
       turn(
         m.role,
         m.content +
@@ -852,6 +1008,11 @@ function renderChat(root, chat, settings) {
             : ""),
         Number.isInteger(index) ? { ...m, _index: index } : m,
       );
+      const rendered = thread.lastElementChild;
+      if (rendered && m.scanReceipt?.scanId) {
+        rendered.dataset.scanId = m.scanReceipt.scanId;
+        rendered.dataset.scanRunId = m.scanReceipt.runId || "";
+      }
       if(m.runtime)thread.lastElementChild.append(el("small","muted",(m.runtime==="prime"?"Prime Agent":"Pi") + (m.tools?.length?" · "+m.tools.join(", "):"")));
       // Which model lane answered, and a way to ask the other one.
       if(m.lane && m.role==="assistant"){
@@ -875,11 +1036,14 @@ function renderChat(root, chat, settings) {
         if(!o.explicit)card.append(el("span","muted","Want me to do this "+o.label+"?"));
         if(o.cost?.perMonth)card.append(el("span","muted","About $"+o.cost.perMonth.toFixed(2)+" a month ("+o.cost.runsPerMonth+" runs)"));
         else card.append(el("span","muted",o.perMonth+" runs a month · no extra cost on this model"));
-        const yes=button("Schedule it","btn primary small",async()=>{yes.disabled=true;try{const s=await api.schedules("create",{conversationId:activeId,prompt:o.prompt,kind:o.kind,hour:o.hour,minute:o.minute,weekdays:o.weekdays});card.replaceChildren(el("span","","Scheduled "+s.label+". Manage it in Settings → Schedules."));}catch(e){yes.disabled=false;notify(e.message);}});
+        const yes=button("Schedule it","btn primary small",async()=>{yes.disabled=true;try{const s=await api.schedules("create",{conversationId:activeId,prompt:o.prompt,kind:o.kind,hour:o.hour,minute:o.minute,weekdays:o.weekdays,intervalMinutes:o.intervalMinutes});card.replaceChildren(el("span","","Scheduled "+s.label+". Manage it in Settings → Schedules."));}catch(e){yes.disabled=false;notify(e.message);}});
         card.append(yes);
         if(o.explicit)card.append(button("Run now","btn ghost small",async()=>{try{sending.set(activeId,o.prompt);await navigate("chat");await api.chat("send",{id:activeId,text:o.prompt});}catch(e){notify(e.message);}finally{sending.delete(activeId);await navigate("chat");}}));
         thread.lastElementChild.append(card);
       }
+      if (m.scanOffer && m.role === "assistant" && typeof api.scans === "function") appendScanOffer(thread.lastElementChild, m.scanOffer);
+      if (m.kind === "scan-progress") appendScanProgress(thread.lastElementChild, m);
+      if (m.kind === "scan-result") appendScanResult(thread.lastElementChild, m);
       if(m.kind==="scheduled")thread.lastElementChild?.classList.add("is-scheduled");
       // Save the steps of finished work as a guide (Nod's learned procedures).
       if(m.role==="assistant" && !m.kind && Number.isInteger(index) && index===chat.messages.length-1 && !pending && typeof api.guides==="function" && (m.toolReceipts?.length || m.tools?.length || String(m.content||"").length>500 || m.guideUsed)){
@@ -906,14 +1070,25 @@ function renderChat(root, chat, settings) {
     const seenBefore=seenCounts.get(id);
     for (const [i, m] of (chat?.messages || []).entries()) { appendMessage(m, i); if (seenBefore !== undefined && i >= seenBefore) markEntering(lastTurn(thread), m.role); }
     if(chat?.actionReceipts)appendDetachedReceipts(thread,chat);
-    if (chat && !pending) {
+    if (chat) {
       let displayed = chat.messages.length;
       refreshRepoThread = async () => {
         const updated = await api.chat("get",{id});
         if(!thread.isConnected || page !== "chat" || activeId !== id) return;
+        const scanSnapshot = typeof api.scans === "function" ? await api.scans("list").catch(() => null) : null;
+        drawActivity(updated.activityTrail, scanSnapshot?.heartbeats || []);
         const wasAtEnd = thread.scrollHeight-thread.scrollTop-thread.clientHeight < 32;
         for(const [i,m] of updated.messages.slice(displayed).entries()) appendMessage(m, displayed+i);
         displayed = Math.max(displayed,updated.messages.length);
+        for (const message of updated.messages) {
+          if (!message.scanReceipt?.scanId) continue;
+          const article = [...thread.querySelectorAll("[data-scan-id]")].find(node => node.dataset.scanId === message.scanReceipt.scanId && node.dataset.scanRunId === (message.scanReceipt.runId || ""));
+          if (!article) continue;
+          const copy = article.querySelector(".intelligent-answer-copy");
+          if (copy && typeof message.content === "string") copy.textContent = message.content;
+          if (message.kind === "scan-progress") appendScanProgress(article, message);
+          if (message.kind === "scan-result") appendScanResult(article, message);
+        }
         refreshDelegatedSteps(thread, updated.messages);
         refreshRoomPlans(thread, updated.messages);
         refreshProjectNotes(thread,updated.messages,app);
@@ -923,6 +1098,11 @@ function renderChat(root, chat, settings) {
         if(info && updated.githubRepo?.watch) info.textContent=watchDescription(updated.githubRepo.watch);
       };
     }
+    const livePoll = setInterval(() => {
+      if (!thread.isConnected) return clearInterval(livePoll);
+      const refresh = refreshRepoThread;
+      if (refresh) void refresh().catch(() => {});
+    }, 2000);
     if (pending) {
       const pendingIsNew = seenBefore !== undefined && seenBefore <= (chat?.messages?.length || 0);
       turn("user", pending);
@@ -937,7 +1117,7 @@ function renderChat(root, chat, settings) {
     // Reading a chat marks it read, including a reply that arrives while it's open.
     const newest = chat?.messages?.at(-1);
     if (id && !pending && newest?.role === "assistant" && (!chat.lastRead || chat.lastRead < (newest.created || chat.updated))) void api.chat("markRead", { id }).then(() => refreshHistory()).catch(() => {});
-    inner.append(thread);
+    inner.append(activityPanel, thread);
     // While the room works on a goal, a live turn says who's doing what (Linger's status dock).
     if (chat?.roomId && !pending && typeof api.roomGoals === "function") api.roomGoals("live", { conversationId: id }).then((rows) => {
       const r = rows?.[0];

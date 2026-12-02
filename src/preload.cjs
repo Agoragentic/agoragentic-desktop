@@ -47,6 +47,7 @@ for (const name of [
   "memoryAgent",
   "guides",
   "schedules",
+  "scans",
   "agentBrowser",
   "vault",
   "wallet",

@@ -6,14 +6,26 @@
 const { randomUUID } = require("node:crypto");
 
 const MAX = 40, HISTORY = 10, CATCH_UP_MS = 6 * 3600000;
+const MIN_INTERVAL_MINUTES = 15, MAX_INTERVAL_MINUTES = 24 * 60;
 const DAYS = ["sunday", "monday", "tuesday", "wednesday", "thursday", "friday", "saturday"];
 const clean = (v, n) => String(v ?? "").replace(/\s+/g, " ").trim().slice(0, n);
 
-// "every weekday at 8", "daily at 7:30am", "every monday and thursday at 9 pm", "each morning at 6", "every day".
+// "every weekday at 8", "daily at 7:30am", "every monday and thursday at 9 pm", "each morning at 6", "every day", or "every 30 minutes".
 function parseSchedule(text) {
   const t = String(text || "");
   // Questions about schedules ("what is a daily standup?", "how often should I …") aren't requests to schedule.
   if (/^\s*(?:what|why|how|who|when|where|which|is|are|does|do|did|should)\b/i.test(t)) return null;
+  const intervalMatch = /\b(?:every|each)\s+(\d+)?\s*(minutes?|mins?|hours?|hrs?)\b/i.exec(t);
+  const hourlyMatch = /\b(?:hourly)\b/i.exec(t);
+  const interval = intervalMatch || (hourlyMatch ? Object.assign(["hourly", "1", "hour"], { index: hourlyMatch.index }) : null);
+  if (interval) {
+    const amount = Number(interval[1] || 1), unit = interval[2].toLowerCase();
+    const intervalMinutes = amount * (/^hour/.test(unit) || /^hr/.test(unit) ? 60 : 1);
+    if (!Number.isInteger(amount) || amount < 1 || intervalMinutes < MIN_INTERVAL_MINUTES || intervalMinutes > MAX_INTERVAL_MINUTES)
+      return null;
+    const prompt = clean((t.slice(0, interval.index) + " " + t.slice(interval.index + interval[0].length)).replace(/\s+([,.?!])/g, "$1").replace(/^[,.\s-]+|[,\s.-]+$/g, ""), 600);
+    return { kind: "interval", intervalMinutes, prompt };
+  }
   const re = /\b(?:every|each)\s+(weekday|weekdays|work ?day|day|morning|evening|night|week|(?:(?:monday|tuesday|wednesday|thursday|friday|saturday|sunday)s?(?:\s*(?:,|and|&)\s*)?)+)\b(?:\s+(?:at|@)\s*(\d{1,2})(?::(\d{2}))?\s*(am|pm|a\.m\.|p\.m\.)?)?|\b(daily|weekdays|nightly)\s+(?:at|@)\s*(\d{1,2})(?::(\d{2}))?\s*(am|pm)?/i;
   const m = re.exec(t);
   if (!m) return null;
@@ -33,13 +45,21 @@ function parseSchedule(text) {
 }
 
 function describe(s) {
+  if (s.kind === "interval") {
+    const n = Number(s.intervalMinutes);
+    return n % 60 === 0 ? "every " + (n / 60) + " hour" + (n === 60 ? "" : "s") : "every " + n + " minutes";
+  }
   const time = new Date(2000, 0, 1, s.hour, s.minute).toLocaleTimeString("en-US", { hour: "numeric", minute: "2-digit" });
   if (s.kind === "weekdays") return "every weekday at " + time;
   if (s.kind === "weekly") return "every " + s.weekdays.map((d) => DAYS[d][0].toUpperCase() + DAYS[d].slice(1)).join(" and ") + " at " + time;
   return "every day at " + time;
 }
-function runsPerMonth(s) { return s.kind === "weekdays" ? 22 : s.kind === "weekly" ? Math.round(s.weekdays.length * 4.35) : 30; }
+function runsPerMonth(s) {
+  if (s.kind === "interval") return Math.round((30 * 24 * 60) / s.intervalMinutes);
+  return s.kind === "weekdays" ? 22 : s.kind === "weekly" ? Math.round(s.weekdays.length * 4.35) : 30;
+}
 function nextRun(s, from) {
+  if (s.kind === "interval") return from + s.intervalMinutes * 60000;
   const d = new Date(from);
   d.setSeconds(0, 0); d.setHours(s.hour, s.minute);
   for (let i = 0; i < 9; i++) {
@@ -57,10 +77,27 @@ function createChatSchedules({ getState, updateState, send, estimateCost = () =>
   const read = () => getState().chatSchedules || [];
   const iso = (t = now()) => new Date(t).toISOString();
   let running = false;
+  const runningJobs = new Set();
+
+  // A process can stop between persisting "running" and the send result. Keep
+  // the next slot intact and expose that the previous attempt was interrupted.
+  if (read().some((s) => s.lastRun?.result === "running")) updateState((st) => {
+    for (const s of st.chatSchedules || []) if (s.lastRun?.result === "running") {
+      s.lastRun = { ...s.lastRun, result: "interrupted", error: "Desktop stopped before the scheduled response was observed." };
+      s.history = [s.lastRun, ...(s.history || [])].slice(0, HISTORY);
+    }
+  });
+
+  const unsupportedRecurrence = (text) => {
+    const t = String(text || "");
+    return /\b24\s*\/\s*7\b/i.test(t) ||
+      (/\b(?:every|each|daily|weekdays?|nightly|hourly)\b/i.test(t) && !parseSchedule(t));
+  };
 
   function offerFor(text) {
     const parsed = parseSchedule(text);
     if (parsed && parsed.prompt.length >= 4) return { ...parsed, label: describe(parsed), explicit: true, perMonth: runsPerMonth(parsed) };
+    if (unsupportedRecurrence(text)) return null;
     if (CHECK.test(String(text || "").trim())) { const s = { kind: "weekdays", hour: 8, minute: 0, weekdays: [1, 2, 3, 4, 5], prompt: clean(text, 600) }; return { ...s, label: describe(s), explicit: false, perMonth: runsPerMonth(s) }; }
     return null;
   }
@@ -69,11 +106,20 @@ function createChatSchedules({ getState, updateState, send, estimateCost = () =>
     return { runsPerMonth: runsPerMonth(s), perRun: per, perMonth: Math.round(per * runsPerMonth(s) * 100) / 100 };
   }
 
-  function create({ conversationId, prompt, kind, hour, minute = 0, weekdays = [] }) {
+  function create({ conversationId, prompt, kind, hour, minute = 0, weekdays = [], intervalMinutes }) {
     prompt = clean(prompt, 600);
     if (prompt.length < 4) throw Error("Say what to do on the schedule.");
-    if (!["daily", "weekdays", "weekly"].includes(kind)) throw Error("Choose daily, weekdays or weekly.");
+    if (!["daily", "weekdays", "weekly", "interval"].includes(kind)) throw Error("Choose daily, weekdays, weekly or interval.");
     hour = Number(hour); minute = Number(minute);
+    if (kind === "interval") {
+      intervalMinutes = Number(intervalMinutes);
+      if (!(Number.isInteger(intervalMinutes) && intervalMinutes >= MIN_INTERVAL_MINUTES && intervalMinutes <= MAX_INTERVAL_MINUTES)) throw Error("Choose an interval from 15 minutes to 24 hours.");
+      if (!(getState().conversations || []).some((c) => c.id === conversationId)) throw Error("That chat is gone.");
+      const s = { id: randomUUID(), conversationId, prompt, kind, intervalMinutes, enabled: true, created: iso(), history: [] };
+      s.next = nextRun(s, now());
+      updateState((st) => { st.chatSchedules ??= []; if (st.chatSchedules.length >= MAX) throw Error("Remove a schedule before adding another (limit " + MAX + ")."); st.chatSchedules.unshift(s); });
+      return view(s);
+    }
     if (!(Number.isInteger(hour) && hour >= 0 && hour <= 23 && Number.isInteger(minute) && minute >= 0 && minute <= 59)) throw Error("Choose a time.");
     weekdays = kind === "weekdays" ? [1, 2, 3, 4, 5] : kind === "weekly" ? [...new Set((weekdays || []).map(Number).filter((d) => d >= 0 && d <= 6))].sort() : [];
     if (kind === "weekly" && !weekdays.length) throw Error("Choose at least one day.");
@@ -88,19 +134,28 @@ function createChatSchedules({ getState, updateState, send, estimateCost = () =>
   async function runOne(id, { manual = false } = {}) {
     const s = read().find((x) => x.id === id);
     if (!s) throw Error("That schedule is gone.");
+    if (runningJobs.has(id)) return { result: "busy", error: "A run is already in progress." };
+    runningJobs.add(id);
     const started = iso();
-    let result = "ran", error = null;
-    try { await send(s.conversationId, s.prompt, s.id); }
+    let result = "responded", error = null;
+    try {
+    updateState((st) => { const x = (st.chatSchedules || []).find((y) => y.id === id); if (x) x.lastRun = { at: started, result: "running", manual }; });
+    try {
+      const response = await send(s.conversationId, s.prompt, s.id);
+      const status = response && typeof response === "object" ? (response.status || response.result) : null;
+      result = ["verified", "responded", "unverified"].includes(status) ? status : "responded";
+    }
     catch (e) {
-      result = "failed"; error = clean(e.message, 240);
+      result = "failed"; error = clean(e?.message || e, 240);
       updateState((st) => { const c = (st.conversations || []).find((x) => x.id === s.conversationId); if (c) c.lastFailure = { at: started, reason: error }; });
     }
-    updateState((st) => {
-      const x = (st.chatSchedules || []).find((y) => y.id === id); if (!x) return;
-      x.lastRun = { at: started, result, ...(error ? { error } : {}), manual };
-      x.history = [x.lastRun, ...(x.history || [])].slice(0, HISTORY);
-      if (!manual) x.next = nextRun(x, now());
-    });
+      updateState((st) => {
+        const x = (st.chatSchedules || []).find((y) => y.id === id); if (!x) return;
+        x.lastRun = { at: started, result, ...(error ? { error } : {}), manual };
+        x.history = [x.lastRun, ...(x.history || [])].slice(0, HISTORY);
+        if (!manual) x.next = nextRun(x, now());
+      });
+    } finally { runningJobs.delete(id); }
     return { result, error };
   }
   // Every minute: run what's due. A run missed while the app was closed runs once if it's under six hours late.
@@ -136,7 +191,7 @@ function createChatSchedules({ getState, updateState, send, estimateCost = () =>
   async function rpc(action, p = {}) {
     if (action === "list") return { schedules: read().map(view), ideas: ideas() };
     if (action === "offer") { const o = offerFor(p.text); return o ? { ...o, cost: projected(o, p.conversationId) } : null; }
-    if (action === "create") return create({ conversationId: String(p.conversationId || ""), prompt: p.prompt, kind: p.kind, hour: p.hour, minute: p.minute, weekdays: p.weekdays });
+    if (action === "create") return create({ conversationId: String(p.conversationId || ""), prompt: p.prompt, kind: p.kind, hour: p.hour, minute: p.minute, weekdays: p.weekdays, intervalMinutes: p.intervalMinutes });
     if (action === "runNow") return runOne(String(p.id || ""), { manual: true });
     if (action === "setEnabled") { updateState((st) => { const x = (st.chatSchedules || []).find((y) => y.id === p.id); if (!x) throw Error("That schedule is gone."); x.enabled = p.enabled !== false; if (x.enabled) x.next = nextRun(x, now()); }); return rpc("list"); }
     if (action === "remove") { updateState((st) => { st.chatSchedules = (st.chatSchedules || []).filter((x) => x.id !== p.id); }); return rpc("list"); }

@@ -3,6 +3,7 @@ const { askedWhatYouDid } = require("./usage.cjs");
 const {answerFormatGuidance,answerPreview,generateAnswerSurface,estimateInputs}=require("./answer-format.cjs");
 const { randomUUID } = require("node:crypto");
 const primePersistence=require("./prime-persistence.cjs");
+const { cleanActivity } = require("./tool-activity.cjs");
 
 function normalizeEndpoint(value) {
   let url;
@@ -107,7 +108,7 @@ function createChat({
   agentContext,
   agentCommand,
   confirmTransfer = async () => false,
-  fetchImpl = fetch, lanes = null, subscriptions = null, agentModel = null, usage = null, backupRunner = null, ownerMemory = null, guides = null }) {
+  fetchImpl = fetch, lanes = null, subscriptions = null, agentModel = null, usage = null, backupRunner = null, ownerMemory = null, guides = null, onActivity = null }) {
   const busy = new Set();
   updateState((state) => {
     primePersistence.recoverJournal(state);
@@ -121,6 +122,15 @@ function createChat({
       delete state.primeRoomRuns[id];
     }
     for (const conversation of state.conversations || []) {
+      if (Array.isArray(conversation.activityTrail)) {
+        const at = new Date().toISOString();
+        for (const row of conversation.activityTrail) if (row?.status === "started") {
+          row.status = "interrupted";
+          row.completedAt = at;
+          if (Number.isFinite(row.elapsedMs)) row.elapsedMs = Math.max(0, Date.parse(at) - Date.parse(row.startedAt || at));
+        }
+        conversation.activityTrail = conversation.activityTrail.slice(-60);
+      }
       if (!conversation.inFlight) continue;
       const progress = conversation.inFlight.progress && typeof conversation.inFlight.progress === "object"
         ? { ...conversation.inFlight.progress, status: "aborted", receipts: Array.isArray(conversation.inFlight.progress.receipts) ? conversation.inFlight.progress.receipts.map((row) => row.state === "requested" ? { ...row, state: "unknown", reason: "Desktop restarted before the effect was observed." } : row) : [] }
@@ -147,6 +157,22 @@ function createChat({
     const item = state.conversations.find((x) => x.id === id);
     if (!item) throw new Error("Conversation does not exist.");
     return item;
+  }
+  async function observeActivity(conversationId, event) {
+    const item = cleanActivity(event);
+    if (!item) return;
+    let saved;
+    updateState((next) => {
+      const conversation = next.conversations?.find((x) => x.id === conversationId);
+      if (!conversation) return;
+      conversation.activityTrail = Array.isArray(conversation.activityTrail) ? conversation.activityTrail : [];
+      const existing = conversation.activityTrail.find((row) => row.id === item.id && row.runId === item.runId);
+      if (existing) Object.assign(existing, item);
+      else conversation.activityTrail.push(item);
+      conversation.activityTrail = conversation.activityTrail.slice(-60);
+      saved = { ...conversation.activityTrail.find((row) => row.id === item.id && row.runId === item.runId) };
+    });
+    try { await onActivity?.(conversationId, saved); } catch { /* UI activity is advisory; the durable trail is authoritative. */ }
   }
   async function models(endpoint) {
     const result = await query(
@@ -417,7 +443,7 @@ function createChat({
         if(tool?.name==="prime.goal")reply="Started your goal. Follow its progress and child-agent receipts in Prime goals.\n\n"+tool.result.goal;
         else if ((usePi || usePrime) && !tool) {
           primeStarted=usePrime;
-          const turn = await (usePrime?primeTurn:piTurn)({...config, messages:body.messages, allowTools:!conversation.roomId && !standaloneEstimate, ...(agentCtx?{allowTools:!conversation.roomId,agentTools:{builtin:agentCtx.builtin,extra:agentCtx.extra}}:{}), ...(usePrime?{onProgress:persistPrimeProgress,reserveTool:reservePrimeTool}:{}), signal:AbortSignal.timeout(180000)});
+          const turn = await (usePrime?primeTurn:piTurn)({...config, messages:body.messages, allowTools:!conversation.roomId && !standaloneEstimate, ...(agentCtx?{allowTools:!conversation.roomId,agentTools:{builtin:agentCtx.builtin,extra:agentCtx.extra}}:{}), ...(usePrime?{onProgress:persistPrimeProgress,reserveTool:reservePrimeTool}:{}), onToolActivity:event=>observeActivity(input.id,event), activityRunId:primeRunId, signal:AbortSignal.timeout(180000)});
           reply = turn.text;
           piTools = turn.tools || [];
           toolReceipts=turn.receipts || [];
