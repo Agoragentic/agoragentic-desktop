@@ -155,7 +155,14 @@ function createResourceManager({ readSnapshot, now = () => Date.now(), policy: o
   }
 
   function targetLevel(targetKind = "all") {
-    if (targetKind === "all") return freshState() ? state.level : "unknown";
+    if (targetKind === "all") {
+      if (!freshState()) return "unknown";
+      // An unknown backend is conservative: RAM evidence alone cannot prove
+      // that a GPU-backed model will fit. CPU callers use the explicit `ram`
+      // target instead.
+      if (!memoryRatios(state.sample).some((x) => x.kind === "gpu")) return "unknown";
+      return state.level;
+    }
     if (!freshState()) return "unknown";
     const ratios = memoryRatios(state.sample).filter((x) => targetKind === "ram" ? x.kind === "ram" : targetKind === "gpu" ? x.kind === "gpu" : true);
     if (!ratios.length) return "unknown";

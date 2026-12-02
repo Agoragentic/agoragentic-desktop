@@ -26,6 +26,13 @@ test("CPU-targeted admission ignores an unrelated GPU ratio while unknown target
   assert.equal(manager.admission("background", "all").allowed, false);
 });
 
+test("unknown target does not treat RAM-only evidence as GPU-safe", async () => {
+  const manager = createResourceManager({ now: () => 1000, readSnapshot: async () => ({ capturedAt: 1000, ramMiB: 16000, availableRamMiB: 8000, vulkanDevices: [] }) });
+  await manager.refresh();
+  assert.equal(manager.levelFor("all"), "unknown");
+  assert.equal(manager.admission("background", "all").allowed, false);
+});
+
 test("target-specific recovery keeps GPU pressure hysteresis independent from RAM", async () => {
   let clock = 1000, freeGpu = 100;
   const manager = createResourceManager({ now: () => clock, readSnapshot: async () => sample(clock, 8000, freeGpu) });
