@@ -32,6 +32,8 @@ if (platform.isMac())
 const { createProviders, PROVIDERS } = require("./providers.cjs");
 const { openStore } = require("./store.cjs");
 const { createEngine } = require("./engine.cjs");
+const { createResourceManager } = require("./resource-manager.cjs");
+const { createResourceTelemetry } = require("./resource-telemetry.cjs");
 const { createChat, normalizeEndpoint, query, localPresentation } = require("./chat.cjs");
 const { voiceConversationContext } = require("./voice-context.cjs");
 const { createMarket } = require("./market.cjs");
@@ -105,6 +107,8 @@ let mainWindow, refitZoom = () => {}, power = { backgroundAllowed: () => true },
   voiceLive,
   personalAgents,
   engine,
+  resourceManager,
+  resourceTelemetry,
   lab,
   autopilot,
   accounts,
@@ -246,6 +250,32 @@ async function start() {
   const workRouting = require("./work-routing.cjs").createWorkRouting(store);
   // Model lanes: a second engine keeps the small Talk model loaded beside the Work model.
   const talkEngine = createEngine(modelDirectory);
+  resourceTelemetry = createResourceTelemetry({
+    platform: process.platform,
+    arch: process.arch,
+    vulkanBinary: platform.isWindows() ? path.join(modelDirectory, "vulkan", "llama-server.exe") : undefined,
+  });
+  resourceManager = createResourceManager({
+    readSnapshot: resourceTelemetry.readSnapshot,
+    onState: (state) => {
+      if (mainWindow && !mainWindow.isDestroyed()) mainWindow.webContents.send("desk:resource-state", state);
+    },
+  });
+  const touchResource = () => resourceManager.touchResource("work");
+  resourceManager.registerResource("work", {
+    activeCount: () => 0,
+    unload: () => engine.unloadIfIdle?.(1),
+  });
+  resourceManager.registerResource("talk", {
+    activeCount: () => 0,
+    unload: () => talkEngine.unloadIfIdle?.(1),
+  });
+  void resourceTelemetry.refreshHardware(true);
+  void resourceManager.refresh();
+  resourceManager.start();
+  const resourceGpuTimer = setInterval(() => { void resourceTelemetry.refreshHardware(); }, 60000);
+  resourceGpuTimer.unref?.();
+  app.once("before-quit", () => { clearInterval(resourceGpuTimer); resourceTelemetry.stop(); resourceManager.stop(); });
   // Unload local models after a quiet period (Settings → Models → Keep models loaded), so a 14B model doesn't hold
   // ~9 GB of GPU memory all day. The next message, agent turn or background job loads it again.
   // Smart power saving (Settings → Desktop, on by default): when nobody's using the app (window hidden or minimized,
@@ -272,7 +302,7 @@ async function start() {
     backgroundAllowed() { return !(this.smart() && this.onBattery()); },
     state() {
       const main = engine.current?.(), talk = talkEngine.current?.();
-      return { loaded: [main?.model, talk?.model].filter(Boolean), onBattery: this.onBattery(), away: this.away(), smart: this.smart(), idleMinutes: idleMinutes() };
+      return { loaded: [main?.model, talk?.model].filter(Boolean), onBattery: this.onBattery(), away: this.away(), smart: this.smart(), idleMinutes: idleMinutes(), resource: resourceManager?.snapshot() || null };
     },
   };
   function idleMinutes() {
@@ -314,9 +344,10 @@ async function start() {
       } catch (e) { usage.model({ provider, model: req.model, ms: Date.now() - t0, ok: false, error: e.message }); throw e; }
     };
   }
-  const lanes = require("./model-lanes.cjs").createModelLanes({ ...store, talkEngine, library, hardware: () => library("hardware") });
+  const lanes = require("./model-lanes.cjs").createModelLanes({ ...store, talkEngine, library, hardware: () => library("hardware"), touchResource: (id) => resourceManager.touchResource(id) });
   app.once("before-quit", () => talkEngine.stop());
   const localConfig = async (settings) => {
+    touchResource();
     if (settings.provider === "library") return connectLibrary(settings.model || store.getState().modelLibrary?.selected);
     if (settings.provider === "server")
       return {
@@ -350,6 +381,8 @@ async function start() {
       model: config.model,runtime:prime ? "Prime Agent" : "Local chat", modelChoice: { ...settings }, modelRouting: route,
       present: (messages, signal, schema) => localPresentation(config, messages, signal, schema, fetch),
       async complete(messages, signal) {
+        touchResource();
+        try {
         if (prime) {
           return (await runPrimeTurn({...config,messages,signal})).text;
         }
@@ -378,6 +411,7 @@ async function start() {
         );
         usage.model({ provider: settings.provider === "server" ? "server" : "local", model: config.model, inTokens: data.usage?.prompt_tokens, outTokens: data.usage?.completion_tokens });
         return data.choices?.[0]?.message?.content?.trim() || "";
+        } finally { touchResource(); }
       },
     };
   }
@@ -1623,6 +1657,7 @@ async function start() {
       return power.state();
     }
     if (action === "modelState") return power.state();
+    if (action === "resourceState") return resourceManager?.snapshot() || { level: "unknown", reason: "resource monitor is starting", checking: true, work: { foreground: 0, background: 0 } };
     if (action === "modelIdle") {
       const v = Number(input.minutes);
       if (![0, 5, 15, 60, 240].includes(v)) throw new Error("Choose 5 minutes, 15 minutes, 1 hour, 4 hours or Always.");

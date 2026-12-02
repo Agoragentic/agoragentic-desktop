@@ -58,6 +58,7 @@ export async function mountLibrary(root, app, { onFinish } = {}) {
   // Selection state. `model` keeps the old select-like shape so the flows below stay unchanged.
   const model = { value: "", disabled: false };
   const info = el("div", "hardware-summary"),
+    resourceStatus = el("small", "resource-status muted"),
     path = el("code"),
     status = el("p", "status"),
     source = el("small", "source-chip"),
@@ -65,6 +66,7 @@ export async function mountLibrary(root, app, { onFinish } = {}) {
     list = el("div", "model-list"),
     featured = el("div", "model-featured"),
     warn = el("div", "memory-warning");
+  panel.append(resourceStatus);
   warn.hidden = true;
   status.setAttribute("role", "status");
   list.setAttribute("role", "radiogroup");
@@ -410,6 +412,7 @@ export async function mountLibrary(root, app, { onFinish } = {}) {
           ].join(" · "),
         ),
       );
+      resourceStatus.textContent = "Resource monitor: checking fresh main-process headroom…";
       meters.replaceChildren();
       if (dev) meter("GPU memory", dev.memoryMiB, dev.freeMiB, "models run here");
       meter("System memory", hw.ramMiB, hw.availableRamMiB, dev ? "" : "models run here");
@@ -496,4 +499,16 @@ export async function mountLibrary(root, app, { onFinish } = {}) {
     status.textContent = e.message;
     folder.disabled = false;
   }
+  const showResource = (state) => {
+    if (!state || typeof state !== "object") return;
+    const level = String(state.level || "unknown");
+    resourceStatus.textContent = level === "normal"
+      ? "Resource monitor: normal headroom"
+      : level === "unknown"
+        ? "Resource monitor: waiting for fresh main-process headroom"
+        : "Resource monitor: " + level + " headroom · new background work may wait";
+    resourceStatus.title = String(state.reason || "");
+  };
+  app.settings("resourceState").then(showResource).catch(() => {});
+  app.onResourceState?.(showResource);
 }

@@ -47,7 +47,7 @@ function parseRoute(raw) {
   } catch { return null; }
 }
 
-function createModelLanes({ getState, updateState, talkEngine, library, hardware = async () => ({}), fetchImpl = globalThis.fetch, now = () => Date.now() }) {
+function createModelLanes({ getState, updateState, talkEngine, library, hardware = async () => ({}), fetchImpl = globalThis.fetch, now = () => Date.now(), touchResource = () => {} }) {
   const read = () => getState().modelLanes || {};
   const write = (fn) => updateState((s) => { s.modelLanes ??= {}; fn(s.modelLanes); });
   const enabled = () => !!read().enabled && !!read().talk;
@@ -55,6 +55,7 @@ function createModelLanes({ getState, updateState, talkEngine, library, hardware
   // The Talk model: the bundled starter or a downloaded library model, in its own engine so it stays loaded beside the
   // Work model. It goes on the GPU only when both fit; otherwise it runs on the CPU (small models are quick there).
   async function connectTalk() {
+    touchResource("talk");
     const lanes = read();
     if (!lanes.talk) throw Error("Choose a Talk model in Settings → Models.");
     if (lanes.talk === "starter") return talkEngine.connect();
