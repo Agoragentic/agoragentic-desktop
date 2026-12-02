@@ -14,6 +14,7 @@ export function mountSetup(container, app) {
     <section class="panel setup-quick" aria-label="Recommended setup">
       <h2 class="setup-model">Finding a model for this computer…</h2><p class="setup-hardware muted"></p><p class="setup-location muted"></p>
       <button class="btn primary setup-primary" data-action="quick" disabled>Quick setup</button>
+      <p class="muted">After the reply test, this becomes your default local model. It also handles harder work when you use a smaller default model. You can change this in Settings → Models.</p>
       <progress hidden aria-label="Model transfer"></progress><p class="setup-progress" role="status" aria-live="polite"></p><button class="btn" data-action="cancel" hidden>Cancel transfer</button>
     </section>
     <details class="setup-inference"><summary>Use existing Codex, Claude or an API</summary><div></div></details>
@@ -46,8 +47,10 @@ export function mountSetup(container, app) {
       recommendation=spec;detectionFailed=false;
       one(".setup-model").textContent=spec ? spec.label : "Included offline starter";
       one(".setup-hardware").textContent=[gpuOf(hw)?.name || "CPU inference",(hw.ramMiB/1024).toFixed(1)+" GiB RAM",gpuOf(hw) && (gpuOf(hw).freeMiB/1024).toFixed(1)+" GiB GPU memory free"].filter(Boolean).join(" · ");
-      one(".setup-location").textContent=spec ? gib(spec.bytes)+" model · "+(spec.installed ? (spec.path || library.directory) : library.directory) : "No catalog model fits the current memory and disk budget. The starter is included.";
-      primary.textContent="Quick setup";
+      one(".setup-location").textContent=spec
+        ? [spec.recommendation?.reason, gib(spec.bytes)+" model", spec.installed ? "Already on "+(spec.path || library.directory) : "Will save to "+library.directory].filter(Boolean).join(" · ")
+        : "No larger catalog model fits the current estimate. The included Qwen2.5 0.5B starter is the basic fallback.";
+      primary.textContent=spec ? (spec.installed ? "Test & use "+spec.label : "Download, test & use "+spec.label) : "Use included offline starter";
     } catch(error) {
       detectionFailed=true;one(".setup-model").textContent="Hardware check interrupted";progress.textContent=error.message;primary.textContent="Retry hardware check";
     } finally {loading=false;controls();}

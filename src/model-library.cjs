@@ -4,7 +4,7 @@ const fsp = require("node:fs/promises");
 const path = require("node:path");
 const { createHash, randomUUID } = require("node:crypto");
 const { setTimeout: sleep } = require("node:timers/promises");
-const { inspectHardware, recommendModel, gpuOf, deviceFor, withGpuReserve } = require("./hardware.cjs");
+const { inspectHardware, recommendModel, recommendationDetails, gpuOf, deviceFor, withGpuReserve } = require("./hardware.cjs");
 const { engineLayout } = require("./platform.cjs");
 const MiB = 1048576;
 const CATALOG = Object.freeze(
@@ -391,11 +391,16 @@ function createModelLibrary({
     if (action === "recommend") {
       await fsp.mkdir(dir, { recursive: true });
       const disk = await fsp.statfs(dir);
-      return recommendModel(
-        await hardware(),
+      const hw = await hardware();
+      const availableDiskMiB = (disk.bavail * disk.bsize) / MiB;
+      const details = recommendationDetails(
+        hw,
         catalog.map((x) => ({ ...x, installed: present(installed()[x.id]) })),
-        (disk.bavail * disk.bsize) / MiB,
+        availableDiskMiB,
       );
+      return details.model
+        ? { ...details.model, recommendation: { reason: details.reason, budgetMiB: details.budgetMiB, availableDiskMiB, backend: hw.backend } }
+        : null;
     }
     if (action === "chooseDirectory") {
       if (op) throw Error("Finish or cancel the active transfer first.");

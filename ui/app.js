@@ -576,7 +576,7 @@ function renderChat(root, chat, settings) {
       other.append(el("summary","","Other connections and personalization"));
       const welcome=el("div","welcome-card"); other.append(welcome);
       mountWelcome(welcome,app).catch(e=>notify(e.message));
-      if (!settings.setupComplete) shortcuts.append(button("Set up a local model","btn conversation-action conversation-action--primary",()=>navigate("setup")));
+      if (!settings.setupComplete || settings.provider === "starter") shortcuts.append(button("Set up a local model","btn conversation-action conversation-action--primary",()=>navigate("setup")));
       shortcuts.append(other);
     }
     const brief=button("Read latest brief","btn conversation-action",()=>openAgentBrief());brief.hidden=true;
@@ -1014,6 +1014,13 @@ function renderChat(root, chat, settings) {
         rendered.dataset.scanRunId = m.scanReceipt.runId || "";
       }
       if(m.runtime)thread.lastElementChild.append(el("small","muted",(m.runtime==="prime"?"Prime Agent":"Pi") + (m.tools?.length?" · "+m.tools.join(", "):"")));
+      if (m.role === "assistant" && m.modelRouting?.automatic) {
+        const receipt = el("div", "model-routing-receipt");
+        receipt.setAttribute("aria-label", "Model handoff");
+        receipt.append(el("strong", "", "Stronger local model · " + (m.modelRouting.toLabel || m.model || m.modelRouting.to?.model)),
+          el("span", "", m.modelRouting.reason));
+        thread.lastElementChild.append(receipt);
+      }
       // Which model lane answered, and a way to ask the other one.
       if(m.lane && m.role==="assistant"){
         const chip=el("div","lane-chip");
@@ -1077,6 +1084,13 @@ function renderChat(root, chat, settings) {
         if(!thread.isConnected || page !== "chat" || activeId !== id) return;
         const scanSnapshot = typeof api.scans === "function" ? await api.scans("list").catch(() => null) : null;
         drawActivity(updated.activityTrail, scanSnapshot?.heartbeats || []);
+        const routing = updated.inFlight?.modelRouting;
+        const workingLine = thread.querySelector(".working-line");
+        if (workingLine && routing?.automatic) {
+          let note = workingLine.querySelector(".model-routing-progress");
+          if (!note) { note = el("span", "model-routing-progress"); workingLine.append(note); }
+          note.textContent = "Using " + (routing.toLabel || routing.to?.model) + " · " + routing.reason;
+        }
         const wasAtEnd = thread.scrollHeight-thread.scrollTop-thread.clientHeight < 32;
         for(const [i,m] of updated.messages.slice(displayed).entries()) appendMessage(m, displayed+i);
         displayed = Math.max(displayed,updated.messages.length);
@@ -1284,16 +1298,29 @@ function renderChat(root, chat, settings) {
   // An agent created since the list was loaded: load it, then draw the chip again.
   if (chat?.agentId && !chipAgent && !chat._agentReload) { chat._agentReload = true; void loadPersonalSeeds().then(() => { if (page === "chat" && activeId === chat.id) navigate("chat"); }); }
   const chipLabel = chipAgent?.model ? chatModelLabel(chipAgent.model) : (hosted && chat?.roomId ? "Local room model" : switchModel.textContent);
-  const pick = button(chipLabel + "  ›", "model-picker", () =>
+  const pick = button("Change model · " + chipLabel + "  ›", "model-picker", () =>
     openModelPicker(app, { agent: chipAgent ? { id: chipAgent.id, name: chipAgent.name, model: chipAgent.model || null } : null,
       onSaved: async (saved) => {
         if (chipAgent) { await loadPersonalSeeds(); const a = personalAgentsById.get(chipAgent.id); notify(chipAgent.name + " now answers with " + (a?.model ? chatModelLabel(a.model) : "the default model") + "."); }
         else notify("Replies now come from " + chatModelLabel(saved) + ".");
         navigate("chat");
-      }, openSettings: () => navigate("models") }),
+      }, openSettings: () => navigate("models"), openSetup: () => navigate("setup") }),
   );
   pick.setAttribute("aria-label", "Choose a chat model");
+  pick.title = "Change model. Choose a local model, Codex, Claude or an API provider.";
   switchModel.replaceWith(pick);
+  if ((chipAgent?.model?.provider || settings.provider) === "starter") {
+    const upgrade = el("div", "model-upgrade-hint");
+    const modelHint = el("span", "", "Using the basic offline starter. Find and test a model matched to this computer.");
+    upgrade.append(modelHint, button("Model setup", "btn ghost small", () => navigate("setup")));
+    compose.append(upgrade);
+    void api.settings("workRouting").then(route => {
+      if (!upgrade.isConnected || !route.ready || !route.enabled) return;
+      modelHint.textContent = chipAgent?.model
+        ? "This agent is pinned to the starter. Choose Default in Change model to allow stronger-model routing."
+        : "Quick replies use the starter. Harder work automatically uses " + (route.target?.label || route.model?.model) + ".";
+    }).catch(() => {});
+  }
   compose.append(box, toolbar);
   let attachments, mentionPicker;
   const canSend=()=>!pending && (!attachments || attachments.canSubmit()) &&

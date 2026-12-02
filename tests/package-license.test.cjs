@@ -4,6 +4,7 @@ const assert = require("node:assert/strict");
 const fs = require("node:fs");
 const os = require("node:os");
 const path = require("node:path");
+const {finished} = require("node:stream/promises");
 const asar = require("@electron/asar");
 const {verifyPackage, runtimeFiles} = require("../scripts/verify-package.cjs");
 
@@ -43,9 +44,12 @@ for (const mac of [false, true]) {
     }
     const archive = path.join(resources,"app.asar");
     const pack = async () => {
-      asar.uncacheAll();
-      await asar.createPackage(input,archive);
-      asar.uncacheAll();
+      asar.uncache(archive);
+      // @electron/asar returns its writable stream after calling end(); await
+      // the actual close/finish rather than racing the first verifier read.
+      const output = await asar.createPackage(input,archive);
+      await finished(output);
+      asar.uncache(archive);
     };
     await pack();
     assert.equal(verifyPackage(app,source).platform,mac ? "darwin" : "win32");

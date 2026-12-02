@@ -108,7 +108,7 @@ function createChat({
   agentContext,
   agentCommand,
   confirmTransfer = async () => false,
-  fetchImpl = fetch, lanes = null, subscriptions = null, agentModel = null, usage = null, backupRunner = null, ownerMemory = null, guides = null, onActivity = null }) {
+  fetchImpl = fetch, lanes = null, workRouting = null, subscriptions = null, agentModel = null, usage = null, backupRunner = null, ownerMemory = null, guides = null, onActivity = null }) {
   const busy = new Set();
   updateState((state) => {
     primePersistence.recoverJournal(state);
@@ -242,6 +242,9 @@ function createChat({
     // An agent with its own model answers with it (Linger's per-agent runtime); others use the default chat model.
     const ownModel = agentModel ? agentModel(conversation) : null;
     if (ownModel) state = { ...state, settings: { ...state.settings, ...ownModel } };
+    const modelRouting = workRouting?.select({ text: message, kind: input.scheduled ? "schedule" : "chat",
+      current: state.settings, explicitModel: !!ownModel, hasSources: !!input.sourceRef || hasMaterials || !!conversation.githubRepo });
+    if (modelRouting?.model) state = { ...state, settings: { ...state.settings, ...modelRouting.model } };
     if (hasMaterials && !conversation.roomId) throw Error("Open a room to send room files or mentions.");
     if (busy.has(input.id))
       throw new Error("This conversation already has a reply in progress.");
@@ -265,7 +268,7 @@ function createChat({
       });
     }
     busy.add(input.id);
-    updateState((next) => { const c = next.conversations?.find((x) => x.id === input.id); if (c) c.inFlight = { text: message, at: new Date().toISOString(), ...(input.scheduled ? { scheduled: true } : {}) }; });
+    updateState((next) => { const c = next.conversations?.find((x) => x.id === input.id); if (c) c.inFlight = { text: message, ...(modelRouting?.automatic ? { modelRouting } : {}), at: new Date().toISOString(), ...(input.scheduled ? { scheduled: true } : {}) }; });
     try {
       const local = state.settings.provider === "starter";
       const hosted = !["starter", "server", "library"].includes(
@@ -331,7 +334,7 @@ function createChat({
       // Model lanes: simple messages get an instant answer from the Talk model; the rest go on to the Work model below.
       let laneInfo = null;
       const privateMemory = Boolean(agentCtx?.privateMemory);
-      if (lanes?.enabled() && !conversation.roomId && !conversation.githubRepo && !conversation.agentInbox && !attached) {
+      if (lanes?.enabled() && !modelRouting?.automatic && !conversation.roomId && !conversation.githubRepo && !conversation.agentInbox && !attached) {
         const decision = input.lane === "quick" || input.lane === "work" ? { lane: input.lane, reason: "you chose it", by: "you", ms: 0 } : await lanes.route(message);
         laneInfo = { lane: decision.lane, laneReason: decision.reason, routeMs: decision.ms };
         if (decision.lane === "quick") {
@@ -359,7 +362,7 @@ function createChat({
       }
       const config =
         state.settings.provider === "library"
-          ? await connectLibrary(ownModel?.provider === "library" ? ownModel.model : undefined)
+          ? await connectLibrary(state.settings.model || undefined)
           : local
             ? await engine.connect()
             : {
@@ -505,7 +508,7 @@ function createChat({
               ? { source: { title: attached.title, source: attached.source } }
               : {}),
           },
-            { role: "assistant", content: reply.trim(), created: dest.updated, ...(laneInfo ? { lane: "work", laneReason: laneInfo.laneReason } : {}), ...(agentCtx ? { agentId: agentCtx.agent.id, agentName: agentCtx.agent.name } : {}), ...(agentCtx?.privateMemory ? { privateMemory: true } : {}), ...(surface ? { generatedSurface: surface } : {}), model: usedBackup?usedBackup.model:config.model, ...(usedBackup?{backupFor:usedBackup.reason}:{}), ...(toolReceipts.length?{toolReceipts}:{}), ...(turnProgress?{primeProgress:turnProgress}:{}), ...(tool?{tool:tool.name,sources:tool.sources||[]}:{}), ...(tool?.name === "prime.goal" && tool.result?.id ? { goalId: tool.result.id, goalStatus: tool.result.status } : {}), ...(localProfile?{profileUsed:true}:{}), ...(guide.guide?{guideUsed:{name:guide.guide.name,version:guide.guide.version}}:{}), ...((usePi||usePrime)&&!tool?{runtime:usePrime?"prime":"pi",tools:piTools}:{}) },
+            { role: "assistant", content: reply.trim(), created: dest.updated, ...(laneInfo ? { lane: "work", laneReason: laneInfo.laneReason } : {}), ...(agentCtx ? { agentId: agentCtx.agent.id, agentName: agentCtx.agent.name } : {}), ...(agentCtx?.privateMemory ? { privateMemory: true } : {}), ...(surface ? { generatedSurface: surface } : {}), model: usedBackup?usedBackup.model:config.model, ...(modelRouting?.automatic ? { modelRouting } : {}), ...(usedBackup?{backupFor:usedBackup.reason}:{}), ...(toolReceipts.length?{toolReceipts}:{}), ...(turnProgress?{primeProgress:turnProgress}:{}), ...(tool?{tool:tool.name,sources:tool.sources||[]}:{}), ...(tool?.name === "prime.goal" && tool.result?.id ? { goalId: tool.result.id, goalStatus: tool.result.status } : {}), ...(localProfile?{profileUsed:true}:{}), ...(guide.guide?{guideUsed:{name:guide.guide.name,version:guide.guide.version}}:{}), ...((usePi||usePrime)&&!tool?{runtime:usePrime?"prime":"pi",tools:piTools}:{}) },
         );
         if (usePrime) primePersistence.commitRun(next,primeRunId);
         delete dest.inFlight;

@@ -445,9 +445,9 @@ export async function mountLibrary(root, app, { onFinish } = {}) {
       featured.replaceChildren();
       if (recommended?.id) {
         const card = el("div", "model-featured-card");
-        card.append(el("span", "model-featured-label", "Recommended for this computer"));
+        card.append(el("span", "model-featured-label", "Recommended fit for this computer"));
         const name = el("strong", "", recommended.label);
-        const why = el("span", "muted", [choice.reason, disk].filter(Boolean).join(" · "));
+        const why = el("span", "muted", [choice.reason || "Largest catalog model within the current memory estimate", disk].filter(Boolean).join(" · "));
         card.append(name, why);
         const choose = btn("Select", () => setSelected(recommended.id, true));
         featured.append(card, choose);

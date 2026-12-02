@@ -94,6 +94,15 @@ test("GPU recommendation budgets available discrete VRAM, CPU RAM and target sto
   assert.equal(recommendModel(hw, CATALOG, 200), null);
   assert.throws(() => cleanDirectory("relative"));
 });
+test("recommendation includes fit guidance without changing the selected model", async (t) => {
+  const f = await fixture(t);
+  const choice = await f.lib("recommend");
+  assert.equal(choice.id, "fixture");
+  assert.match(choice.recommendation.reason, /Largest catalog model/);
+  assert.equal(choice.recommendation.backend, "vulkan");
+  assert.ok(choice.recommendation.budgetMiB > choice.sizeMiB);
+  assert.equal(f.state().modelLibrary?.selected, undefined);
+});
 test("hardware selects discrete Vulkan even when Intel advertises more shared VRAM", async () => {
   if (process.platform !== "win32") return;
   const h = await inspectHardware({

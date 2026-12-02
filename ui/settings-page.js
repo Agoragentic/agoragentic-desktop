@@ -4,6 +4,7 @@
 import { mountVoiceSettings } from "./voice-live.js";
 import { motionLevel } from "./avatar-motion.js";
 import { mountModelLanes } from "./model-lanes.js";
+import { mountWorkRouting } from "./work-routing.js";
 import { mountLocalSpeech } from "./local-speech.js";
 import { mountUsage } from "./usage.js";
 import { mountSchedules } from "./schedules.js";
@@ -504,7 +505,7 @@ export async function mountSettingsPage(root, settings, { app, navigate, notify,
     const cpuHost = el("div"); s.append(cpuHost);
     // OpenSet LLM runs through WSL2, so it is offered on Windows only.
     if (!isMac) void import("./openset.js").then((m) => m.mountOpenset(cpuHost, app, notify)).catch(() => {});
-    void mountModelLanes(s, app).then(() => mountWorkModels(s, app)).catch(() => {});
+    void mountWorkRouting(s, app, () => navigate("setup")).then(() => mountModelLanes(s, app)).then(() => mountWorkModels(s, app)).catch(() => {});
     if (typeof mountModels === "function") {
       const host = el("div", "settings-models");
       s.append(host);
