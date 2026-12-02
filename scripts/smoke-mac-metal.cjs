@@ -35,9 +35,13 @@ async function probeMacMetal(resources) {
   // actual exit/timeout diagnostics rather than flattening them into -1.
   const devices = await execBounded(binary, ["--list-devices"], 60000, resources);
   receipt.metalDiscovery = devices;
-  assert.equal(devices.code, 0, "the packaged engine must complete GPU discovery");
+  if (devices.code !== 0) {
+    const error = Error("The packaged engine must complete GPU discovery.");
+    error.metalDiagnostics = receipt;
+    throw error;
+  }
   const advertised = (devices.stdout + "\n" + devices.stderr).split(/\r?\n/).find(line => /^\s*(?:MTL|Metal)\d*:\s*\S/i.test(line));
-  if (!advertised) return { status: "unavailable", reason: "No Metal device advertised by the packaged engine on this host." };
+  if (!advertised) return { status: "unavailable", reason: "No Metal device advertised by the packaged engine on this host.", discovery: devices };
   const port = await freePort(), token = require("node:crypto").randomBytes(24).toString("hex");
   const child = spawn(binary, ["--model", model, "--host", "127.0.0.1", "--port", String(port), "--alias", "agoragentic-metal-smoke", "--ctx-size", "2048", "--parallel", "1", "--no-webui", "--gpu-layers", "all", "--verbosity", "4"], { cwd: resources, stdio: ["ignore", "pipe", "pipe"], env: { ...process.env, LLAMA_API_KEY: token } });
   let stderr = "", stdout = "", failure, closed = false, offload = null;
@@ -80,7 +84,7 @@ async function probeMacMetal(resources) {
       child.kill("SIGKILL");
       await Promise.race([ended, new Promise(resolve => { timer = setTimeout(resolve, 3000); })]);
       clearTimeout(timer);
-      if (!closed) { child.unref(); child.stderr.destroy(); throw Error("Metal smoke cleanup could not confirm process exit."); }
+      if (!closed) { child.unref(); child.stdout.destroy(); child.stderr.destroy(); throw Error("Metal smoke cleanup could not confirm process exit."); }
     }
   }
 }
