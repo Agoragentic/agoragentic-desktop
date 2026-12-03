@@ -38,11 +38,19 @@ function memoryRatios(snapshot) {
   return ratios;
 }
 
+function freshMemoryRatios(snapshot, now, policy) {
+  const ratios = memoryRatios(snapshot);
+  return ratios.filter((ratio) => {
+    const at = finite(snapshot?.[ratio.kind === "gpu" ? "gpuCapturedAt" : "ramCapturedAt"] ?? snapshot?.capturedAt);
+    return at !== null && now >= at && now - at <= policy.maxSampleAgeMs;
+  });
+}
+
 function classifySnapshot(snapshot, { now = Date.now, policy = DEFAULT_POLICY } = {}) {
   const capturedAt = finite(snapshot?.capturedAt);
   if (!capturedAt || now() - capturedAt > policy.maxSampleAgeMs || now() < capturedAt)
     return { level: "unknown", reason: "fresh main-process memory data is unavailable", ratios: [] };
-  const ratios = memoryRatios(snapshot);
+  const ratios = freshMemoryRatios(snapshot, now(), policy);
   if (!ratios.length) return { level: "unknown", reason: "no bounded memory headroom was reported", ratios };
   const lowest = ratios.reduce((a, b) => (a.ratio <= b.ratio ? a : b));
   const level = lowest.ratio <= policy.criticalRatio ? "critical" : lowest.ratio <= policy.constrainedRatio ? "constrained" : "normal";
@@ -161,12 +169,12 @@ function createResourceManager({ readSnapshot, now = () => Date.now(), policy: o
       // An unknown backend is conservative: RAM evidence alone cannot prove
       // that a GPU-backed model will fit. CPU callers use the explicit `ram`
       // target instead.
-      const ratios = memoryRatios(state.sample);
+      const ratios = freshMemoryRatios(state.sample, now(), policy);
       if (!ratios.some((x) => x.kind === "gpu") || !ratios.some((x) => x.kind === "ram")) return "unknown";
       return state.level;
     }
     if (!freshState()) return "unknown";
-    const ratios = memoryRatios(state.sample).filter((x) => targetKind === "ram" ? x.kind === "ram" : targetKind === "gpu" ? x.kind === "gpu" : true);
+    const ratios = freshMemoryRatios(state.sample, now(), policy).filter((x) => targetKind === "ram" ? x.kind === "ram" : targetKind === "gpu" ? x.kind === "gpu" : true);
     if (!ratios.length) return "unknown";
     const lowest = ratios.reduce((a, b) => (a.ratio <= b.ratio ? a : b));
     const rawLevel = lowest.ratio <= policy.criticalRatio ? "critical" : lowest.ratio <= policy.constrainedRatio ? "constrained" : "normal";
@@ -283,4 +291,4 @@ function createResourceManager({ readSnapshot, now = () => Date.now(), policy: o
   return { refresh, snapshot, levelFor: targetLevel, admission, waitForAdmission, begin, end, registerResource, touchResource, unloadIdle, fallback, start, stop };
 }
 
-module.exports = { DEFAULT_POLICY, memoryRatios, classifySnapshot, fitsRequirement, createResourceManager };
+module.exports = { DEFAULT_POLICY, memoryRatios, freshMemoryRatios, classifySnapshot, fitsRequirement, createResourceManager };

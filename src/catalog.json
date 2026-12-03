@@ -48,5 +48,20 @@
     "sha256": "500a8806e85ee9c83f3ae08420295592451379b4f8cf2d0f41c15dffeb6b81f0",
     "bytes": 9001752960,
     "license": "apache-2.0"
+  },
+  {
+    "id": "liquid-fusion-vl-2b-q4km",
+    "label": "Liquid Fusion VL 2B · Q4_K_M · Vision (optional)",
+    "repo": "adriandj3/Liquid-Fusion-VL-2B",
+    "revision": "7c95c7bbfb2cf7d97ca23f36ffb266e2ee491dbc",
+    "file": "Liquid-Fusion-VL-2B-Q4_K_M.gguf",
+    "sha256": "1e6ff29fd5e3748de091724ec6ff6ede22102668c10ce7cf45eefe014c44d670",
+    "bytes": 1099628224,
+    "projector": {
+      "file": "mmproj-Liquid-Fusion-VL-2B-F16.gguf",
+      "sha256": "af1c740ea59f8bb935a18f6113dada82485dbc6e20b1f8839276ee9538f9eb6d",
+      "bytes": 378996320
+    },
+    "license": "lfm-1.0"
   }
 ]

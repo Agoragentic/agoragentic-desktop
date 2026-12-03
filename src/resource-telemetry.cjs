@@ -56,21 +56,26 @@ function createResourceTelemetry({
   }
 
   async function readSnapshot() {
+    const capturedAt = now();
     const ramMiB = Math.floor(Number(totalmem()) / 1048576);
     const availableRamMiB = Math.floor(Number(freemem()) / 1048576);
     const sample = {
-      capturedAt: now(),
+      capturedAt,
+      ramCapturedAt: capturedAt,
       ramMiB: finite(ramMiB),
       availableRamMiB: finite(availableRamMiB),
     };
     if (hardware && now() - hardwareCapturedAt <= gpuRefreshMs) {
+      sample.gpuCapturedAt = hardwareCapturedAt;
       if (Array.isArray(hardware.vulkanDevices)) sample.vulkanDevices = hardware.vulkanDevices.map((device) => ({
+        ...(device.index === undefined ? {} : { index: device.index }),
         name: String(device.name || "GPU").slice(0, 160),
         memoryMiB: finite(device.memoryMiB),
         freeMiB: finite(device.freeMiB),
       }));
       const gpu = hardware.gpuDevice || hardware.metalDevice || hardware.vulkanDevice;
       if (gpu) sample.gpuDevice = {
+        ...(gpu.index === undefined ? {} : { index: gpu.index }),
         name: String(gpu.name || "GPU").slice(0, 160),
         memoryMiB: finite(gpu.memoryMiB),
         freeMiB: finite(gpu.freeMiB),

@@ -20,11 +20,35 @@ function activitySource(name, args) {
   if (name === "web.search" && typeof args?.query === "string") return { query: args.query.slice(0, 400) };
   return undefined;
 }
+const ERROR_CATEGORIES = new Set(["network", "timeout", "validation", "permission", "unavailable", "cancelled", "tool", "approval"]);
+function safeToolText(value, fallback) {
+  const text = String(value || fallback || "Tool failed.")
+    .replace(/bearer\s+[a-z0-9._~+/=-]+/gi, "Bearer [redacted]")
+    .replace(/(["']?(?:token|password|secret|api[_-]?key|authorization)["']?)\s*[:=]\s*["']?[^\s,;"']+["']?/gi, "$1=[redacted]")
+    .replace(/\b(?:sk-[A-Za-z0-9_-]{12,}|gh[pousr]_[A-Za-z0-9]{12,}|github_pat_[A-Za-z0-9_]{12,})\b/g, "[redacted]")
+    .replace(/(https?:\/\/)[^\s/@]+:[^\s/@]+@/gi, "$1[redacted]@")
+    .slice(0, 240);
+  return text || fallback || "Tool failed.";
+}
+function toolFailure(name, error, readOnly, elapsedMs) {
+  const reason = safeToolText(error?.reason || error?.message, readOnly ? "Read-only tool failed." : "Tool outcome is unknown; do not retry automatically.");
+  const category = ERROR_CATEGORIES.has(String(error?.category || "")) ? String(error.category) : (error?.name === "AbortError" ? "cancelled" : "tool");
+  const retryable = Boolean(readOnly && error?.retryable === true && category !== "cancelled");
+  const status = readOnly ? "failed" : "unknown";
+  return { result: { isError: true, effectStatus: status, error: reason, reason, category, retryable }, receipt: { name, status, reason, category, retryable, elapsedMs } };
+}
+function toolReceipt(name, value, elapsedMs) {
+  const failed = value?.isError || value?.ok === false || ["failed", "unknown"].includes(value?.effectStatus);
+  const status = value?.needsApproval ? "awaiting-approval" : failed ? (value?.effectStatus === "unknown" ? "unknown" : "failed") : "completed";
+  const category = ERROR_CATEGORIES.has(String(value?.category || "")) ? String(value.category) : (value?.needsApproval ? "approval" : failed ? "tool" : "success");
+  const reason = failed ? safeToolText(value?.reason || value?.error, "Tool failed.") : value?.needsApproval ? "Approval required." : null;
+  return { name, status, reason, category, retryable: Boolean(failed && value?.retryable === true && status === "failed"), elapsedMs };
+}
 function createPrimeTurn(resources, runnerOptions = {}) {
   const run = createPrimeAgent({...runnerOptions,resources});
   // agentTools (optional): {builtin:[names the agent may use], extra:[{wire,description,parameters,execute(args,signal)}]}
   return async ({endpoint,token,model,messages,signal,assistantTools,agentTools,onProgress,reserveTool,onToolActivity,activityRunId})=>{
-    const systemPrompt=messages.filter(m=>m.role==="system").map(m=>m.content).join("\n");
+    const systemPrompt=messages.filter(m=>m.role==="system").map(m=>m.content).join("\n") + "\nA tool failure is not an empty result: report the failure explicitly, never invent a successful result, and never claim monitoring or a write completed without its receipt.";
     const history=messages.filter(m=>m.role==="user"||m.role==="assistant").map(m=>m.role==="user"
       ? {role:"user",content:m.content}
       : {role:"assistant",content:[{type:"text",text:m.content}],model,stopReason:"stop",usage:{}});
@@ -70,14 +94,17 @@ function createPrimeTurn(resources, runnerOptions = {}) {
         if(custom){
           try {
             const value=await custom.execute(args&&typeof args==="object"?args:{},toolSignal);
-            const status = value?.needsApproval ? "awaiting-approval" : value?.isError || value?.ok === false ? "failed" : "completed";
-            await activity(status);
-            receipts.push({name,status,elapsedMs:Date.now()-started});
+            const receipt = toolReceipt(name, value, Date.now() - started);
+            await activity(receipt.status, { reason: receipt.reason, category: receipt.category, retryable: receipt.retryable });
+            receipts.push({...receipt, callId:id});
             tools.push(custom.label||wire);
             return value;
           } catch (error) {
-            await activity("failed");
-            throw error;
+            if (toolSignal.aborted) throw error;
+            const failed = toolFailure(name, error, custom.host === "desktop-browser" && custom.trustedReadOnly === true, Date.now() - started);
+            await activity(failed.receipt.status, { reason: failed.receipt.reason, category: failed.receipt.category, retryable: failed.receipt.retryable });
+            receipts.push({...failed.receipt, callId:id}); tools.push(custom.label || wire);
+            return failed.result;
           }
         }
         const builtinName=Object.keys(supported).find(n=>n.replaceAll(".","_")===wire);
@@ -86,19 +113,27 @@ function createPrimeTurn(resources, runnerOptions = {}) {
         for(const field of Object.keys(supported[builtinName]))if(typeof args?.[field]==="string")input[field]=args[field].slice(0,field==="url"?2048:400);
         try {
           const value=await assistantTools.execute(builtinName,input);
-          const status = value?.needsApproval ? "awaiting-approval" : value?.isError || value?.ok === false ? "failed" : "completed";
-          await activity(status);
-          receipts.push({name:builtinName,status,elapsedMs:Date.now()-started});
+          const receipt = toolReceipt(builtinName, value, Date.now() - started);
+          await activity(receipt.status, { reason: receipt.reason, category: receipt.category, retryable: receipt.retryable });
+          receipts.push({...receipt, callId:id});
           tools.push(builtinName);
           return value;
         } catch (error) {
-          await activity("failed");
-          throw error;
+          if (toolSignal.aborted) throw error;
+          const failed = toolFailure(builtinName, error, READ_ONLY.has(builtinName), Date.now() - started);
+          await activity(failed.receipt.status, { reason: failed.receipt.reason, category: failed.receipt.category, retryable: failed.receipt.retryable });
+          receipts.push({...failed.receipt, callId:id}); tools.push(builtinName);
+          return failed.result;
         }
       },
     });
     if(!result?.text?.trim())throw Error("Prime Agent returned no final answer.");
-    return {text:result.text,tools,receipts,progress:result.progress,usage:result.message?.usage};
+    const durableReceipts = receipts.map(receipt => {
+      const row = result.progress?.receipts?.find(item => item.id === receipt.callId);
+      const readOnly = READ_ONLY.has(receipt.name) || extra.some(t => (t.label || t.wire) === receipt.name && t.host === "desktop-browser" && t.trustedReadOnly === true);
+      return row?.identity && !readOnly ? {...receipt,identity:row.identity} : receipt;
+    });
+    return {text:result.text,tools,receipts:durableReceipts,progress:result.progress,usage:result.message?.usage};
   };
 }
 module.exports={createPrimeTurn};

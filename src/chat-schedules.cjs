@@ -136,22 +136,26 @@ function createChatSchedules({ getState, updateState, send, estimateCost = () =>
     if (!s) throw Error("That schedule is gone.");
     if (runningJobs.has(id)) return { result: "busy", error: "A run is already in progress." };
     runningJobs.add(id);
-    const started = iso();
+    const resuming = s.lastRun?.result === "waiting-memory" && s.lastRun?.resourceWait?.phase === "before-inference";
+    const started = resuming ? s.lastRun.at : iso();
+    const runId = resuming && s.lastRun.runId ? s.lastRun.runId : randomUUID();
     let result = "responded", error = null;
     try {
-    updateState((st) => { const x = (st.chatSchedules || []).find((y) => y.id === id); if (x) x.lastRun = { at: started, result: "running", manual }; });
+    updateState((st) => { const x = (st.chatSchedules || []).find((y) => y.id === id); if (x) x.lastRun = { at: started, result: "running", manual, runId }; });
     try {
-      const response = await send(s.conversationId, s.prompt, s.id);
+      const response = await send(s.conversationId, s.prompt, s.id, { runId });
       const status = response && typeof response === "object" ? (response.status || response.result) : null;
       result = ["verified", "responded", "unverified"].includes(status) ? status : "responded";
     }
     catch (e) {
+      if (e?.code === "DESKTOP_RESOURCE_RESTART" && read().find(x => x.id === id)?.lastRun?.result === "waiting-memory")
+        return { result: "waiting-memory", runId };
       result = "failed"; error = clean(e?.message || e, 240);
       updateState((st) => { const c = (st.conversations || []).find((x) => x.id === s.conversationId); if (c) c.lastFailure = { at: started, reason: error }; });
     }
       updateState((st) => {
         const x = (st.chatSchedules || []).find((y) => y.id === id); if (!x) return;
-        x.lastRun = { at: started, result, ...(error ? { error } : {}), manual };
+        x.lastRun = { at: started, result, ...(error ? { error } : {}), manual, runId };
         x.history = [x.lastRun, ...(x.history || [])].slice(0, HISTORY);
         if (!manual) x.next = nextRun(x, now());
       });
@@ -165,8 +169,9 @@ function createChatSchedules({ getState, updateState, send, estimateCost = () =>
     const done = [];
     try {
       for (const s of read()) {
-        if (!s.enabled || !s.next || s.next > now()) continue;
-        if (now() - s.next > CATCH_UP_MS) { updateState((st) => { const x = st.chatSchedules.find((y) => y.id === s.id); if (x) { x.next = nextRun(x, now()); x.lastRun = { at: iso(), result: "skipped", error: "Desktop was closed at the scheduled time." }; x.history = [x.lastRun, ...(x.history || [])].slice(0, HISTORY); } }); continue; }
+        const waiting = s.lastRun?.result === "waiting-memory" && s.lastRun?.resourceWait?.phase === "before-inference";
+        if (!s.enabled || (!waiting && (!s.next || s.next > now()))) continue;
+        if (!waiting && now() - s.next > CATCH_UP_MS) { updateState((st) => { const x = st.chatSchedules.find((y) => y.id === s.id); if (x) { x.next = nextRun(x, now()); x.lastRun = { at: iso(), result: "skipped", error: "Desktop was closed at the scheduled time." }; x.history = [x.lastRun, ...(x.history || [])].slice(0, HISTORY); } }); continue; }
         done.push({ id: s.id, conversationId: s.conversationId, ...(await runOne(s.id)) });
       }
     } finally { running = false; }

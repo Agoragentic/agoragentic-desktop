@@ -258,9 +258,39 @@ async function start() {
     platform: process.platform,
     arch: process.arch,
     vulkanBinary: platform.isWindows() ? path.join(modelDirectory, "vulkan", "llama-server.exe") : undefined,
+    gpuRefreshMs: 10000,
   });
+  const readPlanSnapshot = async () => {
+    const last = resourceTelemetry.snapshot();
+    if (!last.hardware || Date.now() - last.capturedAt > 9000) await resourceTelemetry.refreshHardware(true);
+    return resourceTelemetry.readSnapshot();
+  };
+  const resourcePlans = require("./resource-plan.cjs").createResourcePlanCoordinator({ readSnapshot: readPlanSnapshot, policy: { readTimeoutMs: 10000 } });
+  const { createLocalExecution, hasImages, imagesToOpenAI } = require("./local-execution.cjs");
+  const localExecution = createLocalExecution({ engine, library, coordinator: resourcePlans, readSnapshot: readPlanSnapshot,
+    shutdownSignal: resourceShutdown.signal, platform: process.platform,
+    onActive: delta => { resourceLeases.work += delta; resourceManager?.touchResource("work"); },
+  });
+  const beginManagedLocal = async (settings, options = {}) => {
+    if (settings.provider === "server") {
+      if (options.vision) throw Error("Choose the Liquid Fusion vision model for image attachments.");
+      return { config: { endpoint: normalizeEndpoint(settings.endpoint), model: settings.model }, release() {} };
+    }
+    try { return await localExecution.begin({ ...settings, model: settings.model || store.getState().modelLibrary?.selected }, options); }
+    catch (error) {
+      if (resourceShutdown.signal.aborted) error.code = "DESKTOP_RESOURCE_RESTART";
+      throw error;
+    }
+  };
   resourceManager = createResourceManager({
-    readSnapshot: resourceTelemetry.readSnapshot,
+    readSnapshot: async () => {
+      const sample = await resourceTelemetry.readSnapshot();
+      const live = [engine.current?.(), talkEngine.current?.()].filter(Boolean);
+      const ids = new Set(live.filter(x => x.backend === "vulkan").map(x => x.device));
+      const selected = resourceTelemetry.snapshot().hardware?.gpuDevice;
+      const devices = (sample.vulkanDevices || []).filter(x => ids.size ? ids.has("Vulkan" + x.index) || ids.has(x.name) : selected && x.index === selected.index);
+      return { ...sample, vulkanDevices: devices, gpuDevice: devices[0] || (live.every(x => x.backend === "cpu") && live.length ? null : sample.gpuDevice) };
+    },
     policy: { idleAfterMs: 0 },
     onState: (state) => {
       if (mainWindow && !mainWindow.isDestroyed()) mainWindow.webContents.send("desk:resource-state", state);
@@ -330,9 +360,9 @@ async function start() {
   void resourceTelemetry.refreshHardware(true);
   void resourceManager.refresh();
   resourceManager.start();
-  const resourceGpuTimer = setInterval(() => { void resourceTelemetry.refreshHardware(); }, 60000);
+  const resourceGpuTimer = setInterval(() => { void resourceTelemetry.refreshHardware(); }, 10000);
   resourceGpuTimer.unref?.();
-  app.once("before-quit", () => { resourceShutdown.abort(); clearInterval(resourceGpuTimer); resourceTelemetry.stop(); resourceManager.stop(); });
+  app.once("before-quit", () => { resourceShutdown.abort(); resourcePlans.stop(); clearInterval(resourceGpuTimer); resourceTelemetry.stop(); resourceManager.stop(); });
   // Unload local models after a quiet period (Settings → Models → Keep models loaded), so a 14B model doesn't hold
   // ~9 GB of GPU memory all day. The next message, agent turn or background job loads it again.
   // Smart power saving (Settings → Desktop, on by default): when nobody's using the app (window hidden or minimized,
@@ -404,7 +434,13 @@ async function start() {
       } catch (e) { usage.model({ provider, model: req.model, ms: Date.now() - t0, ok: false, error: e.message }); throw e; }
     };
   }
-  const lanes = require("./model-lanes.cjs").createModelLanes({ ...store, talkEngine, library, hardware: () => library("hardware"), touchResource: (id) => resourceManager.touchResource(id), withResourceLease });
+  const talkExecution = createLocalExecution({ engine: talkEngine, library, coordinator: resourcePlans, readSnapshot: readPlanSnapshot,
+    shutdownSignal: resourceShutdown.signal, platform: process.platform,
+    onActive: delta => { resourceLeases.talk += delta; resourceManager?.touchResource("talk"); },
+  });
+  const lanes = require("./model-lanes.cjs").createModelLanes({ ...store, talkEngine, library, hardware: () => library("hardware"), touchResource: (id) => resourceManager.touchResource(id), withResourceLease,
+    beginLocal: (settings, options) => talkExecution.begin(settings, options),
+  });
   app.once("before-quit", () => talkEngine.stop());
   const localConfig = async (settings) => {
     touchResource();
@@ -422,7 +458,7 @@ async function start() {
   };
   const nativeResources = app.isPackaged ? process.resourcesPath : path.join(root,"vendor");
   const runPrimeTurn = require("./prime-turn.cjs").createPrimeTurn(nativeResources);
-  async function getLocalRunner(_signal, forAgent = false, override = null, admissionKind = "foreground") {
+  async function getLocalRunner(_signal, forAgent = false, override = null, admissionKind = "foreground", options = {}) {
     let settings = override || store.getState().settings;
     if (
       forAgent &&
@@ -439,67 +475,45 @@ async function start() {
       );
     const route = forAgent ? workRouting.select({ kind: "agent", current: settings, explicitModel: !!override }) : null;
     if (route?.model) settings = { ...settings, ...route.model };
-    // Background runners must not load a large model merely to construct a
-    // runner; admission happens inside complete/present before this connect.
-    let config = admissionKind === "background"
-      ? { model: settings.model || store.getState().modelLibrary?.selected || null }
-      : settings.provider === "library" ? await connectLibrary(settings.model || store.getState().modelLibrary?.selected) : await localConfig(settings);
-    const refreshConfig = async () => {
-      config = settings.provider === "library" ? await connectLibrary(settings.model || store.getState().modelLibrary?.selected) : await localConfig(settings);
-      return config;
-    };
-    const requestTarget = settings.provider === "starter" ? "ram" : "all";
     const prime=forAgent && (store.getState().agentRuntime || "prime")==="prime";
-    return {
-      model: config.model,runtime:prime ? "Prime Agent" : "Local chat", modelChoice: { ...settings }, modelRouting: route,
+    const runner = {
+      model: settings.model || (settings.provider === "starter" ? "agoragentic-starter" : store.getState().modelLibrary?.selected),
+      runtime: prime ? "Prime Agent" : "Local chat", modelChoice: { ...settings }, modelRouting: route,
       async present(messages, signal, schema) {
-        return withResourceLease("work", async () =>
-          localPresentation(await refreshConfig(), messages, signal, schema, fetch), admissionKind, signal, requestTarget);
+        const session = await beginManagedLocal(settings, { kind: admissionKind, signal, vision: hasImages(messages), onWait: options.onResourceWait, onReady: options.onResourceReady });
+        runner.model = session.config.model; runner.lastResourceFallback = session.resourceFallback;
+        try { return await localPresentation(session.config, imagesToOpenAI(messages), signal, schema, fetch); }
+        finally { session.release(); }
       },
       async complete(messages, signal) {
-        return withResourceLease("work", async () => {
-        const activeConfig = await refreshConfig();
-        if (prime) {
-          return (await runPrimeTurn({...activeConfig,messages,signal})).text;
-        }
-        const headers = { "Content-Type": "application/json" };
-        if (activeConfig.token) headers.Authorization = "Bearer " + activeConfig.token;
-        const data = await query(
-          activeConfig.endpoint,
-          "/chat/completions",
-          {
-            method: "POST",
-            headers,
-            signal: AbortSignal.any([signal, AbortSignal.timeout(90000)]),
-            body: JSON.stringify({
-              model: activeConfig.model,
-              messages,
-              max_tokens: 320,
-              temperature: 0,
-              stream: false,
-              ...(settings.provider === "library"
-                ? { chat_template_kwargs: { enable_thinking: false } }
-                : {}),
-            }),
-          },
-          90000,
-          fetch,
-        );
-        usage.model({ provider: settings.provider === "server" ? "server" : "local", model: activeConfig.model, inTokens: data.usage?.prompt_tokens, outTokens: data.usage?.completion_tokens });
-        return data.choices?.[0]?.message?.content?.trim() || "";
-        }, admissionKind, signal, requestTarget);
+        const session = await beginManagedLocal(settings, { kind: admissionKind, signal, vision: hasImages(messages), onWait: options.onResourceWait, onReady: options.onResourceReady });
+        const activeConfig = session.config;
+        runner.model = activeConfig.model; runner.lastResourceFallback = session.resourceFallback;
+        try {
+          if (prime) return (await runPrimeTurn({...activeConfig,messages,signal})).text;
+          const headers = { "Content-Type": "application/json" };
+          if (activeConfig.token) headers.Authorization = "Bearer " + activeConfig.token;
+          const data = await query(activeConfig.endpoint, "/chat/completions", {
+            method: "POST", headers,
+            signal: signal ? AbortSignal.any([signal, AbortSignal.timeout(90000)]) : AbortSignal.timeout(90000),
+            body: JSON.stringify({model: activeConfig.model, messages: imagesToOpenAI(messages), max_tokens: 512, temperature: 0, stream: false, chat_template_kwargs: { enable_thinking: false }}),
+          }, 90000, fetch);
+          usage.model({ provider: settings.provider === "server" ? "server" : "local", model: activeConfig.model, inTokens: data.usage?.prompt_tokens, outTokens: data.usage?.completion_tokens });
+          return data.choices?.[0]?.message?.content?.trim() || "";
+        } finally { session.release(); }
       },
     };
+    return runner;
   }
   // A runner for one agent: its own model when it has one (a subscription, a hosted key or a local model), else the
   // shared local model. Room agents and personal agents use this.
-  async function runnerFor(signal, model, admissionKind = "foreground") {
-    if (!model) return getLocalRunner(signal, true, null, admissionKind);
+  async function runnerFor(signal, model, admissionKind = "foreground", options = {}) {
+    if (!model) return getLocalRunner(signal, true, null, admissionKind, options);
     if (model.provider === "subscription") return { model: model.model, runtime: model.runtime === "claude" ? "Claude Code" : "Codex",
       complete: async (messages) => (await subscriptions.complete({ runtime: model.runtime, model: model.model, effort: model.effort, messages })).text };
     if (Object.hasOwn(PROVIDERS, model.provider)) return { model: model.model, runtime: PROVIDERS[model.provider].label,
       complete: async (messages) => providers.complete({ provider: model.provider, model: model.model, messages }) };
-    return getLocalRunner(signal, true, model.provider === "starter" ? { provider: "starter" } : { provider: "library", model: model.model }, admissionKind);
+    return getLocalRunner(signal, true, model.provider === "server" ? model : model.provider === "starter" ? { provider: "starter" } : { provider: "library", model: model.model }, admissionKind, options);
   }
   // Models for each kind of work, as in Nod: schedules, background upkeep, subagents and self-started work can each
   // have their own model (else the shared local model), and a backup model takes over when one fails.
@@ -507,20 +521,21 @@ async function start() {
   // same tool loop as its own chat and the same trust check, on the room's conversation. Others answer as before.
   async function roomRunner(signal, agent, opts = {}) {
     const admissionKind = opts.background === false ? "foreground" : "background";
-    const base = await runnerFor(signal, agent?.model || null, admissionKind);
+    const base = await runnerFor(signal, agent?.model || null, admissionKind, opts);
     if (!opts.tools || !agent?.personal || !personalAgents) return base;
     const st = store.getState();
     if ((st.agentRuntime || "prime") !== "prime") return base;
     const choice = base.modelChoice || agent.model || st.settings;
-    if (!["library", "server"].includes(choice?.provider)) return base;
+    if (!["starter", "library", "server"].includes(choice?.provider)) return base;
     const ctx = personalAgents.context({ agentId: agent.id, id: opts.conversationId });
     if (!ctx || (!ctx.builtin.length && !ctx.extra.length)) return base;
-    const requestTarget = choice.provider === "starter" ? "ram" : "all";
     const runner = { ...base, lastTools: [], commitProgress(state) {
       if(runner.lastPrimeRunId)require("./prime-persistence.cjs").commitRoomRun(state,runner.lastPrimeRunId);
     }, async complete(messages, signal) {
-      return withResourceLease("work", async () => {
-      const config = choice.provider === "library" ? await connectLibrary(choice.model) : await localConfig(choice);
+      const session = await beginManagedLocal(choice, { kind: admissionKind, signal, vision: hasImages(messages), onWait: opts.onResourceWait, onReady: opts.onResourceReady });
+      const config = session.config;
+      runner.model = config.model; runner.lastResourceFallback = session.resourceFallback;
+      try {
       const turn = await require("./prime-persistence.cjs").runRoomPrime({store,run:runPrimeTurn,
         notifyActivity:notifyConversation,
         conversationId:opts.conversationId,agentId:agent.id,agentName:agent.name,
@@ -530,7 +545,7 @@ async function start() {
       runner.lastPrimeProgress=turn.progress;
       runner.lastToolReceipts=turn.receipts;
       return turn.text;
-      }, admissionKind, signal, requestTarget);
+      } finally { session.release(); }
     } };
     return runner;
   }
@@ -622,6 +637,7 @@ async function start() {
   const roomAttachments=require("./room-attachments.cjs").createRoomAttachments({...store,dataDirectory:directory});
   const roomTurns=require("./room-agents.cjs").createRoomTurns({...store,webSearch:(q)=>webSearch.search(q),runner:(s,agent,opts)=>roomRunner(s,agent,opts),notify:notifyConversation,
     resolveAttachments:(id,ids)=>roomAttachments.resolveDrafts(id,ids),
+    resolveImages:(id,ids)=>roomAttachments.resolveImages(id,ids),
     delegation,peerContribution:tailnet.contribute, validateSources:validateRoomSources,validateSourcesSync:validateRoomSources});
   for(const goal of roomTurns.snapshot()){
     if(["queued","running"].includes(goal.status)) setImmediate(()=>{ void roomTurns.runGoal(goal.id); });
@@ -698,6 +714,7 @@ async function start() {
   }
   const guides=require("./skill-library.cjs").createSkillLibrary({...store,runner:()=>runnerForKind("background")});
   const chat = createChat({
+    beginLocal: beginManagedLocal,
     acquireResourceLease,
     onActivity:notifyConversation,
     lanes, workRouting, subscriptions, usage, ownerMemory, guides,
@@ -1210,17 +1227,10 @@ async function start() {
   // Nod's trust check for ask-first connector tools: a separate model reads only your own recent words, your rules
   // and the exact action. It needs a capable model: the agent's own, or the chat model if it's a subscription, a key,
   // your own server or a downloaded model of 8B or more (in evals 4B approved an email you said not to send). With only the small starter model, you always decide.
-  async function trustChecker(agentId) {
-    const st = store.getState();
-    const choice = (agentId && st.personalAgents?.agents?.find((a) => a.id === agentId)?.model) || st.settings;
-    if (!choice?.provider || choice.provider === "starter") return null;
-    if (choice.provider === "library") {
-      const size = Number(String(choice.model || "").match(/(\d+(?:\.\d+)?)b/i)?.[1] || 0);
-      return size >= 8 ? getLocalRunner(null, false, { provider: "library", model: choice.model }) : null;
-    }
-    if (choice.provider === "server") return getLocalRunner(null, false);
-    return runnerFor(null, choice);
-  }
+  const trustChecker = require("./permission-runner.cjs").createPermissionRunner({
+    getState: store.getState, localBusy: () => resourceLeases.work > 0 || localExecution.snapshot().active,
+    getLocalRunner, runnerFor,
+  });
   const trust=require("./trust-check.cjs").createTrustCheck({...store,checker:trustChecker});
   let agentBrowser=null;
   const mcpConnectors=require("./mcp-connectors.cjs").createMcpConnectors({...store,encrypt,decrypt,builtins:{"builtin:browser":(tool,args)=>agentBrowser.runApproved(tool,args),"builtin:market":(tool,args)=>agentCommerce.runApproved(tool,args),"builtin:x402":(tool,args)=>x402.runApproved(tool,args)},onLog:(e)=>usage.action({app:e.server,tool:e.tool,agentName:e.agentName,result:e.result,detail:e.trust||e.error||""}),trustCheck:(p)=>trust.enabled()?trust.check(p):null});
@@ -1742,6 +1752,11 @@ async function start() {
     }
     if (action === "modelState") return power.state();
     if (action === "resourceState") return resourceManager?.snapshot() || { level: "unknown", reason: "resource monitor is starting", checking: true, work: { foreground: 0, background: 0 } };
+    if (action === "resourceFallback") {
+      if (typeof input?.enabled !== "boolean") throw Error("Choose whether smaller local models may take over.");
+      store.updateState(s => { s.settings.resourceFallback = input.enabled; });
+      return { enabled: input.enabled };
+    }
     if (action === "modelIdle") {
       const v = Number(input.minutes);
       if (![0, 5, 15, 60, 240].includes(v)) throw new Error("Choose 5 minutes, 15 minutes, 1 hour, 4 hours or Always.");

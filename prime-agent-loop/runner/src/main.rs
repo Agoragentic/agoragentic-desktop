@@ -11,7 +11,10 @@ use std::sync::Arc;
 use tokio::io::{AsyncBufReadExt, AsyncWriteExt, BufReader};
 use tokio::sync::{oneshot, Mutex};
 
-const MAX_BODY: usize = 40_000;
+// JS validates image count/MIME/base64/8 MiB total before spawning us. Keep
+// the native framing bound high enough for that bounded image envelope while
+// preserving the smaller text-only budget at the JS boundary.
+const MAX_BODY: usize = 8 * 1024 * 1024;
 const MAX_TURNS: u64 = 8;
 
 #[derive(Debug, Deserialize)]
@@ -141,7 +144,13 @@ fn local_base(value: &str) -> Result<String> {
 fn to_openai(m: &Message) -> Value {
     match m {
         Message::User(u) => {
-            json!({"role":"user","content":match &u.content { UserContent::Text(t)=>Value::String(t.clone()), UserContent::Parts(p)=>Value::Array(p.iter().filter_map(|x| if let UserPart::Text(t)=x {Some(json!({"type":"text","text":t.text}))} else {None}).collect()) }})
+            json!({"role":"user","content":match &u.content {
+                UserContent::Text(t)=>Value::String(t.clone()),
+                UserContent::Parts(p)=>Value::Array(p.iter().map(|x| match x {
+                    UserPart::Text(t)=>json!({"type":"text","text":t.text}),
+                    UserPart::Image(image)=>json!({"type":"image_url","image_url":{"url":format!("data:{};base64,{}",image.mime_type,image.data)}}),
+                }).collect())
+            }})
         }
         Message::Assistant(a) => {
             json!({"role":"assistant","content":a.content.iter().filter_map(|x| if let AssistantContent::Text(t)=x {Some(t.text.clone())} else {None}).collect::<Vec<_>>().join(""),"tool_calls":a.tool_calls().iter().map(|t|json!({"id":t.id,"type":"function","function":{"name":t.name,"arguments":t.arguments.to_string()}})).collect::<Vec<_>>() })
@@ -287,7 +296,9 @@ async fn run(
         .context("a user message is required")?;
     let client = reqwest::Client::builder()
         .redirect(reqwest::redirect::Policy::none())
-        .timeout(std::time::Duration::from_secs(req.request_timeout_seconds.unwrap_or(120).clamp(1, 600)))
+        .timeout(std::time::Duration::from_secs(
+            req.request_timeout_seconds.unwrap_or(120).clamp(1, 600),
+        ))
         .build()?;
     let stream: StreamFn = Arc::new(move |m, c, o| {
         let client = client.clone();
@@ -389,4 +400,30 @@ async fn main() -> Result<()> {
         let _ = writer.flush().await;
     }
     Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn openai_conversion_preserves_bounded_image_parts() {
+        let message: Message = serde_json::from_value(json!({
+            "role": "user",
+            "content": [
+                { "type": "text", "text": "Read this" },
+                { "type": "image", "data": "AQI=", "mimeType": "image/png" }
+            ]
+        }))
+        .expect("fixture message");
+        let converted = to_openai(&message);
+        assert_eq!(
+            converted["content"][0],
+            json!({"type":"text","text":"Read this"})
+        );
+        assert_eq!(
+            converted["content"][1],
+            json!({"type":"image_url","image_url":{"url":"data:image/png;base64,AQI="}})
+        );
+    }
 }

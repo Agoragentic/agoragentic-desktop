@@ -13,6 +13,32 @@ test("two room members reply locally in order; second sees first and working sta
   const result=await turns.send("c","Plan the review");assert.deepEqual(seen.map(x=>x[0]),["a","b"]);
   assert.equal(seen[1][1].earlierReplies[0].text,"turn 1");assert.deepEqual(result.messages.slice(1).map(x=>x.agentName),["Mira","Orbit"]);assert.deepEqual(result.messages.slice(1).map(x=>x.model),["starter-a","starter-b"]);assert.equal(result.messages[2].modelRouting.toLabel,"Work");assert.equal(turns.active("c"),null);
 });
+test("room vision attachments are transient model parts and are rechecked",async()=>{
+  const state={workspace:{agents:[{id:"a",name:"Mira"}]},roomLibrary:{rooms:[{id:"r",name:"Planning",memberAgentIds:["a"]}],pages:[]},conversations:[{id:"c",roomId:"r",messages:[]}]};
+  let rechecks=0,received;
+  const runner=async()=>({complete:async messages=>{received=messages[1].content;return "I see the diagram.";}});
+  const turns=createRoomTurns({getState:()=>structuredClone(state),updateState:fn=>fn(state),runner,
+    resolveAttachments:()=>[{id:"img",name:"diagram.png",mime:"image/png",size:12,context:"Image metadata only"}],
+    resolveImages:async()=>({images:[{id:"img",name:"diagram.png",mime:"image/png",size:12,sha256:"digest",data:Buffer.from([1,2,3])}],recheck:async()=>{rechecks++;}})});
+  const result=await turns.send("c","Describe this",{attachmentIds:["img"]});
+  assert.equal(rechecks,1);assert.ok(Array.isArray(received));assert.equal(received[0].type,"text");
+  assert.equal(received[1].type,"image");assert.equal(received[1].mimeType,"image/png");assert.equal(received[1].data,"AQID");
+  const persisted=result.messages.find(message=>message.role==="user");
+  assert.deepEqual(persisted.attachments,[{id:"img",name:"diagram.png",mime:"image/png",size:12}]);
+  assert.equal(JSON.stringify(persisted).includes("AQID"),false);
+});
+test("room goals persist bounded resource waiting and clear it on readiness",async()=>{
+  const state={workspace:{agents:[{id:"a",name:"Mira"}]},roomLibrary:{rooms:[{id:"r",name:"Planning",memberAgentIds:["a"]}],pages:[]},conversations:[{id:"c",roomId:"r",messages:[]}],roomGoals:[]};
+  let waited=false,phaseDuringWait;
+  const runner=async(_signal,_agent,options={})=>({model:"starter",complete:async()=>{
+    if(!waited){waited=true;options.onResourceWait({reason:"GPU pressure"});phaseDuringWait=turns.activity("c")[0]?.phase;assert.equal(turns.activity("c")[0]?.waitingMemory,true);assert.equal(state.roomGoals[0].resourceWait.phase,"before-inference");options.onResourceReady();}
+    return "Room result.";
+  }});
+  const turns=createRoomTurns({getState:()=>state,updateState:fn=>fn(state),runner});
+  const started=turns.startGoal("c","Summarize the room",{skillId:"skill-1",methodText:"Summarize"});
+  const done=await waitForGoal(state,started.id);
+  assert.equal(done.status,"completed");assert.equal(phaseDuringWait,"waiting-memory");assert.equal(done.resourceWait,undefined);
+});
 test("opted-in room goal asks peer with only original objective and reuses advice",async()=>{
   const state={workspace:{agents:[{id:"a",name:"Mira"}]},roomLibrary:{rooms:[{id:"r",name:"Planning",memberAgentIds:["a"]}],pages:[]},conversations:[{id:"c",roomId:"r",messages:[]}],roomGoals:[]};
   const peerCalls=[],messages=[];

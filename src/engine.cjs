@@ -34,6 +34,9 @@ function createEngine(resources, { platform = process.platform, arch = process.a
     const model = selection.modelPath
       ? path.resolve(selection.modelPath)
       : path.join(resources, "starter.gguf");
+    const projector = selection.vision ? path.resolve(String(selection.projectorPath || "")) : null;
+    if (selection.projectorPath && !selection.vision) throw new Error("A vision projector requires a vision model selection.");
+    if (selection.vision && (!selection.projectorPath || !fs.existsSync(projector) || !fs.statSync(projector).isFile())) throw new Error("The selected vision projector is unavailable.");
     const alias = String(
       selection.modelId ||
         (selection.modelPath
@@ -65,6 +68,7 @@ function createEngine(resources, { platform = process.platform, arch = process.a
       "4",
       "--no-webui",
     ];
+    if (projector) args.push("--mmproj", projector);
     args.push(...command.args);
     const proc = spawnImpl(binary, args, {
       cwd: path.dirname(binary),
@@ -119,6 +123,7 @@ function createEngine(resources, { platform = process.platform, arch = process.a
               model: alias,
               backend,
               device: selection.device || null,
+              ...(projector ? { vision: true, projectorPath: projector } : {}),
               offload,
               loadMs: Date.now() - began,
               token,
@@ -204,7 +209,11 @@ function createEngine(resources, { platform = process.platform, arch = process.a
       return result;
     },
     unload() {
-      const result = queue.then(unloadChild);
+      const result = queue.then(async () => {
+        if (activeCount() !== 0) throw new Error("A local turn is still using the inference engine.");
+        if (await requestActive(connected) !== false) throw new Error("The inference engine activity is unknown or still processing a request.");
+        return unloadChild();
+      });
       queue = result.catch(() => {});
       return result;
     },
@@ -218,10 +227,12 @@ function createEngine(resources, { platform = process.platform, arch = process.a
         selection.modelId || "",
         selection.backend || "cpu",
         selection.device || "",
+        selection.vision ? path.resolve(String(selection.projectorPath || "")) : "",
       ]);
       const next = queue.then(async () => {
         if (closing) throw new Error("Workspace is closing.");
         if (activeKey === key && pending && child) return pending;
+        if (activeCount() !== 0) throw new Error("A local turn is still using the inference engine.");
         await unloadChild();
         activeKey = key;
         connected = undefined;

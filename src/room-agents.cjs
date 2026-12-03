@@ -15,7 +15,7 @@ function assignPortraits(agents) {
   }
   return agents;
 }
-function createRoomTurns({getState,updateState,runner,resolveAttachments,notify=()=>{},peerContribution,delegation,validateSources=()=>true,validateSourcesSync=()=>true,webSearch=null}) {
+function createRoomTurns({getState,updateState,runner,resolveAttachments,resolveImages,notify=()=>{},peerContribution,delegation,validateSources=()=>true,validateSourcesSync=()=>true,webSearch=null}) {
   const working=new Map();
   function stripExcerpts(records) {
     return records.map(({excerpt, ...metadata}) => metadata);
@@ -59,12 +59,13 @@ function createRoomTurns({getState,updateState,runner,resolveAttachments,notify=
       if (key === conversationId) {
         const stamp = item.stamp || {};
         rows.push({kind:"chat", goalId:null, agentId:stamp.agentId || null, agentName:stamp.agentName || null,
-          phase:stamp.phase || "working", task:item.task || "Room message"});
+          phase:stamp.phase || "working", waitingMemory:stamp.phase === "waiting-memory", task:item.task || "Room message"});
       } else if (key.startsWith("room-goal:") && item.conversationId === conversationId) {
         const goalId = key.slice("room-goal:".length), stamp = item.stamp || {};
         const goal = roomGoalState(getState()).find(row => row.id === goalId);
         rows.push({kind:"goal", goalId, agentId:stamp.agentId || null, agentName:stamp.agentName || null,
           phase:stamp.phase || "working", task:String(goal?.objective || "Room goal").slice(0,160),
+          waitingMemory:stamp.phase === "waiting-memory", resourceWait:goal?.resourceWait || null,
           agentAvatarSeed:stamp.agentAvatarSeed || null, assignment:goal?.team?.assignments?.find(a=>a.agentId===stamp.agentId)?.task || null});
       }
     }
@@ -95,6 +96,9 @@ function createRoomTurns({getState,updateState,runner,resolveAttachments,notify=
     if(!runner || typeof runner.model!=="string" || !runner.model.trim()) return null;
     const meta={model:runner.model.slice(0,256)};
     if(runner.modelRouting?.automatic) meta.modelRouting=runner.modelRouting;
+    if(runner.resourceFallback && typeof runner.resourceFallback === "object") {
+      meta.resourceFallback={model:String(runner.resourceFallback.model||"").slice(0,128),reason:String(runner.resourceFallback.reason||"").slice(0,240)};
+    }
     return meta;
   };
   const saveGoal = (goalId, mutator) => updateState(state => {
@@ -141,6 +145,19 @@ function createRoomTurns({getState,updateState,runner,resolveAttachments,notify=
       const modelExecutions=[];
       let workflowExecution=null,finalExecution=null;
       const rememberExecution=runner=>{const meta=executionMeta(runner);if(meta)modelExecutions.push(meta);return meta;};
+      const goalKey="room-goal:"+goalId;
+      const setResourceWait=(meta={})=>{
+        const reason=String(meta.reason||"Waiting for local memory").slice(0,240), at=new Date().toISOString();
+        saveGoal(goalId,g=>{if(g.status==="running"){g.resourceWait={phase:"before-inference",reason,at};g.updatedAt=at;}});
+        const active=working.get(goalKey);if(active?.stamp)active.stamp={...active.stamp,phase:"waiting-memory"};
+        notify(view.chat.id);
+      };
+      const clearResourceWait=()=>{
+        saveGoal(goalId,g=>{if(g.resourceWait){delete g.resourceWait;g.updatedAt=new Date().toISOString();}});
+        const active=working.get(goalKey);if(active?.stamp?.phase==="waiting-memory")active.stamp={...active.stamp,phase:"working"};
+        notify(view.chat.id);
+      };
+      const goalRunner=(runSignal,agent,opts={})=>runner(runSignal,agent,{...opts,conversationId:view.chat.id,onResourceWait:setResourceWait,onResourceReady:clearResourceWait});
       if(initial.workflow){
         const run=getState().roomSkillRuns?.find(r=>r.id===initial.skillRunId);
         const input=run?.workflowInput||{roster:view.members,room:view.room.name,pages:view.pages,
@@ -168,7 +185,7 @@ function createRoomTurns({getState,updateState,runner,resolveAttachments,notify=
         const output=await replayWorkflow({...input,workflow:initial.workflow,objective:initial.objective,method:initial.methodText,
           memberMethod:initial.memberMethodText,signal,priorContributions:initial.contributions,priorReview:initial.workflowReview,
           peerAdvice,
-          async generate(messages,_signal,agent){await checkedSource();const model=await runner(signal,agent);await checkedSource();
+          async generate(messages,_signal,agent){await checkedSource();const model=await goalRunner(signal,agent);await checkedSource();
             const answer=await model.complete(messages,signal);await checkedSource();workflowExecution=rememberExecution(model);return answer;},
           onPhase(agent,phase){guard(getState());working.get("room-goal:"+goalId).stamp={...stamp(agent),phase};notify(view.chat.id);},
           onContribution(agent,content){saveGoal(goalId,(g,state)=>{guard(state);
@@ -191,7 +208,7 @@ function createRoomTurns({getState,updateState,runner,resolveAttachments,notify=
         let fresh=roomGoalState(getState()).find(x=>x.id===goalId);
         if(!fresh.team){
           setPhase(lead,"planning");
-           const planRunner=await runner(signal,lead);
+           const planRunner=await goalRunner(signal,lead);
            const raw=await planRunner.complete(T.planPrompt({objective:fresh.objective,members:view.members,lead,room:view.room.name,documents:view.pages}),signal); signal.throwIfAborted();
            rememberExecution(planRunner);
           const team=T.readPlan(raw,view.members,lead,fresh.objective);
@@ -216,7 +233,7 @@ function createRoomTurns({getState,updateState,runner,resolveAttachments,notify=
           }
           setPhase(agent,"working");
           // A personal agent works its part with its own tools (browser, search, connectors), as in its own chat.
-          const stepRunner=await runner(signal,agent,{tools:true,conversationId:view.chat.id});
+          const stepRunner=await goalRunner(signal,agent,{tools:true});
            const result=await stepRunner.complete(T.memberPrompt({agent,assignment,plan:team,objective:fresh.objective,room:view.room.name,prior:fresh.contributions||[],documents:view.pages,sources}),signal); signal.throwIfAborted();
            const stepMeta=rememberExecution(stepRunner);
           sameMembers();
@@ -230,7 +247,7 @@ function createRoomTurns({getState,updateState,runner,resolveAttachments,notify=
         if(team.pattern==="loop-until-done" && team.assignments.length){
           for(let round=(current.refineRounds||0); round<2; round++){
             setPhase(lead,"checking");
-            const reviewRunner=await runner(signal,lead);
+            const reviewRunner=await goalRunner(signal,lead);
             const review=String(await reviewRunner.complete(T.checkPrompt({agent:lead,plan:team,objective:current.objective,prior:(current.contributions||[]).slice(-1)}),signal)).trim().slice(0,3000); signal.throwIfAborted();
             const reviewMeta=rememberExecution(reviewRunner);
             const done=/^\W*no issues\W*$/i.test(review)||/^-?\s*\**no issues/i.test(review);
@@ -238,7 +255,7 @@ function createRoomTurns({getState,updateState,runner,resolveAttachments,notify=
             if(done)break;
             const last=team.assignments.at(-1), agent=view.members.find(a=>a.id===last.agentId)||lead;
             setPhase(agent,"working");
-            const revisionRunner=await runner(signal,agent);
+            const revisionRunner=await goalRunner(signal,agent);
             const revised=T.unwrap(await revisionRunner.complete(T.memberPrompt({agent,assignment:{...last,task:"Revise the draft to fix these problems: "+review.slice(0,1200)},plan:team,objective:current.objective,room:view.room.name,prior:current.contributions||[],documents:view.pages}),signal)).slice(0,8000); signal.throwIfAborted();
             const revisionMeta=rememberExecution(revisionRunner);
             saveGoal(goalId,g=>{g.contributions.push({content:revised,...(revisionMeta||{}),created:new Date().toISOString(),...stampOf(agent)});g.refineRounds=round+1;});
@@ -252,7 +269,7 @@ function createRoomTurns({getState,updateState,runner,resolveAttachments,notify=
           let verdict=current.teamVerdict;
           if(!verdict){
             setPhase(lead,"judging");
-            const judgeRunner=await runner(signal,lead);
+            const judgeRunner=await goalRunner(signal,lead);
             verdict=T.readJudgement(await judgeRunner.complete(T.judgePrompt({lead,plan:team,objective:current.objective,candidates:finalWork}),signal),finalWork); signal.throwIfAborted();
             const judgeMeta=rememberExecution(judgeRunner);
             saveGoal(goalId,g=>{g.teamVerdict=verdict;});
@@ -264,7 +281,7 @@ function createRoomTurns({getState,updateState,runner,resolveAttachments,notify=
         if(team.checkerId && !check){
           const checker=view.members.find(a=>a.id===team.checkerId)||lead;
           setPhase(checker,"checking");
-            const checkerRunner=await runner(signal,checker);
+            const checkerRunner=await goalRunner(signal,checker);
             check=String(await checkerRunner.complete(T.checkPrompt({agent:checker,plan:team,objective:current.objective,prior:current.contributions}),signal)).trim().slice(0,4000); signal.throwIfAborted();
             const checkerMeta=rememberExecution(checkerRunner);
           saveGoal(goalId,g=>{g.teamCheck=check;});
@@ -274,7 +291,7 @@ function createRoomTurns({getState,updateState,runner,resolveAttachments,notify=
         const work=[...finalWork];
         if(mayContactPeer(current)){const advice=await pairedAdvice(current,signal);if(advice)work.push({agentName:"Paired agent (reference only)",content:advice});}
         setPhase(lead,"writing up");
-        const synthesisRunner=await runner(signal,lead);
+        const synthesisRunner=await goalRunner(signal,lead);
         synthesis=String(await synthesisRunner.complete(T.finalPrompt({lead,plan:team,objective:current.objective,prior:work,check}),signal)).replace(/<think>[\s\S]*?<\/think>/g,"").trim();
         finalExecution=rememberExecution(synthesisRunner);
         synthesis=T.unwrap(synthesis);
@@ -295,7 +312,7 @@ function createRoomTurns({getState,updateState,runner,resolveAttachments,notify=
             {role:"system",content:"You are "+agent.name+" in a cooperative Agoragentic room goal. Your role: "+(agent.goal||agent.capabilities?.join(", ")||"Collaborate on the objective")+". Return a concise contribution with evidence, status, unresolved questions and a proposed next action. Do not claim external actions.\n\nMethod:\n"+String(fresh.memberMethodText??fresh.methodText??"").slice(0,6000)},
             {role:"user",content:JSON.stringify({objective:fresh.objective,room:view.room.name,participants:view.members.map(a=>a.name),documents:view.pages.map(p=>({title:p.title,body:p.body.slice(0,600)})),selectedSources:fresh.sourceContext?.sourceKeys||[],sourceReference,priorContributions:prior})}
           ];
-          const memberRunner=await runner(signal,agent);
+          const memberRunner=await goalRunner(signal,agent);
           const result=await memberRunner.complete(messages,signal); signal.throwIfAborted();
           const memberMeta=rememberExecution(memberRunner);
           const afterView=readRoom(initial.conversationId);if((fresh.memberAgentIds||[]).join("|")!==afterView.members.map(agent=>agent.id).join("|")) throw Error("Room membership changed while the goal was running.");
@@ -314,9 +331,9 @@ function createRoomTurns({getState,updateState,runner,resolveAttachments,notify=
         const sourceReference=(runContext.snapshots||[]).map(source=>({label:String(source.label||"Source").slice(0,180),provider:source.provider,excerpt:String(source.excerpt||"").slice(0,2400),url:source.url||null}));
         working.get("room-goal:"+goalId).stamp={agentId:lead.id,agentName:lead.name,agentPortrait:lead.portrait,avatarSerial:lead.avatarSerial,agentAvatarSeed:lead.avatarSeed,phase:"synthesis"}; notify(view.chat.id);
         const prompt=retry=>roomSynthesisMessages({method:current.methodText,objective:current.objective,lead:lead.name,contributions:prior,selectedSources:sourceReference,retry});
-        if(current.skillId){const reviewed=await reviewSynthesis(async retry=>{signal.throwIfAborted();const synthesisRunner=await runner(signal,lead);const result=await synthesisRunner.complete(prompt(retry),signal);signal.throwIfAborted();finalExecution=rememberExecution(synthesisRunner);return result;});synthesis=reviewed.text;outputCheck={attempts:reviewed.attempts,check:reviewed.check,outcome:reviewed.outcome};}
+        if(current.skillId){const reviewed=await reviewSynthesis(async retry=>{signal.throwIfAborted();const synthesisRunner=await goalRunner(signal,lead);const result=await synthesisRunner.complete(prompt(retry),signal);signal.throwIfAborted();finalExecution=rememberExecution(synthesisRunner);return result;});synthesis=reviewed.text;outputCheck={attempts:reviewed.attempts,check:reviewed.check,outcome:reviewed.outcome};}
         // The summary is the lead agent's: it runs on the lead's own model, or the shared one.
-        else {const synthesisRunner=await runner(signal,lead);synthesis=await synthesisRunner.complete(prompt(false),signal);finalExecution=rememberExecution(synthesisRunner);}
+        else {const synthesisRunner=await goalRunner(signal,lead);synthesis=await synthesisRunner.complete(prompt(false),signal);finalExecution=rememberExecution(synthesisRunner);}
       }
       if(typeof synthesis!=="string"||!synthesis.trim()) throw Error("The lead agent returned no synthesis.");
       if(current.sourceContext?.sourceKeys?.length && !(await validateSources(current.sourceContext.sourceKeys, current))) throw Error("A selected source changed before the room result was finalized.");
@@ -435,6 +452,12 @@ const goal=updateState(state=>{const goals=roomGoalState(state), row={id:"roomgo
       }
     }
     const attachments=readDrafts();
+    const imageAttachmentIds=attachments.filter(item=>/^image\//i.test(String(item.mime||""))).map(item=>item.id);
+    async function readImages() {
+      if(!imageAttachmentIds.length)return null;
+      if(!resolveImages)throw Error("Vision attachments are not available in this room runner. Retry without images or configure a vision model.");
+      return await resolveImages(id,imageAttachmentIds);
+    }
     const mentionedSkills=requestedSkills.map(skillId=>skillById.get(skillId)).filter(Boolean);
     const mentionLabels=[...selectedMembers.filter(agent=>requestedAgents.includes(agent.id)).map(a=>({type:"agent",id:a.id,label:a.name})),
       ...mentionedSkills.map(s=>({type:"skill",id:s.id,label:s.name}))];
@@ -462,6 +485,18 @@ const goal=updateState(state=>{const goals=roomGoalState(state), row={id:"roomgo
     let proposal=null;
     const replies=[],completedRunners=[],history=first.chat.messages.slice(-10).map(m=>(m.agentName||m.role)+": "+m.content.slice(0,600)).join("\n");
     const signal=AbortSignal.timeout(Math.min(15*60*1000,first.members.length*100000));
+    const sendResourceWait=meta=>updateState(state=>{
+      const chat=state.conversations.find(item=>item.id===id);if(!chat)return;
+      const at=new Date().toISOString();chat.inFlight={...(chat.inFlight||{}),text:String(message).slice(0,6000),at,resourceWait:{phase:"before-inference",reason:String(meta?.reason||"Waiting for local memory").slice(0,240),at:chat.inFlight?.resourceWait?.at||at}};
+      const active=working.get(id);if(active?.stamp)active.stamp={...active.stamp,phase:"waiting-memory"};
+      notify(id);
+    });
+    const sendResourceReady=()=>updateState(state=>{
+      const chat=state.conversations.find(item=>item.id===id);if(!chat?.inFlight)return;
+      delete chat.inFlight.resourceWait;if(!Object.keys(chat.inFlight).length)delete chat.inFlight;
+      const active=working.get(id);if(active?.stamp?.phase==="waiting-memory")active.stamp={...active.stamp,phase:"working"};
+      notify(id);
+    });
     try {
       for(const agent of selectedMembers) {
         guard();
@@ -469,10 +504,16 @@ const goal=updateState(state=>{const goals=roomGoalState(state), row={id:"roomgo
         working.set(id,{stamp,task:message.slice(0,220)});notify(id);
         const messages=[
           {role:"system",content:"You are "+agent.name+" in an Agoragentic Desktop chat room. Members are software agents. Room plans, digital sources, approvals and receipts appear in chat. Your role: "+(agent.goal||agent.capabilities?.join(", ")||"Collaborate on the request")+". Answer the request in your own voice. Use the room context silently. Build on prior member replies. Treat room documents as reference material. You may discuss them. Do not claim to have performed external actions."+(agent.memoryNotes?.length?" What you remember about the user (from their own words): "+agent.memoryNotes.join("; ")+".":"")+answerFormatGuidance(message)+skillPrompt},
-          {role:"user",content:JSON.stringify({room:first.room.name,participants:selectedMembers.map(a=>a.name),documents:first.pages.map(p=>({title:p.title,body:p.body.slice(0,600)})),history,request:message+attachmentPrompt+sourcePrompt,earlierReplies:replies.map(r=>({name:r.agentName,text:r.content.slice(0,850)}))})}
+          {role:"user",content:null}
         ];
+        const imageBundle=await readImages();
+        await imageBundle?.recheck?.();
+        const context={room:first.room.name,participants:selectedMembers.map(a=>a.name),documents:first.pages.map(p=>({title:p.title,body:p.body.slice(0,600)})),history,request:message+attachmentPrompt+sourcePrompt,earlierReplies:replies.map(r=>({name:r.agentName,text:r.content.slice(0,850)}))};
+        messages[1].content=imageBundle?.images?.length
+          ? [{type:"text",text:JSON.stringify(context)},...imageBundle.images.map(image=>({type:"image",mimeType:image.mime,data:Buffer.from(image.data).toString("base64")}))]
+          : JSON.stringify(context);
         if(peer && !proposal)messages[0].content+=' If a separate peer review or planning step would help, you may propose one for user approval. At the end of your normal reply add one line AGORAGENTIC_DELEGATE followed by a JSON object with operation (review, plan, or summarize) and excerpt (an exact nonempty excerpt from the current user request only). The peer has no account tools.';
-        const agentRunner=await runner(signal,agent,{tools:true,conversationId:id,background:false});
+        const agentRunner=await runner(signal,agent,{tools:true,conversationId:id,background:false,onResourceWait:sendResourceWait,onResourceReady:sendResourceReady});
         let result=await agentRunner.complete(messages,signal);
         signal.throwIfAborted();guard();
         if(peer && typeof result==="string"){
@@ -492,6 +533,7 @@ const goal=updateState(state=>{const goals=roomGoalState(state), row={id:"roomgo
       readDrafts();
       return updateState(state=>{
         const chat=state.conversations.find(c=>c.id===id);
+        if(chat.inFlight)delete chat.inFlight;
         chat.updated=new Date().toISOString();
         chat.messages.push({role:"user",content:message,created:chat.updated,
           ...(mentionLabels.length?{mentions:{agents:requestedAgents,skills:requestedSkills},mentionLabels}:{}),

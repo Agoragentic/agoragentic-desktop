@@ -108,8 +108,9 @@ function createChat({
   agentContext,
   agentCommand,
   confirmTransfer = async () => false,
-  fetchImpl = fetch, lanes = null, workRouting = null, subscriptions = null, agentModel = null, usage = null, backupRunner = null, ownerMemory = null, guides = null, onActivity = null, acquireResourceLease = null }) {
+  fetchImpl = fetch, lanes = null, workRouting = null, subscriptions = null, agentModel = null, usage = null, backupRunner = null, ownerMemory = null, guides = null, onActivity = null, acquireResourceLease = null, beginLocal = null }) {
   const busy = new Set();
+  const cancellations = new Map();
   updateState((state) => {
     primePersistence.recoverJournal(state);
     for (const [id,run] of Object.entries(state.primeRoomRuns || {})) {
@@ -132,6 +133,12 @@ function createChat({
         conversation.activityTrail = conversation.activityTrail.slice(-60);
       }
       if (!conversation.inFlight) continue;
+      if (conversation.inFlight.resourceWait?.phase === "before-inference" && !conversation.inFlight.progress) {
+        // No model/tool effect began. The owning schedule keeps its existing
+        // run identity and may resume after resource admission on restart.
+        delete conversation.inFlight;
+        continue;
+      }
       const progress = conversation.inFlight.progress && typeof conversation.inFlight.progress === "object"
         ? { ...conversation.inFlight.progress, status: "aborted", receipts: Array.isArray(conversation.inFlight.progress.receipts) ? conversation.inFlight.progress.receipts.map((row) => row.state === "requested" ? { ...row, state: "unknown", reason: "Desktop restarted before the effect was observed." } : row) : [] }
         : null;
@@ -227,6 +234,7 @@ function createChat({
         return { index: input.index, reactions: m.reactions || [] };
       });
     }
+    if (action === "cancel") { cancellations.get(input.id)?.abort(); return { cancelled: cancellations.has(input.id) }; }
     if (action !== "send") throw new Error("Unknown conversation action.");
     const attachmentIds = input.attachmentIds ?? [];
     const mentions = input.mentions ?? {agents:[],skills:[]};
@@ -268,8 +276,11 @@ function createChat({
       });
     }
     busy.add(input.id);
+    const controller = new AbortController();
+    cancellations.set(input.id, controller);
     updateState((next) => { const c = next.conversations?.find((x) => x.id === input.id); if (c) c.inFlight = { text: message, ...(modelRouting?.automatic ? { modelRouting } : {}), at: new Date().toISOString(), ...(input.scheduled ? { scheduled: true } : {}) }; });
     let releaseResourceLease = null;
+    let localSession = null;
     try {
       const local = state.settings.provider === "starter";
       const hosted = !["starter", "server", "library"].includes(
@@ -278,11 +289,6 @@ function createChat({
       const desktop=state.settings.provider==="desktop-inference";
       const subscription=state.settings.provider==="subscription";
       const destination=desktop?inferenceIdentity(state):subscription?"subscription:"+state.settings.runtime:state.settings.provider;
-      // Hold the authoritative foreground lease across the entire local turn,
-      // including memory/profile/tool preparation before model loading. The
-      // engine also re-checks this lease after its async /slots inspection.
-      if (acquireResourceLease && (local || state.settings.provider === "library"))
-        releaseResourceLease = await acquireResourceLease("work", input.scheduled ? "background" : "foreground", null, local ? "ram" : "all");
       const memoryReply = agentCommand && conversation.agentId && !input.sourceRef ? agentCommand(conversation, message) : null;
       if (memoryReply) return updateState((next) => {
         const dest = find(next, input.id); dest.updated = new Date().toISOString();
@@ -366,7 +372,29 @@ function createChat({
         }
         if (laneInfo?.lane === "work") lanes.log({ lane: "work", reason: laneInfo.laneReason, by: decision.by, ms: decision.ms });
       }
-      const config =
+      if (beginLocal && (local || state.settings.provider === "library")) {
+        const resourceState = (waiting, meta = {}) => {
+          updateState(next => {
+            const c = next.conversations?.find(x => x.id === input.id);
+            if (c?.inFlight) {
+              if (waiting) c.inFlight.resourceWait = { phase: "before-inference", reason: meta.reason || "Waiting for local memory", at: c.inFlight.resourceWait?.at || new Date().toISOString() };
+              else delete c.inFlight.resourceWait;
+            }
+            const schedule = input.scheduled && next.chatSchedules?.find(x => x.id === input.scheduled);
+            if (schedule?.lastRun) {
+              schedule.lastRun.result = waiting ? "waiting-memory" : "running";
+              if (waiting) schedule.lastRun.resourceWait = { phase: "before-inference", reason: meta.reason || "Waiting for local memory" };
+              else delete schedule.lastRun.resourceWait;
+            }
+          });
+          onActivity?.(input.id);
+        };
+        localSession = await beginLocal(state.settings, { kind: input.scheduled ? "background" : "foreground", signal: controller.signal, onWait: meta => resourceState(true, meta), onReady: () => resourceState(false) });
+        releaseResourceLease = localSession.release;
+      } else if (acquireResourceLease && (local || state.settings.provider === "library")) {
+        releaseResourceLease = await acquireResourceLease("work", input.scheduled ? "background" : "foreground", controller.signal, local ? "ram" : "all");
+      }
+      const config = localSession?.config || (
         state.settings.provider === "library"
           ? await connectLibrary(state.settings.model || undefined)
           : local
@@ -376,7 +404,7 @@ function createChat({
                   ? null
                   : normalizeEndpoint(state.settings.endpoint),
                 model: state.settings.model,
-              };
+              });
       if (
         hosted &&
         conversation.messages.length &&
@@ -402,7 +430,8 @@ function createChat({
       const usePi = !hosted && !conversation.roomId && state.agentRuntime === "pi" && piTurn;
       const usePrime = !hosted && (state.agentRuntime || "prime") === "prime" && primeTurn;
       const standaloneEstimate = !hosted && !attached && !conversation.roomId && !conversation.agentInbox &&
-        estimateInputs(message).length >= 2 && !/\b(?:search|read|fetch|look up|repository|source|github|gmail|notion|tool)\b/i.test(message);
+        (estimateInputs(message).length >= 2 || (/\bcompare\b/i.test(message) && /\b(?:supplied|provided|following)\b/i.test(message))) &&
+        !/\b(?:search|read|fetch|look up|repository|source|github|gmail|notion|tool)\b/i.test(message);
       const tool = !agentCtx && !standaloneEstimate && !hosted && routeTools && !conversation.roomId
         ? await routeTools(message, {explicitOnly:Boolean(usePi || usePrime)}) : null;
       const toolText = tool ? JSON.stringify(tool.result).slice(0,6000) : "";
@@ -417,7 +446,7 @@ function createChat({
           {
             role: "system",
             content:
-              (agentCtx ? agentCtx.system + "\n" : "") + "You are the assistant in Agoragentic Desktop. Answer the user directly. Use verified local tool results when supplied. Describe a tool action as completed only when its result confirms completion. Respect the scope of each source. When a diagram, flowchart or timeline helps, write it as a ```mermaid code block." + answerFormatGuidance(message) +
+              (agentCtx ? agentCtx.system + "\n" : "") + "You are the assistant in Agoragentic Desktop. Answer the user directly with a clear result first. Use short paragraphs and lists only when they help. Omit repetitive greetings, promises, and your name as a sign-off. Match detail to the request. Use verified local tool results when supplied. Describe a tool action as completed only when its result confirms completion. Respect the scope of each source. When a diagram, flowchart or timeline helps, write it as a ```mermaid code block." + answerFormatGuidance(message) +
               (guide.index ? "\nThe user's saved guides (procedures for recurring tasks):\n" + guide.index : "") +
               (!hosted && state.lab?.active?.instruction
                 ? "\nOperator guidance: " + state.lab.active.instruction
@@ -452,7 +481,7 @@ function createChat({
         if(tool?.name==="prime.goal")reply="Started your goal. Follow its progress and child-agent receipts in Prime goals.\n\n"+tool.result.goal;
         else if ((usePi || usePrime) && !tool) {
           primeStarted=usePrime;
-          const turn = await (usePrime?primeTurn:piTurn)({...config, messages:body.messages, allowTools:!conversation.roomId && !standaloneEstimate, ...(agentCtx?{allowTools:!conversation.roomId,agentTools:{builtin:agentCtx.builtin,extra:agentCtx.extra}}:{}), ...(usePrime?{onProgress:persistPrimeProgress,reserveTool:reservePrimeTool}:{}), onToolActivity:event=>observeActivity(input.id,event), activityRunId:primeRunId, signal:AbortSignal.timeout(180000)});
+          const turn = await (usePrime?primeTurn:piTurn)({...config, messages:body.messages, allowTools:!conversation.roomId && !standaloneEstimate, ...(agentCtx?{allowTools:!conversation.roomId,agentTools:{builtin:agentCtx.builtin,extra:agentCtx.extra}}:{}), ...(usePrime?{onProgress:persistPrimeProgress,reserveTool:reservePrimeTool}:{}), onToolActivity:event=>observeActivity(input.id,event), activityRunId:primeRunId, signal:AbortSignal.any([controller.signal, AbortSignal.timeout(180000)])});
           reply = turn.text;
           piTools = turn.tools || [];
           toolReceipts=turn.receipts || [];
@@ -473,12 +502,13 @@ function createChat({
         : (
             await (async () => {
               const t0 = Date.now();
-              const data = await query(config.endpoint, "/chat/completions", { method: "POST", headers, body: JSON.stringify(body) }, 180000, fetchImpl);
+              const data = await query(config.endpoint, "/chat/completions", { method: "POST", headers, body: JSON.stringify(body), signal: AbortSignal.any([controller.signal, AbortSignal.timeout(180000)]) }, 180000, fetchImpl);
               usage?.model({ provider: state.settings.provider === "server" ? "server" : "local", model: config.model, inTokens: data?.usage?.prompt_tokens, outTokens: data?.usage?.completion_tokens, ms: Date.now() - t0 });
               return data;
             })()
           ).choices?.[0]?.message?.content;
       } catch(error){
+        if (controller.signal.aborted) throw Object.assign(new Error("Reply cancelled."), {name:"AbortError"});
         if(primeStarted){
           primeProgress=error.primeProgress||primeProgress;
           updateState((next)=>{const c=next.conversations?.find((x)=>x.id===input.id);if(c)recordPrimeFailure(c,String(error.message||error).slice(0,240),primeProgress||null);});
@@ -514,7 +544,7 @@ function createChat({
               ? { source: { title: attached.title, source: attached.source } }
               : {}),
           },
-            { role: "assistant", content: reply.trim(), created: dest.updated, ...(laneInfo ? { lane: "work", laneReason: laneInfo.laneReason } : {}), ...(agentCtx ? { agentId: agentCtx.agent.id, agentName: agentCtx.agent.name } : {}), ...(agentCtx?.privateMemory ? { privateMemory: true } : {}), ...(surface ? { generatedSurface: surface } : {}), model: usedBackup?usedBackup.model:config.model, ...(modelRouting?.automatic ? { modelRouting } : {}), ...(usedBackup?{backupFor:usedBackup.reason}:{}), ...(toolReceipts.length?{toolReceipts}:{}), ...(turnProgress?{primeProgress:turnProgress}:{}), ...(tool?{tool:tool.name,sources:tool.sources||[]}:{}), ...(tool?.name === "prime.goal" && tool.result?.id ? { goalId: tool.result.id, goalStatus: tool.result.status } : {}), ...(localProfile?{profileUsed:true}:{}), ...(guide.guide?{guideUsed:{name:guide.guide.name,version:guide.guide.version}}:{}), ...((usePi||usePrime)&&!tool?{runtime:usePrime?"prime":"pi",tools:piTools}:{}) },
+            { role: "assistant", content: reply.trim(), created: dest.updated, ...(laneInfo ? { lane: "work", laneReason: laneInfo.laneReason } : {}), ...(agentCtx ? { agentId: agentCtx.agent.id, agentName: agentCtx.agent.name } : {}), ...(agentCtx?.privateMemory ? { privateMemory: true } : {}), ...(surface ? { generatedSurface: surface } : {}), model: usedBackup?usedBackup.model:config.model, ...(localSession?.resourceFallback ? { resourceFallback: localSession.resourceFallback } : {}), ...(modelRouting?.automatic ? { modelRouting } : {}), ...(usedBackup?{backupFor:usedBackup.reason}:{}), ...(toolReceipts.length?{toolReceipts}:{}), ...(turnProgress?{primeProgress:turnProgress}:{}), ...(tool?{tool:tool.name,sources:tool.sources||[]}:{}), ...(tool?.name === "prime.goal" && tool.result?.id ? { goalId: tool.result.id, goalStatus: tool.result.status } : {}), ...(localProfile?{profileUsed:true}:{}), ...(guide.guide?{guideUsed:{name:guide.guide.name,version:guide.guide.version}}:{}), ...((usePi||usePrime)&&!tool?{runtime:usePrime?"prime":"pi",tools:piTools}:{}) },
         );
         if (usePrime) primePersistence.commitRun(next,primeRunId);
         delete dest.inFlight;
@@ -522,6 +552,7 @@ function createChat({
       });
     } finally {
       releaseResourceLease?.();
+      cancellations.delete(input.id);
       busy.delete(input.id);
       updateState((next) => { const c = next.conversations?.find((x) => x.id === input.id); if (c) delete c.inFlight; });
     }

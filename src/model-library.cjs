@@ -9,7 +9,7 @@ const { engineLayout } = require("./platform.cjs");
 const MiB = 1048576;
 const CATALOG = Object.freeze(
   require("./catalog.json").map((x) =>
-    Object.freeze({ ...x, sizeMiB: x.bytes / MiB }),
+    Object.freeze({ ...x, totalBytes: x.bytes + (x.projector?.bytes || 0), sizeMiB: (x.bytes + (x.projector?.bytes || 0)) / MiB }),
   ),
 );
 const safeRepo = (s) =>
@@ -36,6 +36,9 @@ function cleanDirectory(dir) {
   }
   return resolved;
 }
+const resourceItem = (item) => item?.projector
+  ? { ...item, bytes: item.totalBytes || item.bytes + item.projector.bytes, sizeMiB: (item.totalBytes || item.bytes + item.projector.bytes) / MiB }
+  : item;
 async function hashFile(file, signal, report) {
   const hash = createHash("sha256");
   let done = 0;
@@ -232,7 +235,8 @@ function createModelLibrary({
     return (
       !!item?.path &&
       fs.existsSync(item.path) &&
-      fs.lstatSync(item.path).isFile()
+      fs.lstatSync(item.path).isFile() &&
+      (!item.projector || (!!item.projectorPath && fs.existsSync(item.projectorPath) && fs.lstatSync(item.projectorPath).isFile()))
     );
   }
   function checkPath(item) {
@@ -246,14 +250,17 @@ function createModelLibrary({
     return item.path;
   }
   async function confirmFile(item, signal, report) {
-    const filename = checkPath(item),
-      s = await fsp.stat(filename);
-    if (s.size !== item.bytes) throw Error("The model file size has changed.");
-    const marker = [item.sha256, s.size, s.mtimeMs, s.ctimeMs].join("/");
-    if (statCache.get(filename) !== marker) {
-      if ((await hashFile(filename, signal, report)) !== item.sha256)
-        throw Error("Model SHA-256 verification failed.");
-      statCache.set(filename, marker);
+    const files = [{ path: checkPath(item), bytes: item.bytes, sha256: item.sha256, label: "model" }];
+    if (item.projector) files.push({ path: item.projectorPath, bytes: item.projector.bytes, sha256: item.projector.sha256, label: "vision projector" });
+    for (const file of files) {
+      if (!file.path || !present({ path: file.path })) throw Error("The verified " + file.label + " file is unavailable.");
+      const s = await fsp.stat(file.path);
+      if (s.size !== file.bytes) throw Error("The " + file.label + " file size has changed.");
+      const marker = [file.sha256, s.size, s.mtimeMs, s.ctimeMs].join("/");
+      if (statCache.get(file.path) !== marker) {
+        if ((await hashFile(file.path, signal, report)) !== file.sha256) throw Error("The " + file.label + " SHA-256 verification failed.");
+        statCache.set(file.path, marker);
+      }
     }
   }
   async function metadata(route) {
@@ -273,82 +280,70 @@ function createModelLibrary({
     await fsp.mkdir(dir, { recursive: true });
     cleanDirectory(dir);
     if (op) throw Error("A model transfer is already in progress.");
-    const localName = catalog.some((c) => c.id === id)
-      ? spec.file
-      : spec.sha256.slice(0, 16) + "-" + path.posix.basename(spec.file);
+    const localName = catalog.some((c) => c.id === id) ? spec.file : spec.sha256.slice(0, 16) + "-" + path.posix.basename(spec.file);
     const current = installed()[id];
-    const target = present(current) ? current.path : path.join(dir, localName);
-    const temp = path.join(dir, "." + randomUUID() + ".partial");
+    // A user may already have placed a pinned pair in its publisher-named
+    // subfolder on the selected drive. Inspect only that exact location and
+    // verify both digests below; never recursively scan other drives.
+    const leaf = String(spec.repo || "").split("/").at(-1);
+    const nested = spec.projector && /^[A-Za-z0-9._-]+$/.test(leaf || "") && ![".",".."].includes(leaf)
+      ? path.join(dir, leaf) : null;
+    const reuseDirectory = nested && fs.existsSync(path.join(nested, localName)) && fs.existsSync(path.join(nested, spec.projector.file)) ? nested : dir;
+    const target = present(current) ? current.path : path.join(reuseDirectory, localName);
+    const projectorTarget = spec.projector
+      ? (present(current) ? current.projectorPath : path.join(reuseDirectory, spec.projector.file))
+      : null;
+    const artifacts = [{ ...spec, path: target, label: "model" }];
+    if (spec.projector) artifacts.push({ ...spec.projector, path: projectorTarget, repo: spec.repo, revision: spec.revision, label: "vision projector" });
     const controller = new AbortController(),
       signal = controller.signal;
+    const totalBytes = artifacts.reduce((n, artifact) => n + artifact.bytes, 0);
     op = {
       operationId,
       id,
       controller,
       bytes: 0,
-      total: spec.bytes,
+      total: totalBytes,
       phase: "Verifying",
     };
     const report = (n) => {
       op.bytes = n;
     };
     try {
-      const entry = { ...spec, path: target };
-      let reused = false;
-      if (fs.existsSync(target)) {
-        await confirmFile(entry, signal, report);
-        reused = true;
-      } else {
-        const disk = await fsp.statfs(dir);
-        if (disk.bavail * disk.bsize < spec.bytes + 256 * MiB)
+      let reused = true;
+      const disk = await fsp.statfs(dir);
+      if (disk.bavail * disk.bsize < totalBytes + 256 * MiB)
           throw Error(
             "The model drive needs " +
-              ((spec.bytes + 256 * MiB) / MiB / 1024).toFixed(1) +
+              ((totalBytes + 256 * MiB) / MiB / 1024).toFixed(1) +
               " GiB free.",
           );
-        op.phase = "Downloading";
-        await transfer(spec, temp, fetchImpl, controller, report);
-        op.phase = "Verifying";
-        report(0);
-        if ((await hashFile(temp, signal, report)) !== spec.sha256)
-          throw Error("Model SHA-256 verification failed.");
-        signal.throwIfAborted();
+      let offset = 0;
+      for (const artifact of artifacts) {
+        const temp = path.join(dir, "." + randomUUID() + ".partial");
         try {
-          await fsp.link(temp, target);
-        } catch (error) {
-          if (
-            process.platform !== "win32" ||
-            !["EPERM", "ENOTSUP", "EINVAL", "ENOSYS"].includes(error.code)
-          )
-            throw error;
-          const exec = require("node:util").promisify(
-            require("node:child_process").execFile,
-          );
-          await exec(
-            "powershell.exe",
-            [
-              "-NoProfile",
-              "-NonInteractive",
-              "-Command",
-              "$ErrorActionPreference='Stop'; [IO.File]::Move($env:AGORA_MODEL_TEMP,$env:AGORA_MODEL_FINAL)",
-            ],
-            {
-              windowsHide: true,
-              env: {
-                ...process.env,
-                AGORA_MODEL_TEMP: temp,
-                AGORA_MODEL_FINAL: target,
-              },
-            },
-          );
-        }
-        const s = await fsp.stat(target);
-        statCache.set(
-          target,
-          [spec.sha256, s.size, s.mtimeMs, s.ctimeMs].join("/"),
-        );
+          if (fs.existsSync(artifact.path)) {
+            await confirmFile({ path: artifact.path, bytes: artifact.bytes, sha256: artifact.sha256 }, signal, (n) => report(offset + n));
+          } else {
+            reused = false;
+            op.phase = "Downloading";
+            await transfer(artifact, temp, fetchImpl, controller, (n) => report(offset + n));
+            op.phase = "Verifying";
+            if ((await hashFile(temp, signal, (n) => report(offset + n))) !== artifact.sha256) throw Error("The " + artifact.label + " SHA-256 verification failed.");
+            signal.throwIfAborted();
+            try { await fsp.link(temp, artifact.path); }
+            catch (error) {
+              if (process.platform !== "win32" || !["EPERM", "ENOTSUP", "EINVAL", "ENOSYS"].includes(error.code)) throw error;
+              const exec = require("node:util").promisify(require("node:child_process").execFile);
+              await exec("powershell.exe", ["-NoProfile", "-NonInteractive", "-Command", "$ErrorActionPreference='Stop'; [IO.File]::Move($env:AGORA_MODEL_TEMP,$env:AGORA_MODEL_FINAL)"], { windowsHide: true, env: { ...process.env, AGORA_MODEL_TEMP: temp, AGORA_MODEL_FINAL: artifact.path } });
+            }
+          }
+        } finally { await fsp.rm(temp, { force: true }).catch(() => {}); }
+        offset += artifact.bytes;
       }
       signal.throwIfAborted();
+      const entry = { ...spec, path: target, ...(spec.projector ? { projectorPath: projectorTarget } : {}) };
+      await confirmFile(entry, signal, report);
       updateState((s) => {
         s.modelLibrary ??= {};
         s.modelLibrary.models ??= {};
@@ -357,11 +352,8 @@ function createModelLibrary({
           verifiedAt: new Date().toISOString(),
         };
       });
-      return { id, path: target, bytes: spec.bytes, verified: true, reused };
-    } finally {
-      await fsp.rm(temp, { force: true }).catch(() => {});
-      op = undefined;
-    }
+      return { id, path: target, ...(spec.projector ? { projectorPath: projectorTarget } : {}), bytes: totalBytes, verified: true, reused };
+    } finally { op = undefined; }
   }
   async function rpc(action, p = {}) {
     const dir = root();
@@ -502,7 +494,7 @@ function createModelLibrary({
   // Say what's actually short: how much is free, what the model needs, and whether it's this app or other programs.
   function memoryShort(h, item, live) {
     const gb = (mib) => (mib / 1024).toFixed(1) + " GB";
-    const free = h.availableRamMiB ?? h.ramMiB, need = item.bytes / MiB + 1600;
+    const free = h.availableRamMiB ?? h.ramMiB, need = (item.totalBytes || item.bytes + (item.projector?.bytes || 0)) / MiB + 1600;
     const who = live ? "Another model is loaded in this app; it unloads when idle, or " : "Other programs are using most of your memory; ";
     const freeText = Number.isFinite(free) ? gb(free) : "too little";
     // On a graphics card the model goes to its memory, but loading still needs some free RAM.
@@ -511,37 +503,43 @@ function createModelLibrary({
   }
   // Where and how a library model would run (GPU or CPU), without loading it. `reserveMiB` keeps GPU memory free for
   // another model already resident (the other lane).
-  rpc.plan = async ({ id, reserveMiB = 0, preferCpu = false } = {}) => {
+  rpc.plan = async ({ id, reserveMiB = 0, preferCpu = false, vision = false, resourcePlanning = false } = {}) => {
     const item = installed()[id];
     if (!item) throw Error("That model isn't downloaded.");
     await confirmFile(item);
+    if (vision && !item.projector) throw Error("This model cannot read images. Choose Liquid Fusion VL in Models for this agent.");
     const h = await hardware();
     const gpu = withGpuReserve(h, reserveMiB);
-    const fitsGPU = !preferCpu && gpu && recommendModel(gpu, [item]);
-    if (fitsGPU) return { modelPath: item.path, modelId: item.id, backend: h.backend, device: deviceFor(h), sizeMiB: item.bytes / MiB };
-    if (!recommendModel({ ...h, backend: "cpu" }, [item])) throw Error("Available memory is below the estimated model requirement. Choose a smaller model.");
-    return { modelPath: item.path, modelId: item.id, backend: "cpu", sizeMiB: item.bytes / MiB };
+    const sized = vision ? resourceItem(item) : { ...item, sizeMiB: item.bytes / MiB }, fitsGPU = !preferCpu && gpu && (resourcePlanning || recommendModel(gpu, [sized]));
+    const base = { modelPath: item.path, modelId: item.id, sizeMiB: sized.sizeMiB, ...(vision ? { projectorPath: item.projectorPath, vision: true } : {}) };
+    if (fitsGPU) return { ...base, backend: h.backend, device: deviceFor(h) };
+    if (!resourcePlanning && !recommendModel({ ...h, backend: "cpu" }, [sized])) throw Error("Available memory is below the estimated model requirement. Choose a smaller model.");
+    return { ...base, backend: "cpu" };
   };
-  rpc.connect = async ({ id } = {}) => {
+  rpc.connect = async ({ id, vision = false } = {}) => {
     const item = installed()[id || state().selected];
     await confirmFile(item);
     const live = engine.current?.();
-    if (live?.model === item.id) { engine.touch?.(); return live; }
+    if (vision && !item.projector) throw Error("This model cannot read images. Choose Liquid Fusion VL in Models for this agent.");
+    if (live?.model === item.id && Boolean(live.vision) === vision) { engine.touch?.(); return live; }
     const h = await hardware();
-    const fitsGPU = gpuOf(h) && recommendModel(h, [item]);
-    const fitsCPU = recommendModel({ ...h, backend: "cpu" }, [item]);
+    const sized = vision ? resourceItem(item) : { ...item, sizeMiB: item.bytes / MiB };
+    const fitsGPU = gpuOf(h) && recommendModel(h, [sized]);
+    const fitsCPU = recommendModel({ ...h, backend: "cpu" }, [sized]);
     if (!fitsGPU && !fitsCPU) throw Error(memoryShort(h, item, live));
     if (!fitsGPU)
       return engine.connect({
         modelPath: item.path,
         modelId: item.id,
         backend: "cpu",
+        ...(vision ? { projectorPath: item.projectorPath, vision: true } : {}),
       });
     return engine.connect({
       modelPath: item.path,
       modelId: item.id,
       backend: h.backend,
       device: deviceFor(h),
+      ...(vision ? { projectorPath: item.projectorPath, vision: true } : {}),
     });
   };
   return rpc;

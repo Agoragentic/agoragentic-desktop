@@ -4,6 +4,9 @@ const path = require("node:path");
 const crypto = require("node:crypto");
 const MAX_BYTES = 12 * 1024 * 1024,
   MAX_TOTAL_BYTES = 48 * 1024 * 1024,
+  MAX_IMAGE_BYTES = 4 * 1024 * 1024,
+  MAX_IMAGE_TOTAL_BYTES = 8 * 1024 * 1024,
+  MAX_IMAGE_COUNT = 4,
   MAX_PREVIEW_BYTES = 10 * 1024;
 const TEXT_TYPES = new Set([
   "text/plain",
@@ -18,6 +21,17 @@ const IMAGE_TYPES = new Set([
   "image/gif",
   "image/webp",
 ]);
+const VISION_IMAGE_TYPES = new Set(["image/png", "image/jpeg", "image/webp"]);
+function sha256(bytes) {
+  return crypto.createHash("sha256").update(bytes).digest("hex");
+}
+function hasImageSignature(bytes, mime) {
+  const kind = String(mime || "").toLowerCase();
+  if (kind === "image/png") return bytes.length >= 8 && bytes.subarray(0, 8).equals(Buffer.from([137,80,78,71,13,10,26,10]));
+  if (kind === "image/jpeg") return bytes.length >= 3 && bytes[0] === 0xff && bytes[1] === 0xd8 && bytes[2] === 0xff;
+  if (kind === "image/webp") return bytes.length >= 12 && bytes.subarray(0, 4).toString("ascii") === "RIFF" && bytes.subarray(8, 12).toString("ascii") === "WEBP";
+  return false;
+}
 function cleanName(value) {
   const name = path
     .basename(String(value || "attachment"))
@@ -151,6 +165,10 @@ function createRoomAttachments({
       throw Error("Attachment bytes use an unsafe reparse point.");
     if (stat.size !== Number(row.size) || stat.size > MAX_BYTES)
       throw Error("Attachment byte metadata is invalid.");
+    if (row.sha256) {
+      const digest = sha256(fsImpl.readFileSync(target));
+      if (digest !== String(row.sha256).toLowerCase()) throw Error("Attachment bytes changed since they were staged. Select the file again.");
+    }
     return target;
   };
   const inputBytes = (value) => {
@@ -196,6 +214,7 @@ function createRoomAttachments({
         name,
         mime,
         size: bytes.length,
+        sha256: sha256(bytes),
         status: "ready",
         createdAt: new Date().toISOString(),
         preview: {kind:isText(mime,name) ? "text" : IMAGE_TYPES.has(mime) ? "image" : "file"},
@@ -249,6 +268,41 @@ function createRoomAttachments({
         context,
       };
     });
+  }
+  function resolveImages(conversationId, ids) {
+    const chat = conversation(conversationId), sent = sentIds(chat), requested = Array.isArray(ids) ? [...new Set(ids.map(String))] : [];
+    if (!requested.length || requested.length > MAX_IMAGE_COUNT) throw Error(`Choose between 1 and ${MAX_IMAGE_COUNT} images.`);
+    const indexed = new Map(rows().map(row => [row.id, row]));
+    const images = [];
+    let total = 0;
+    for (const id of requested) {
+      if (!idPattern.test(id) || sent.has(id)) throw Error("Image attachment is not an unsent draft.");
+      const row = indexed.get(id);
+      if (!row || row.roomId !== chat.roomId || row.conversationId !== chat.id || row.status !== "ready") throw Error("Image attachment is not ready in this conversation.");
+      if (!VISION_IMAGE_TYPES.has(String(row.mime || "").toLowerCase())) throw Error("Only PNG, JPEG, and WebP attachments can be sent to a vision model.");
+      const target = validateRow(chat, row), bytes = fsImpl.readFileSync(target);
+      if (bytes.length > MAX_IMAGE_BYTES) throw Error("Each image must be 4 MB or smaller.");
+      if (!hasImageSignature(bytes, row.mime)) throw Error("Image bytes do not match their PNG, JPEG, or WebP type. Select the original image again.");
+      total += bytes.length;
+      if (total > MAX_IMAGE_TOTAL_BYTES) throw Error("Images in one room turn must total 8 MB or less.");
+      const digest = sha256(bytes);
+      if (row.sha256 && String(row.sha256).toLowerCase() !== digest) throw Error("Image bytes changed since they were staged. Select the file again.");
+      images.push({ id: row.id, name: row.name, mime: row.mime, size: bytes.length, sha256: digest, data: bytes });
+    }
+    const legacy = images.filter((image) => !indexed.get(image.id).sha256);
+    if (legacy.length) save(list => { for (const image of legacy) { const row = list.find(item => item.id === image.id); if (row) row.sha256 = image.sha256; } });
+    return {
+      images,
+      async recheck() {
+        for (const image of images) {
+          const row = indexed.get(image.id);
+          const target = validateRow(chat, row), bytes = fsImpl.readFileSync(target);
+          if (bytes.length !== image.size || sha256(bytes) !== image.sha256) throw Error("Image bytes changed before inference. Send the room message again.");
+          image.data = bytes;
+        }
+        return true;
+      },
+    };
   }
   const attachments = function attachments(action, payload = {}) {
     if (action === "stage") return stage(payload);
@@ -306,6 +360,7 @@ function createRoomAttachments({
     try {fsImpl.rmSync(ensureContained(filePath(row.conversationId,row.id)),{force:true});} catch {}
   }
   attachments.resolveDrafts = resolveDrafts;
+  attachments.resolveImages = resolveImages;
   return attachments;
 }
 module.exports = {
@@ -314,4 +369,7 @@ module.exports = {
   cleanName,
   MAX_BYTES,
   MAX_TOTAL_BYTES,
+  MAX_IMAGE_BYTES,
+  MAX_IMAGE_TOTAL_BYTES,
+  MAX_IMAGE_COUNT,
 };

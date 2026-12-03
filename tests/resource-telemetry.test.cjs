@@ -12,9 +12,9 @@ test("telemetry bridge samples cheap RAM immediately and preserves real GPU fiel
     gpuRefreshMs: 60000,
     hardwareReader: async () => { probes++; return { gpuDevice: { name: "Vulkan0", memoryMiB: 12000, freeMiB: 7000 } }; },
   });
-  assert.deepEqual(await telemetry.readSnapshot(), { capturedAt: 1000, ramMiB: 16384, availableRamMiB: 8192 });
+  assert.deepEqual(await telemetry.readSnapshot(), { capturedAt: 1000, ramCapturedAt: 1000, ramMiB: 16384, availableRamMiB: 8192 });
   await telemetry.refreshHardware(true);
-  assert.deepEqual(await telemetry.readSnapshot(), { capturedAt: 1000, ramMiB: 16384, availableRamMiB: 8192, gpuDevice: { name: "Vulkan0", memoryMiB: 12000, freeMiB: 7000 } });
+  assert.deepEqual(await telemetry.readSnapshot(), { capturedAt: 1000, ramCapturedAt: 1000, gpuCapturedAt: 1000, ramMiB: 16384, availableRamMiB: 8192, gpuDevice: { name: "Vulkan0", memoryMiB: 12000, freeMiB: 7000 } });
   clock += 1000;
   await telemetry.refreshHardware();
   assert.equal(probes, 1, "fresh GPU evidence is reused between bounded probes");
@@ -30,7 +30,7 @@ test("failed or timed-out GPU probes remain unknown rather than becoming zero VR
     hardwareReader: () => new Promise(() => {}),
   });
   await telemetry.refreshHardware(true);
-  assert.deepEqual(await telemetry.readSnapshot(), { capturedAt: 1000, ramMiB: 8192, availableRamMiB: 4096 });
+  assert.deepEqual(await telemetry.readSnapshot(), { capturedAt: 1000, ramCapturedAt: 1000, ramMiB: 8192, availableRamMiB: 4096 });
 });
 
 test("missing GPU numbers stay unknown and a late aborted result is discarded", async () => {

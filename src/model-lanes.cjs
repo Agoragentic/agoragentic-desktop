@@ -47,7 +47,7 @@ function parseRoute(raw) {
   } catch { return null; }
 }
 
-function createModelLanes({ getState, updateState, talkEngine, library, hardware = async () => ({}), fetchImpl = globalThis.fetch, now = () => Date.now(), touchResource = () => {}, withResourceLease = async (_kind, work) => work() }) {
+function createModelLanes({ getState, updateState, talkEngine, library, hardware = async () => ({}), fetchImpl = globalThis.fetch, now = () => Date.now(), touchResource = () => {}, withResourceLease = async (_kind, work) => work(), beginLocal = null }) {
   const read = () => getState().modelLanes || {};
   const write = (fn) => updateState((s) => { s.modelLanes ??= {}; fn(s.modelLanes); });
   const enabled = () => !!read().enabled && !!read().talk;
@@ -70,8 +70,19 @@ function createModelLanes({ getState, updateState, talkEngine, library, hardware
   }
 
   async function complete(messages, { maxTokens = 400, temperature = 0.4, timeoutMs = 60000, json = false } = {}) {
+    if (beginLocal) {
+      const talk = read().talk;
+      if (!talk) throw Error("Choose a Talk model in Settings → Models.");
+      const session = await beginLocal(talk === "starter" ? {provider:"starter"} : {provider:"library", model:talk}, {kind:"foreground", signal:AbortSignal.timeout(timeoutMs)});
+      try { return await request(session.config, messages, {maxTokens,temperature,timeoutMs,json}); }
+      finally { session.release(); }
+    }
     return withResourceLease("talk", async () => {
     const c = await connectTalk();
+    return request(c,messages,{maxTokens,temperature,timeoutMs,json});
+    });
+  }
+  async function request(c,messages,{maxTokens,temperature,timeoutMs,json}) {
     const headers = { "Content-Type": "application/json" };
     if (c.token) headers.Authorization = "Bearer " + c.token;
     const body = { model: c.model, messages, max_tokens: maxTokens, temperature, stream: false, chat_template_kwargs: { enable_thinking: false } };
@@ -80,7 +91,6 @@ function createModelLanes({ getState, updateState, talkEngine, library, hardware
     if (!r.ok) throw Error("Talk model HTTP " + r.status);
     const j = await r.json();
     return { text: String(j.choices?.[0]?.message?.content || "").replace(/<think>[\s\S]*?<\/think>/g, "").trim(), model: c.model };
-    });
   }
 
   // How sure the Talk model must be to keep a message: more cautious after "Go deeper" corrections.
@@ -158,7 +168,7 @@ function createModelLanes({ getState, updateState, talkEngine, library, hardware
     }
     if (action === "test") {
       const t0 = now();
-      await connectTalk();
+      if (!beginLocal) await connectTalk();
       const loadMs = now() - t0;
       const r = await quickReply([{ role: "user", content: "Say hello in five words." }]);
       return { loadMs, replyMs: r.ms, text: r.text, model: r.model };

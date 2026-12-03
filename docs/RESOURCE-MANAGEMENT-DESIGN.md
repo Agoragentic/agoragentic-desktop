@@ -12,6 +12,7 @@ The bundled llama.cpp version, b12818, already offers idle sleep and a router th
 
 - `src/resource-telemetry.cjs` supplies cheap main-process RAM samples. The existing GPU hardware probe runs separately, with a timeout and coalescing, rather than on every UI action or memory tick.
 - `src/resource-manager.cjs` classifies pressure, tracks work, coordinates cancellable background admission and requests idle unloads.
+- `src/resource-plan.cjs` adds host-owned immutable per-request plans and bounded reservations. Plans identify backend/device, RAM/GPU requirements, reserve, unified-memory mode and model key; remote plans bypass local memory, CPU plans use RAM only, and Vulkan plans require fresh evidence for the selected device.
 - `src/engine.cjs` owns the final unload decision. Active-turn leases, generation/connection checks and llama.cpp slot checks protect ongoing work, including long tool waits between model requests.
 - `src/main.cjs`, chat and room runners connect those leases to local execution. Reused runners obtain a current connection rather than retaining an endpoint that may have been unloaded.
 - The Models page shows the main-process resource status. The renderer does not decide whether a job may run.
@@ -22,11 +23,13 @@ The policy uses 20%/10% available-memory thresholds, with recovery above 30% for
 
 ## Measurement limits
 
-RAM is sampled using Node's operating-system memory APIs. GPU figures are best-effort driver-reported estimates from the existing hardware probe, cached separately for up to 60 seconds. They are not an authoritative system-wide VRAM counter. The pinned Vulkan backend uses the driver's memory-budget extension when available and falls back to heap capacity otherwise. Malformed free/total values are rejected locally.
+RAM is sampled using Node's operating-system memory APIs. RAM and GPU capture timestamps are carried separately; stale GPU evidence cannot authorize a new GPU plan merely because the RAM sample is fresh. GPU figures are best-effort driver-reported estimates from the existing hardware probe, cached separately for up to 60 seconds. They are not an authoritative system-wide VRAM counter. The pinned Vulkan backend uses the driver's memory-budget extension when available and falls back to heap capacity otherwise. Malformed free/total values are rejected locally.
 
 The policy and UI must distinguish missing data from zero available memory. CPU-only work should use RAM evidence; GPU work must not inherit a RAM-only decision from a different runner. Mixed-device targeting and macOS unified memory need platform-specific validation before release.
 
 Current request targeting recognizes the bundled CPU starter. Downloaded/library models use a conservative RAM-and-GPU gate before loading. A library model that would fall back to CPU can therefore remain waiting on a CPU-only machine or when GPU evidence is missing. Per-request backend planning must replace that conservative fallback before this is shipped broadly.
+
+The plan coordinator is the intended replacement boundary: model-library planning supplies the immutable plan, callers acquire a cancellable lease, recheck it immediately before load, commit only after the host reaches the engine boundary, and release in `finally`. Reservations coordinate Desktop-owned work only; they cannot reserve memory against games, editors or other processes. Host-owned resident evidence may avoid double charging, but renderer-provided evidence is not trusted.
 
 ## What this prototype does not establish
 

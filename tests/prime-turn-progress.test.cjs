@@ -72,6 +72,26 @@ test("Prime activity redacts URL credentials and marks an error result failed", 
   assert.equal(result.receipts[0].status, "failed");
 });
 
+test("known read tool failure reaches the model as structured error and receipt", async () => {
+  const events = [];
+  const turn = createPrimeTurn(".", { spawn: runner([
+    { ...call("read-fail", "web_search"), arguments: { query: "fixture" } },
+    { kind: "assistant", text: "The search was unavailable; I cannot report a result." },
+  ]) });
+  const result = await turn({ ...base, assistantTools: { catalog: () => [{ name: "web.search" }], execute: async () => { const e = Error("Authorization: Bearer super-secret"); e.category = "permission"; e.retryable = false; throw e; } }, onToolActivity: event => events.push(event) });
+  assert.equal(result.receipts[0].status, "failed");
+  assert.equal(result.receipts[0].category, "permission");
+  assert.equal(result.receipts[0].retryable, false);
+  assert.match(result.receipts[0].reason, /redacted|failed/i);
+  assert.doesNotMatch(JSON.stringify(result), /super-secret/);
+  assert.deepEqual(events.map(event => event.status), ["started", "failed"]);
+});
+
+test("known write failure remains unknown and is never marked retryable", async () => {
+  const turn = createPrimeTurn(".", { spawn: runner([{ ...call("write-fail", "custom_write") }, { kind: "assistant", text: "I cannot confirm the write." }]) });
+  await assert.rejects(turn({ ...base, assistantTools: { catalog: () => [], execute: async () => ({}) }, agentTools: { builtin: [], extra: [{ wire: "custom_write", execute: async () => { throw Object.assign(Error("token=secret"), { category: "network", retryable: true }); } }] } }), /unknown/);
+});
+
 test("actual adapter binds read recovery to completed evidence and stops a second loop",async()=>{
   const packets=[];let reads=0;
   const turn=createPrimeTurn(".",{spawn:runner([call("a"),call("b"),call("c"),call("d"),call("e"),call("not-executed")],packets)});
