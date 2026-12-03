@@ -10,6 +10,7 @@ import {appendFollowUp,appendDetachedReceipts} from "./follow-up.js";
 import {addWorkInbox} from "./work-inbox.js";
 import {agentAvatar as renderAgentAvatar} from "./agent-avatar.js";
 import {avatarElement,newSeed,nextSeed,cheerAvatars} from "./avatar-gen.js";
+import {agentArtwork} from "./agent-artwork.js";
 // Replies whose agent portrait already did its happy hop.
 const cheeredReplies=new Set();
 import { mountLab } from "./workbench.js";
@@ -549,8 +550,15 @@ function renderChat(root, chat, settings) {
       el("p","empty-description",chat?.roomId ? "Give your agents a goal, or mention a member to bring them in."
         : chatAgent ? (chatAgent.primary ? "I keep track of your other agents, check in with you every day and can hand work to them." : chatAgent.instructions ? chatAgent.instructions.slice(0,160)+(chatAgent.instructions.length>160?"…":"") : chatAgent.role || "Your personal agent.") + " Settings are under ⋯."
         : hosted ? "Messages in this chat go to "+providerNames[settings.provider]+"." : "Work with your local agent."));
-    if (chatAgent?.avatarSeed) { const big = el("div","agent-empty-face"); big.append(avatarElement(chatAgent.avatarSeed, chatAgent.name)); big.setAttribute("aria-hidden","true"); hero.append(big); hero.classList.add("is-agent"); }
     hero.append(intro);
+    const art = agentArtwork(chatAgent ? [chatAgent] : []);
+    hero.append(art);
+    if (chat?.roomId) app.roomLibrary("snapshot", { roomId: chat.roomId }).then(view => {
+      if (!art.isConnected) return;
+      const room = view.rooms.find(r => r.id === chat.roomId);
+      const members = (room?.memberAgentIds || []).map(mid => view.agents.find(a => a.id === mid)).filter(Boolean);
+      art.replaceWith(agentArtwork(members));
+    }).catch(() => {});
     const starters = el("div","visual-starters");
     const suggestions = [
       ["checklist","Make a checklist","Build a checklist for reviewing a desktop release before sharing it with my team."],
@@ -808,8 +816,9 @@ function renderChat(root, chat, settings) {
       }
       appendGithubSources(article, message?.githubSources, app, id);
       appendWorkSources(article, message?.workSources, app, id);
-      if(message?.toolReceipts?.length){
-        const failed = message.toolReceipts.filter(r => r.status === "failed" || r.status === "unknown");
+      const toolReceipts = [...(message?.toolReceipts || []), ...(message?.memberToolReceipts || []).map(r => ({...r,roomMemberReceipt:true}))];
+      if(toolReceipts.length){
+        const failed = toolReceipts.filter(r => r.status === "failed" || r.status === "unknown");
         if (failed.length) {
           const notice = el("aside", "response-notice");
           notice.setAttribute("role", "status");
@@ -818,11 +827,11 @@ function renderChat(root, chat, settings) {
           article.insertBefore(notice, responseBody);
         }
         const receipts=el("details","tool-receipts");
-        receipts.append(el("summary","", "Activity · " + message.toolReceipts.length + " tool call" + (message.toolReceipts.length===1?"":"s") + (failed.length ? " · " + failed.length + " need attention" : "")));
-        for(const r of message.toolReceipts){
-          receipts.append(el("p","muted",r.name+" · "+(r.reconciled?"verified "+r.reconciled:(r.status||"completed"))+(Number.isFinite(r.elapsedMs)?" · "+r.elapsedMs+" ms":"")));
+        receipts.append(el("summary","", "Activity · " + toolReceipts.length + " tool call" + (toolReceipts.length===1?"":"s") + (failed.length ? " · " + failed.length + " need attention" : "")));
+        for(const r of toolReceipts){
+          receipts.append(el("p","muted",(r.agentName?r.agentName+" · ":"")+r.name+" · "+(r.reconciled?"verified "+r.reconciled:(r.status||"completed"))+(Number.isFinite(r.elapsedMs)?" · "+r.elapsedMs+" ms":"")));
           if (r.reason) receipts.append(el("p", "receipt-reason", r.reason));
-          if(r.identity&&r.callId&&!r.reconciled&&["unknown","completed","failed"].includes(r.status)){
+          if(!r.roomMemberReceipt&&r.identity&&r.callId&&!r.reconciled&&["unknown","completed","failed"].includes(r.status)){
             for(const [outcome,label] of [["completed","I verified it completed"],["not-applied","I verified it did not happen"]]){
               const button=el("button","btn ghost small",label);
               button.onclick=async()=>{

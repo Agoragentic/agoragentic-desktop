@@ -224,6 +224,7 @@ for ARCH in "${ARCHES[@]}"; do
     node scripts/smoke-usage-reporting.cjs "$APP/Contents/MacOS/$PRODUCT" || { echo "The verified app failed its usage consent and restart test." >&2; exit 1; }
     node scripts/smoke-local-setup.cjs "$APP/Contents/MacOS/$PRODUCT" || { echo "The verified app failed local model inference and restart checks." >&2; exit 1; }
     node scripts/smoke-model-discovery.cjs "$APP/Contents/MacOS/$PRODUCT" || { echo "The verified app failed responsive model discovery checks." >&2; exit 1; }
+    node scripts/smoke-wallet-installed.cjs "$APP/Contents/MacOS/$PRODUCT" || { echo "The verified app failed wallet onboarding and restart checks." >&2; exit 1; }
   fi
 
   # 6. dmg and .app.tar.gz from the verified app. With your Developer ID electron-builder signs with the hardened

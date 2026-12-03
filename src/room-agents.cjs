@@ -35,6 +35,15 @@ function createRoomTurns({getState,updateState,runner,resolveAttachments,resolve
     if(goal.sourceContext?.snapshots)goal.sourceContext.snapshots=stripExcerpts(goal.sourceContext.snapshots);
     return receipt;
   }
+  function memberToolReceipts(goal) {
+    return (goal.contributions || []).flatMap((contribution) =>
+      (Array.isArray(contribution.toolReceipts) ? contribution.toolReceipts : []).slice(0, 20).map((receipt) => ({
+        ...receipt,
+        agentId: contribution.agentId || null,
+        agentName: contribution.agentName || null,
+      }))
+    ).slice(-80);
+  }
   function finishWithoutResult(state,goal,status,error) {
     const stamp=new Date().toISOString();
     Object.assign(goal,{status,updatedAt:stamp,error});
@@ -353,14 +362,15 @@ function createRoomTurns({getState,updateState,runner,resolveAttachments,resolve
         const executions=modelExecutions.slice(-24);
         Object.assign(g,{status:"completed",completedAt:stamp,finalizedAt:stamp,updatedAt:stamp,result:finalResult.slice(0,12000),...(finalExecution?.model?{model:finalExecution.model}:{}),...(finalExecution?.modelRouting?.automatic?{modelRouting:finalExecution.modelRouting}:{}),...(executions.length>1?{modelExecutions:executions}: {})});
         if(outputCheck)g.outputCheck=outputCheck;
-        const receipt=finalizeRun(state,g,"completed",stamp),keys=receipt?.sourceKeys||[];
+        const receipt=finalizeRun(state,g,"completed",stamp),keys=receipt?.sourceKeys||[],memberReceipts=memberToolReceipts(g);
         const chat=state.conversations.find(c=>c.id===g.conversationId);
         if(chat && !chat.messages.some(m=>m.roomGoalId===goalId && m.kind==="room-goal-result")){
           chat.updated=stamp;
           // A team goal already shows your goal at the top; others add it with the result.
           if(!chat.messages.some(m=>m.roomGoalId===goalId && m.role==="user"))chat.messages.push({role:"user",content:"Room goal: "+g.objective,created:stamp,roomGoalId:goalId,skillRunId:g.skillRunId||null});
           chat.messages.push({role:"assistant",content:g.result,kind:"room-goal-result",...(g.team?{agentId:lead.id,agentName:lead.name,agentPortrait:lead.portrait,avatarSerial:lead.avatarSerial,agentAvatarSeed:lead.avatarSeed}:{}),...(g.model?{model:g.model}:{}),...(g.modelRouting?{modelRouting:g.modelRouting}:{}),...(g.modelExecutions?{modelExecutions:g.modelExecutions}:{}),roomGoalId:goalId,roomSkillId:g.skillId||null,workflow:g.workflow||null,
-              skillRunId:g.skillRunId||null,skillRunReceipt:receipt,outputCheck:g.outputCheck||null,privateWork:Boolean(keys.length),
+               skillRunId:g.skillRunId||null,skillRunReceipt:receipt,outputCheck:g.outputCheck||null,privateWork:Boolean(keys.length),
+               ...(memberReceipts.length ? { memberToolReceipts: memberReceipts } : {}),
               skillSourceKeys:keys,...(keys.length?{followUpDraft:g.result.slice(lead.name.length+" synthesis:\n".length),draftOffset:lead.name.length+" synthesis:\n".length,draftId:"draft_"+require("node:crypto").randomUUID(),draftRevision:1}:{}),created:stamp});
         }
         return g;

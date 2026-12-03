@@ -51,6 +51,7 @@ for (const name of [
   "agentBrowser",
   "vault",
   "wallet",
+  "walletFunding",
   "agentOs",
   "payments",
   "commerce",

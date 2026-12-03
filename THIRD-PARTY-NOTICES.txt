@@ -1,5 +1,12 @@
 Agoragentic Desktop includes these components in its Windows distribution.
 
+WalletConnect Sign Client 2.26.1 and its WalletConnect dependencies
+https://github.com/WalletConnect/walletconnect-monorepo
+WalletConnect Community License (20 August 2025), not Apache-2.0.
+The dependency packages retain their LICENSE.md files in the application archive.
+The application license does not relicense these components. Review the complete
+dependency licenses for redistribution and signing-program eligibility.
+
 Electron 45.5.0 and Chromium
 https://github.com/electron/electron/releases/tag/v45.5.0
 See LICENSE.electron.txt and LICENSES.chromium.html in the app folder.

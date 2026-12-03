@@ -173,7 +173,8 @@ export async function appendMcpApprovals(container, app, conversationId, onDone)
       let host = p.args.url; try { host = new URL(p.args.url).host; } catch {}
       const amt = Number(p.args.amountUsd || 0), short = (a) => String(a || "").slice(0, 6) + "…" + String(a || "").slice(-4);
       card.append(el("p", "mcp-buy", "Pay $" + (amt < 0.01 ? amt.toFixed(4) : amt.toFixed(2)) + " USDC on " + (p.args.networkName || "Base") + " to " + short(p.args.payTo) + " for " + host + ". Your wallet app asks you to sign after you approve here."));
-      const details = el("details", "mcp-args-details"); details.append(el("summary", "", "Address"), el("pre", "mcp-args", p.args.url));
+      card.append(el("p", "wallet-address", "From: " + (p.args.address || "Reconnect and request a new approval")), el("p", "wallet-address", "To: " + p.args.payTo));
+      const details = el("details", "mcp-args-details"); details.append(el("summary", "", "Request and network"), el("pre", "mcp-args", (p.args.method || "GET") + " " + p.args.url + "\nNetwork: " + p.args.network + (p.args.body ? "\nBody: " + p.args.body : "")));
       card.append(details);
     } else if (p.serverId === "builtin:browser" && p.args?.page) {
       // A browser step reads as what you'd see: the button, the site, and what the form will send.

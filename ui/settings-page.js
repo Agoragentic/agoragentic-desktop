@@ -59,7 +59,7 @@ const SECTIONS = [
   ["schedules", "Schedules"],
   ["keys", "API keys"],
   ["vault", "Vault"],
-  ["wallet", "Wallet"],
+  ["wallet", "Wallet & agent funding"],
   ["computers", "Computers"],
   ["phone", "Phone"],
   ["models", "Models"],

@@ -678,14 +678,9 @@ async function start() {
     const timer=setInterval(pulse,30000);timer.unref();
     app.once("before-quit",()=>{clearTimeout(first);clearInterval(timer);scans.close();});
   }
+  const scheduledChat=require("./scheduled-chat.cjs").createScheduledChatSender({chat:(...args)=>chat(...args),store,usage,notifyConversation});
   const schedules=require("./chat-schedules.cjs").createChatSchedules({...store,
-    send:(conversationId,text,scheduleId)=>usage.run("routines",async()=>{
-      const response=await chat("send",{id:conversationId,text,scheduled:scheduleId});
-      store.updateState((st)=>{const c=st.conversations.find((x)=>x.id===conversationId);const m=c&&[...c.messages].reverse().find((x)=>x.role==="user"&&x.content===text&&!x.kind);if(m){m.kind="scheduled";m.scheduleId=scheduleId;}});
-      notifyConversation?.(conversationId);
-      const answer=response?.messages?.at(-1);
-      return {status:answer?.toolReceipts?.length||answer?.tool?"responded":"unverified"};
-    }),
+    send:scheduledChat,
     estimateCost:()=>{const ev=(store.getState().usage?.events||[]).filter((e)=>e.type==="model"&&e.source==="chat").slice(-20);return ev.length?ev.reduce((t,e)=>t+(e.cost||0),0)/ev.length:0;}});
   {
     const t=setInterval(()=>void schedules.tick().catch(()=>{}),60000);t.unref();
@@ -1233,7 +1228,7 @@ async function start() {
   });
   const trust=require("./trust-check.cjs").createTrustCheck({...store,checker:trustChecker});
   let agentBrowser=null;
-  const mcpConnectors=require("./mcp-connectors.cjs").createMcpConnectors({...store,encrypt,decrypt,builtins:{"builtin:browser":(tool,args)=>agentBrowser.runApproved(tool,args),"builtin:market":(tool,args)=>agentCommerce.runApproved(tool,args),"builtin:x402":(tool,args)=>x402.runApproved(tool,args)},onLog:(e)=>usage.action({app:e.server,tool:e.tool,agentName:e.agentName,result:e.result,detail:e.trust||e.error||""}),trustCheck:(p)=>trust.enabled()?trust.check(p):null});
+  const mcpConnectors=require("./mcp-connectors.cjs").createMcpConnectors({...store,encrypt,decrypt,builtins:{"builtin:browser":(tool,args)=>agentBrowser.runApproved(tool,args),"builtin:market":(tool,args)=>agentCommerce.runApproved(tool,args),"builtin:x402":(tool,args,who)=>x402.runApproved(tool,args,who)},onLog:(e)=>usage.action({app:e.server,tool:e.tool,agentName:e.agentName,result:e.result,detail:e.trust||e.error||""}),trustCheck:(p)=>trust.enabled()?trust.check(p):null});
   app.once("before-quit",()=>mcpConnectors.close());
   // The agent's own browser (Nod's "own computer"): a separate Chromium profile; changing steps go through the trust check.
   const vault=require("./vault.cjs").createVault({...store,encrypt,decrypt});
@@ -1273,8 +1268,10 @@ async function start() {
   // Agent OS: preview and request hosted deployments of a checked project, with your own marketplace key.
   const agentOs=require("./agent-os.cjs").createAgentOs({...store,getToken});
   // Your own wallet (WalletConnect: Desktop holds no keys) and x402 pay-per-request from it, within your limits.
-  const wallet=require("./wallet-connect.cjs").createWalletConnect({...store,dataDir:directory,onChange:()=>{if(mainWindow&&!mainWindow.isDestroyed())mainWindow.webContents.send("desk:wallet");}});
+  const wallet=require("./wallet-connect.cjs").createWalletConnect({...store,dataDir:directory,encrypt,decrypt,onChange:()=>{if(mainWindow&&!mainWindow.isDestroyed())mainWindow.webContents.send("desk:wallet");}});
+  const walletFunding=require("./wallet-funding.cjs").createWalletFunding({...store,wallet});
   const x402=require("./x402-pay.cjs").createX402({...store,wallet,usage,
+    allowed:(agentId)=>Boolean(store.getState().personalAgents?.agents?.find((a)=>a.id===agentId)?.tools?.includes("wallet.pay")),
     trustCheck:(p)=>trust.enabled()?trust.check(p):Promise.resolve(null),queueApproval:(p)=>mcpConnectors.queue(p)});
   // Code signature of a downloaded update: on Windows the installer's Authenticode signature, valid and from the
   // expected publisher (package.json "agoragentic.updatePublisher"); on macOS see src/mac-update.cjs.
@@ -1972,6 +1969,7 @@ async function start() {
     agentBrowser:(a,p)=>agentBrowser.rpc(a,p),
     vault:(a,p)=>vault.rpc(a,p),
     wallet:(a,p)=>wallet.rpc(a,p),
+    walletFunding:(a,p)=>walletFunding.rpc(a,p),
     agentOs:(a,p)=>agentOs.rpc(a,p),
     payments:(a,p)=>x402.rpc(a,p),
     commerce:(a,p)=>agentCommerce.rpc(a,p),

@@ -96,6 +96,15 @@ jobs:
             $sig=Get-AuthenticodeSignature -LiteralPath 'release/Agoragentic-Desktop-${{ needs.prepare.outputs.version }}-Windows-Setup.exe'
             if ($sig.Status -ne 'Valid' -or $sig.SignerCertificate.GetNameInfo('SimpleName',$false) -cne $env:DESKTOP_WINDOWS_PUBLISHER) { throw 'Unexpected Windows installer signature.' }
           }
+      - name: Native wallet pairing, funding, encryption and restart fixture
+        shell: pwsh
+        run: |
+          $env:AG_FUNDING_SMOKE_DIR = Join-Path (Get-Location).Path '.smoke-wallet-funding'
+          node scripts/smoke-wallet-funding.cjs
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
+          $env:AG_WALLET_RELAY_DIR = Join-Path (Get-Location).Path '.smoke-wallet-relay'
+          node scripts/smoke-wallet-relay.cjs
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
       - name: Install and launch from a chosen folder on the clean runner
         shell: pwsh
         run: |
@@ -108,6 +117,18 @@ jobs:
           if ($LASTEXITCODE) { exit $LASTEXITCODE }
           node scripts/smoke-model-discovery.cjs $exe
           if ($LASTEXITCODE) { exit $LASTEXITCODE }
+          node scripts/smoke-wallet-installed.cjs $exe
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
+      - name: Retain Windows wallet qualification
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: wallet-windows
+          path: |
+            ${{ needs.prepare.outputs.project }}/.smoke-wallet-*/**/receipt.json
+            ${{ needs.prepare.outputs.project }}/.smoke-wallet-*/*.png
+          include-hidden-files: true
+          retention-days: 7
       - uses: actions/upload-artifact@v4
         with:
           name: desktop-windows
@@ -134,7 +155,15 @@ jobs:
           tests/work-routing.test.cjs tests/work-routing-integration.test.cjs
           tests/subscription-runtimes.test.cjs tests/models-page-ui.test.cjs
           tests/room-agents.test.cjs tests/chat-schedules.test.cjs tests/scan-scheduler.test.cjs
+          tests/scheduled-chat.test.cjs
           tests/updater.test.cjs tests/updates-from-releases.test.cjs tests/usage-reporting.test.cjs
+          tests/wallet-connect.test.cjs tests/wallet-funding.test.cjs tests/x402-pay.test.cjs tests/x402-budget.test.cjs
+          tests/ecosystem.test.cjs tests/ecosystem-mutation.test.cjs tests/component-manifest.test.cjs
+      - name: Native wallet pairing, funding, encryption and restart fixture
+        run: |
+          export AG_FUNDING_SMOKE_DIR="$PWD/.smoke-wallet-funding"
+          node scripts/smoke-wallet-funding.cjs
+          AG_WALLET_RELAY_DIR="$PWD/.smoke-wallet-relay" node scripts/smoke-wallet-relay.cjs
       - name: Package and launch the Apple Silicon disk image
         env:
           CSC_LINK: ${{ needs.prepare.outputs.channel == 'stable' && secrets.MACOS_CSC_LINK || '' }}
@@ -163,6 +192,16 @@ jobs:
           name: local-model-macos
           path: ${{ needs.prepare.outputs.project }}/.smoke-local-setup-*/receipt.json
           if-no-files-found: warn
+          include-hidden-files: true
+          retention-days: 7
+      - name: Retain Mac wallet qualification
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: wallet-macos
+          path: |
+            ${{ needs.prepare.outputs.project }}/.smoke-wallet-*/**/receipt.json
+            ${{ needs.prepare.outputs.project }}/.smoke-wallet-*/*.png
           include-hidden-files: true
           retention-days: 7
       - uses: actions/upload-artifact@v4

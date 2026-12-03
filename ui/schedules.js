@@ -23,6 +23,7 @@ export async function mountSchedules(host, app) {
       const row = el("div", "owner-memory-note" + (s.enabled ? "" : " is-tentative"));
       row.append(el("strong", "", s.prompt), el("p", "muted", s.label + (s.enabled && s.nextAt ? " · next " + new Date(s.nextAt).toLocaleString([], { weekday: "short", hour: "numeric", minute: "2-digit" }) : s.enabled ? "" : " · paused") +
         " · " + (s.cost.perMonth ? "about $" + s.cost.perMonth.toFixed(2) + " a month" : s.cost.runsPerMonth + " runs a month, no extra cost") +
+        (s.pauseReason ? " · " + s.pauseReason : "") +
         (s.lastRun ? " · last run " + s.lastRun.result + (s.lastRun.error ? ": " + s.lastRun.error : "") : "")));
       const actions = el("div", "owner-memory-actions");
       const run = btn("Run now", "btn ghost", async () => { run.disabled = true; run.setAttribute("aria-busy", "true"); await act(async () => { await app.schedules("runNow", { id: s.id }); return app.schedules("list"); }); });

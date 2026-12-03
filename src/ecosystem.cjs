@@ -3,10 +3,12 @@
 const fs = require("node:fs");
 const path = require("node:path");
 const crypto = require("node:crypto");
+const { structuralPacketValidation, validatePacketAuthoritative } = require("./ecosystem-validation.cjs");
 
 const MAX_FILES = 80;
 const MAX_BYTES = 512 * 1024;
 const MAX_DEPTH = 3;
+const MAX_PREVIEW_CHARS = 16000;
 const SCHEMA = "agoragentic.agent-os.harness.v1";
 const allowed = new Set([".md", ".txt", ".json", ".yaml", ".yml"]);
 const ignored = new Set([".git", "node_modules", "vendor", "target", "dist"]);
@@ -41,12 +43,20 @@ function scanProject(folder) {
   if (!fs.lstatSync(folder).isDirectory())
     throw new Error("Choose a project folder.");
   const files = [];
+  const omissionCounts = Object.create(null);
+  const omissions = [];
+  const addOmission = (reason, relative, details = {}) => {
+    omissionCounts[reason] = (omissionCounts[reason] || 0) + 1;
+    if (omissions.length < 32) omissions.push({ reason, path: relative || ".", ...details });
+  };
   function walk(current, depth) {
-    if (depth > MAX_DEPTH || files.length >= MAX_FILES) return;
+    const currentRelative = path.relative(root, current).replaceAll(path.sep, "/") || ".";
+    if (depth > MAX_DEPTH) { addOmission("max_depth", currentRelative); return; }
+    if (files.length >= MAX_FILES) { addOmission("max_files", currentRelative); return; }
     for (const entry of fs
       .readdirSync(current, { withFileTypes: true })
       .sort((a, b) => a.name.localeCompare(b.name))) {
-      if (files.length >= MAX_FILES) break;
+      if (files.length >= MAX_FILES) { addOmission("max_files", path.relative(root, current).replaceAll(path.sep, "/") || "."); break; }
       if (ignored.has(entry.name) || entry.isSymbolicLink()) continue;
       const full = path.join(current, entry.name);
       if (entry.isDirectory()) {
@@ -59,67 +69,29 @@ function scanProject(folder) {
       )
         continue;
       const stat = fs.statSync(full);
-      if (stat.size > MAX_BYTES || !inRoot(root, full)) continue;
       const relative = path.relative(root, full).replaceAll(path.sep, "/");
+      if (stat.size > MAX_BYTES) { addOmission("max_bytes", relative, { bytes: stat.size }); continue; }
+      if (!inRoot(root, full)) { addOmission("outside_root", relative); continue; }
       const buffer = fs.readFileSync(full);
       const content = buffer.toString("utf8");
+      const preview = content.slice(0, MAX_PREVIEW_CHARS);
+      if (content.length > MAX_PREVIEW_CHARS) addOmission("content_preview_truncated", relative, { chars: MAX_PREVIEW_CHARS, bytes: stat.size });
       files.push({
         path: relative,
         bytes: stat.size,
         sha256: crypto.createHash("sha256").update(buffer).digest("hex"),
-        content: content.slice(0, 16000),
+        content: preview,
+        scanContent: content,
       });
     }
   }
   walk(root, 0);
-  return { root, files };
+  const omissionTotal = Object.values(omissionCounts).reduce((sum, count) => sum + count, 0);
+  return { root, files, complete: omissionTotal === 0, omissionCounts, omissions, limits: { maxFiles: MAX_FILES, maxBytes: MAX_BYTES, maxDepth: MAX_DEPTH, maxPreviewChars: MAX_PREVIEW_CHARS } };
 }
 
 function validatePacket(packet) {
-  const errors = [];
-  if (!packet || typeof packet !== "object" || Array.isArray(packet))
-    return { valid: false, errors: ["packet must be an object"] };
-  const required = [
-    "schema",
-    "agent_manifest",
-    "context_policy",
-    "tool_policy",
-    "budget_policy",
-    "approval_policy",
-    "memory_policy",
-    "swarm_policy",
-    "deployment_policy",
-    "public_boundary",
-    "agent_os_export",
-    "agent_os_preview_request",
-  ];
-  for (const key of required) if (!packet[key]) errors.push(`missing ${key}`);
-  if (packet.schema !== SCHEMA) errors.push(`schema must be ${SCHEMA}`);
-  if (!packet.agent_manifest?.name || !packet.agent_manifest?.primary_goal)
-    errors.push("agent_manifest.name and primary_goal are required");
-  const boundary = packet.public_boundary || {};
-  for (const [key, expected] of Object.entries({
-    no_spend_export: true,
-    hosted_billing: false,
-    cloud_provisioning: false,
-    marketplace_publication: false,
-    hosted_runtime_secrets: false,
-  }))
-    if (boundary[key] !== expected)
-      errors.push(`public_boundary.${key} must be ${expected}`);
-  if (
-    packet.agent_os_export?.preview_endpoint !==
-    "POST /api/hosting/agent-os/preview"
-  )
-    errors.push("preview endpoint must be the Agent OS preview endpoint");
-  const deployment = packet.agent_os_preview_request?.deployment_packet || {};
-  if (
-    deployment.schema !== "agoragentic.micro-ecf.export.v1" ||
-    deployment.source !== "public_micro_ecf" ||
-    deployment.harness_schema !== SCHEMA
-  )
-    errors.push("deployment packet is not a public Micro ECF preview packet");
-  return { valid: errors.length === 0, errors };
+  return structuralPacketValidation(packet);
 }
 
 function manifestFrom(files) {
@@ -204,7 +176,7 @@ async function packetFor(project, options = {}) {
   return { packet, artifacts };
 }
 
-async function proofFor(project, packet, options = {}) {
+async function proofFor(project, packet, options = {}, packetValidation = null) {
   const { harness } = await officialLibraries();
   const policy = {
     schema: "agoragentic.harness.policy.v1",
@@ -220,15 +192,19 @@ async function proofFor(project, packet, options = {}) {
     ...packet.agent_manifest,
   };
   const harnessProject = { agent, policy };
-  const officialValidation = harness.runValidation(harnessProject);
+  const officialValidation = packetValidation?.official || harness.runValidation(harnessProject);
   const proof = harness.createLocalProof(harnessProject, {
     created_at: options.created_at,
   });
+  if (project.complete === false) {
+    proof.status = "blocked";
+    proof.checks = { ...(proof.checks || {}), scan_complete: false };
+  }
   const receipt = harness.createLocalReceipt(harnessProject, proof, {
     created_at: options.created_at,
   });
   const supplementalScan = harness.trapScan(
-    project.files.map((file) => file.content).join("\n"),
+    project.files.map((file) => file.scanContent ?? file.content).join("\n"),
   );
   return { proof, receipt, officialValidation, supplementalScan };
 }
@@ -291,7 +267,7 @@ function createEcosystem({ getState, updateState, pickFolder, saveMarkdown, open
       return guide;
     }
     if (action === "snapshot") return clone(store);
-    if (action === "validatePacket") return validatePacket(payload.packet);
+    if (action === "validatePacket") return validatePacketAuthoritative(payload.packet);
     if (
       action === "runPreview" ||
       action === "runHarness" ||
@@ -301,14 +277,15 @@ function createEcosystem({ getState, updateState, pickFolder, saveMarkdown, open
       if (!chosen) return { cancelled: true };
       const project = scanProject(chosen);
       const { packet, artifacts } = await packetFor(project, payload);
-      const packetValidation = validatePacket(packet);
-      const evidence = await proofFor(project, packet, payload);
+      const packetValidation = await validatePacketAuthoritative(packet);
+      const evidence = await proofFor(project, packet, payload, packetValidation);
       const validation = {
-        valid: packetValidation.valid && evidence.officialValidation.ok,
-        errors: [
+        valid: project.complete !== false && packetValidation.valid && evidence.officialValidation.ok,
+        errors: [...new Set([
           ...packetValidation.errors,
-          ...evidence.officialValidation.issues.map((issue) => issue.code),
-        ],
+          ...(project.complete === false ? ["project-scan-incomplete"] : []),
+          ...(evidence.officialValidation.issues || []).map((issue) => issue.code),
+        ])],
       };
       const proof = evidence.proof;
       const assessment = {
@@ -317,6 +294,7 @@ function createEcosystem({ getState, updateState, pickFolder, saveMarkdown, open
             ? proof.status
             : "blocked",
         packetValid: packetValidation.valid,
+        scanComplete: project.complete !== false,
         supplementalClear: !evidence.supplementalScan.blocked,
       };
       const run = {
@@ -339,6 +317,10 @@ function createEcosystem({ getState, updateState, pickFolder, saveMarkdown, open
             bytes,
             sha256,
           })),
+          complete: project.complete !== false,
+          omissions: project.omissions || [],
+          omissionCounts: project.omissionCounts || {},
+          limits: project.limits || null,
         },
         packet,
         artifacts,
@@ -447,9 +429,10 @@ function createEcosystem({ getState, updateState, pickFolder, saveMarkdown, open
 async function prepareProjectNoteContext(task,sources) {
   const selected={root:task.root,files:sources.map(s=>({path:s.name,content:s.excerpt,sha256:s.sha256,bytes:s.bytes}))};
   const built=await packetFor(selected,{name:"Agoragentic project note",goal:task.objective});
-  if(!validatePacket(built.packet).valid)throw Error("Micro ECF could not validate this local context policy.");
-  const proof=await proofFor(selected,built.packet);
-  if(!proof.officialValidation.ok || proof.supplementalScan.blocked)
+  const packetValidation=await validatePacketAuthoritative(built.packet);
+  if(!packetValidation.valid)throw Error("Micro ECF or Harness could not validate this local context policy.");
+  const proof=await proofFor(selected,built.packet,{},packetValidation);
+  if(!proof.officialValidation.ok || proof.supplementalScan.blocked || proof.status === "blocked")
     throw Error("Harness review held this task. Review the selected excerpts or revise the goal.");
   const packet=built.artifacts.context_packet;
   const citations=packet.citations.map(c=>({name:c.path,sha256:c.hash}));

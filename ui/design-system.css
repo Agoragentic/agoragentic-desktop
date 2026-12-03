@@ -450,6 +450,11 @@ h3.md-heading{font-size:1.2em}h4.md-heading{font-size:1.08em}h5.md-heading,h6.md
 .wallet-limits input{width:140px}
 .wallet-payment{display:flex;gap:12px;align-items:baseline;padding:6px 0;border-top:1px solid rgba(127,127,127,.15)}
 .wallet-body{max-height:200px;overflow:auto;font-size:12px}
+.wallet-address{display:block;overflow-wrap:anywhere;font-size:14px;padding:12px;background:var(--surface);border-radius:8px}
+.wallet-agent-budget{padding:16px 0;border-top:1px solid rgba(127,127,127,.18)}
+.wallet-balance{font-size:18px;font-weight:600}
+.wallet-funding input{max-width:280px}
+.wallet-qr p{overflow-wrap:anywhere}
 #settings-wallet .settings-card > button{justify-self:start;width:auto;align-self:start}
 /* Agent OS */
 .agentos-note{margin-top:8px;padding:8px 10px;border-radius:8px;background:rgba(127,127,127,.1);font-size:13px}

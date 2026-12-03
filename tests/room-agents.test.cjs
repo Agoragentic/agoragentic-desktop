@@ -1,6 +1,8 @@
 "use strict";
 const test=require("node:test"),assert=require("node:assert/strict");
+const fs=require("node:fs"),os=require("node:os"),path=require("node:path");
 const {assignPortraits,createRoomTurns}=require("../src/room-agents.cjs");
+const {openStore}=require("../src/store.cjs");
 test("new agents keep distinct stable serials even after all six portraits have appeared",()=>{
   const a=Array.from({length:16},(_,i)=>({id:String(i)}));assignPortraits(a);
   const before=a.map(x=>[x.avatarSerial,x.portrait]);assert.equal(new Set(a.map(x=>x.avatarSerial)).size,16);assert.equal(new Set(a.map(x=>x.portrait)).size,6);
@@ -134,6 +136,27 @@ test("a failed runner does not publish successful model metadata",async()=>{
   const done=await waitForGoal(state,started.id);
   assert.equal(done.status,"failed");assert.equal(done.model,undefined);assert.equal(done.modelRouting,undefined);assert.equal(done.modelExecutions,undefined);
   assert.equal(state.conversations[0].messages.some(m=>m.kind==="room-goal-result"),false);
+});
+
+test("room goal final result retains bounded member tool receipts with attribution",async()=>{
+  const state={workspace:{agents:[{id:"a",name:"Mira"},{id:"b",name:"Orbit"}]},roomLibrary:{rooms:[{id:"r",name:"Planning",memberAgentIds:["a","b"]}],pages:[]},conversations:[{id:"c",roomId:"r",messages:[]}],roomGoals:[]};
+  const runner=async(_signal,agent)=>({lastPrimeProgress:{status:"completed"},lastToolReceipts:[{name:agent.id+".read",status:"completed"}],complete:async()=>"Contribution"});
+  const turns=createRoomTurns({getState:()=>state,updateState:fn=>fn(state),runner});
+  const started=turns.startGoal("c","Summarize the room");
+  for(let i=0;i<100;i++){const goal=state.roomGoals.find(x=>x.id===started.id);if(["completed","failed","interrupted"].includes(goal?.status))break;await new Promise(r=>setTimeout(r,5));}
+  const message=state.conversations[0].messages.find(m=>m.kind==="room-goal-result");
+  assert.ok(message);assert.deepEqual(message.memberToolReceipts.map(x=>[x.name,x.agentId,x.agentName]),[["a.read","a","Mira"],["b.read","b","Orbit"]]);
+  assert.deepEqual(state.conversations[0].messages.filter(m=>m.kind==="room-goal-step").map(m=>m.toolReceipts[0].name),["a.read","b.read"]);
+});
+
+test("room final unknown receipts survive an openStore restart without replay",async(t)=>{
+  const dir=fs.mkdtempSync(path.join(os.tmpdir(),"agora-room-receipt-restart-"));t.after(()=>fs.rmSync(dir,{recursive:true,force:true}));
+  const store=openStore(dir);store.updateState(state=>{state.workspace={agents:[{id:"a",name:"Mira"}]};state.roomLibrary={rooms:[{id:"r",name:"Planning",memberAgentIds:["a"]}],pages:[]};state.conversations=[{id:"c",roomId:"r",messages:[]}];state.roomGoals=[];});
+  let calls=0;const runner=async()=>({lastPrimeProgress:{status:"aborted"},lastToolReceipts:[{name:"write",status:"unknown",identity:"synthetic"}],complete:async()=>{calls++;return "Unconfirmed contribution.";}});
+  const turns=createRoomTurns({...store,runner});const started=turns.startGoal("c", "Record status");
+  for(let i=0;i<100;i++){const goal=store.getState().roomGoals.find(x=>x.id===started.id);if(["completed","failed","interrupted"].includes(goal?.status))break;await new Promise(r=>setTimeout(r,5));}
+  const before=store.getState().conversations[0].messages.find(m=>m.kind==="room-goal-result");assert.equal(before.memberToolReceipts[0].status,"unknown");const callsBefore=calls;assert.ok(callsBefore>0);
+  const reopened=openStore(dir);const after=reopened.getState().conversations[0].messages.find(m=>m.kind==="room-goal-result");assert.deepEqual(after.memberToolReceipts,before.memberToolReceipts);assert.equal(reopened.getState().roomGoals[0].status,"completed");assert.equal(calls,callsBefore);
 });
 
 function teamState(agents){return {workspace:{agents},roomLibrary:{rooms:[{id:"r",name:"Planning",memberAgentIds:agents.map(a=>a.id)}],pages:[]},conversations:[{id:"c",roomId:"r",messages:[]}],roomGoals:[]};}
