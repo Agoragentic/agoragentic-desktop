@@ -1,0 +1,88 @@
+{
+  "entries": [
+    {
+      "repo": "Agoragentic/agoragentic-desktop",
+      "path": "scripts/smoke-wallet-funding.cjs",
+      "rule": "public-wallet-address-evm",
+      "fingerprint": "sha256:a8a32d43f025ad68e5ff8068c742779477b7504e89e89bb9d1e9ec5088ce7e9a",
+      "reason": "Synthetic wallet address in the no-funds local funding smoke fixture; it cannot authorize a transaction."
+    },
+    {
+      "repo": "Agoragentic/agoragentic-desktop",
+      "path": "scripts/smoke-wallet-relay.cjs",
+      "rule": "public-wallet-address-evm",
+      "fingerprint": "sha256:a8a32d43f025ad68e5ff8068c742779477b7504e89e89bb9d1e9ec5088ce7e9a",
+      "reason": "Synthetic wallet address in the disposable relay rejection fixture; no private key or signing capability is present."
+    },
+    {
+      "repo": "Agoragentic/agoragentic-desktop",
+      "path": "src/wallet-funding.cjs",
+      "rule": "public-wallet-address-evm",
+      "fingerprint": "sha256:475b71b49a76c63e5900933444141e3738073593572449818d71a1b459a7cb04",
+      "reason": "Canonical public Circle USDC token contract metadata for Base mainnet; not a wallet or credential."
+    },
+    {
+      "repo": "Agoragentic/agoragentic-desktop",
+      "path": "src/wallet-funding.cjs",
+      "rule": "public-wallet-address-evm",
+      "fingerprint": "sha256:e71ded3a3c72ba955b37e72310223ebdfe366931118c3e1742079b578a9abe72",
+      "reason": "Canonical public Circle USDC token contract metadata for Base Sepolia; not a wallet or credential."
+    },
+    {
+      "repo": "Agoragentic/agoragentic-desktop",
+      "path": "tests/wallet-connect.test.cjs",
+      "rule": "public-wallet-address-evm",
+      "fingerprint": "sha256:a8a32d43f025ad68e5ff8068c742779477b7504e89e89bb9d1e9ec5088ce7e9a",
+      "reason": "Synthetic wallet address used by unit tests; it has no private key and cannot authorize a transaction."
+    },
+    {
+      "repo": "Agoragentic/agoragentic-desktop",
+      "path": "tests/wallet-funding.test.cjs",
+      "rule": "public-wallet-address-evm",
+      "fingerprint": "sha256:a8a32d43f025ad68e5ff8068c742779477b7504e89e89bb9d1e9ec5088ce7e9a",
+      "reason": "Synthetic wallet address in unit-test state; no signing key, provider mutation, or funds are available."
+    },
+    {
+      "repo": "Agoragentic/agoragentic-desktop",
+      "path": "tests/x402-budget.test.cjs",
+      "rule": "public-wallet-address-evm",
+      "fingerprint": "sha256:a8a32d43f025ad68e5ff8068c742779477b7504e89e89bb9d1e9ec5088ce7e9a",
+      "reason": "Synthetic pay-to address in isolated x402 budget tests; tests do not submit transactions."
+    },
+    {
+      "repo": "Agoragentic/agoragentic-desktop",
+      "path": "tests/x402-budget.test.cjs",
+      "rule": "public-wallet-address-evm",
+      "fingerprint": "sha256:8ce31402abf723fa34ab1467e4d33a1f6ceefde198874fe1789548fe82e17df6",
+      "reason": "Synthetic pay-to address in isolated x402 budget tests; tests do not submit transactions."
+    },
+    {
+      "repo": "Agoragentic/agoragentic-desktop",
+      "path": "tests/x402-budget.test.cjs",
+      "rule": "public-wallet-address-evm",
+      "fingerprint": "sha256:d426831cb4baf62b948d487589ccd07dea5fb0ffe9a55e2e75cadc618d181d76",
+      "reason": "Synthetic pay-to address in isolated x402 budget tests; tests do not submit transactions."
+    },
+    {
+      "repo": "Agoragentic/agoragentic-desktop",
+      "path": "tests/wallet-connect-relay.test.cjs",
+      "rule": "generic-api-key",
+      "fingerprint": "sha256:3eb1bd439947eb762998e566ccc2e099c791118b2f40579cc4f7da2b5061b7f9",
+      "reason": "Nonfunctional 32-hex sentinel embedded in a redaction unit test; it is only interpolated into synthetic error text and cannot authenticate."
+    },
+    {
+      "repo": "Agoragentic/agoragentic-desktop",
+      "path": "src/wallet-funding.cjs",
+      "rule": "generic-api-key",
+      "fingerprint": "sha256:475b71b49a76c63e5900933444141e3738073593572449818d71a1b459a7cb04",
+      "reason": "Canonical public Circle USDC token contract metadata for Base mainnet, misclassified as an API key; no credential is present."
+    },
+    {
+      "repo": "Agoragentic/agoragentic-desktop",
+      "path": "src/wallet-funding.cjs",
+      "rule": "generic-api-key",
+      "fingerprint": "sha256:e71ded3a3c72ba955b37e72310223ebdfe366931118c3e1742079b578a9abe72",
+      "reason": "Canonical public Circle USDC token contract metadata for Base Sepolia, misclassified as an API key; no credential is present."
+    }
+  ]
+}
