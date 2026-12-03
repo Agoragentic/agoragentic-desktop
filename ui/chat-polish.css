@@ -17,6 +17,7 @@
 .chat-page .turn > .turn-label .agent-avatar { width:28px; height:28px; flex:0 0 28px; border-radius:9px; }
 .chat-page .turn .response-body { width:fit-content; max-width:min(100%,78ch); padding:13px 17px; border-radius:5px 18px 18px 18px; background:var(--reply-surface); color:var(--reply-text); }
 .chat-page .turn.user { align-self:flex-end; width:fit-content; max-width:82%; margin-left:auto; }
+:root[data-theme="light"] .chat-page .thread .turn.user { border:0; background:transparent; }
 .chat-page .turn.user .response-body { background:var(--reply-user); color:var(--reply-user-text); border-radius:18px 18px 5px 18px; }
 .chat-page .turn .response-body > :first-child { margin-top:0; }
 .chat-page .turn .response-body > :last-child { margin-bottom:0; }
