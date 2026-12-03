@@ -4,7 +4,11 @@ These assets pair real Desktop interface captures with native HTML/CSS framing.
 The room, plan and estimate use a disposable workspace with fictional data.
 No screenshot has generated or painted-over controls, messages or status text.
 
-The December 1 capture used the installed Windows 0.19.4 app in light appearance.
+The current capture used the verified unpacked Windows 0.19.10 package preview
+in light appearance. Its ASAR SHA-256 is
+`d21a7109d4d99ef7c7dbc2a1c2437f521c72165603a3f58ccafaff57c9362665`.
+At capture time the public download remained 0.19.9; these images do not claim
+that 0.19.10 has shipped.
 It edited a plan and saved revision 2 without approving or executing it. It also
 changed the estimate from four reviews (70 minutes) to five (85 minutes).
 The calculator is a seeded sample of the real interactive component, not evidence
