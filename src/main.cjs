@@ -793,20 +793,18 @@ async function start() {
       return true;
     }
     if (action === "verify") {
-      return withResourceLease("work", async () => {
       verified = null;
       if (!["starter", "server", "library"].includes(input.provider))
         throw new Error("Choose a local model to verify.");
-      const config =
-        input.provider === "library"
-          ? await connectLibrary(input.id)
-          : input.provider === "starter"
-            ? await engine.connect()
-            : {
-                endpoint: normalizeEndpoint(input.endpoint),
-                model: String(input.model || "").trim(),
-              };
-      if (!config.model) throw new Error("Choose a model first.");
+      const session = input.provider === "server"
+        ? { config: { endpoint: normalizeEndpoint(input.endpoint), model: String(input.model || "").trim() }, release() {} }
+        : await beginManagedLocal(
+            input.provider === "library" ? { provider: "library", model: input.id, resourceFallback: false } : { provider: "starter", resourceFallback: false },
+            { kind: "foreground" },
+          );
+      try {
+        const config = session.config;
+        if (!config.model) throw new Error("Choose a model first.");
       const headers = { "Content-Type": "application/json" };
       if (config.token) headers.Authorization = "Bearer " + config.token;
       const askedAt = Date.now();
@@ -853,7 +851,9 @@ async function start() {
         loadMs: config.loadMs,
         replyMs: Date.now() - askedAt,
       };
-      });
+      } finally {
+        session.release();
+      }
     }
     if (
       action === "finish" &&

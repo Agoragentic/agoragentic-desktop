@@ -41,6 +41,41 @@ test("foreground execution acquires, connects with plan, and releases exactly on
   assert.equal(f.leases[0].released, true); assert.equal(f.exec.snapshot().active, false);
 });
 
+test("managed local admission connects before the authoritative active counter increments", async () => {
+  let active = 0;
+  const engine = {
+    current: () => null,
+    connect: async selection => {
+      if (active !== 0) throw Error("local inference engine is still using the resource");
+      return { model: selection.modelId, backend: "cpu" };
+    },
+  };
+  const f = createLocalExecution({
+    engine,
+    library: { plan: async ({ id }) => ({ modelId: id || "agoragentic-starter", modelKey: id || "starter", backend: "cpu", sizeMiB: 100, ramMiB: 100, gpuMiB: 0 }) },
+    coordinator: { plan: x => x, acquire: async () => ({ commit() {}, release() {} }), recheck: async () => ({ ok: true }) },
+    readSnapshot: async () => ({}),
+    onActive: delta => { active += delta; },
+  });
+  const session = await f.begin({ provider: "starter" });
+  assert.equal(session.config.model, "agoragentic-starter");
+  assert.equal(active, 1);
+  session.release();
+  assert.equal(active, 0);
+});
+
+test("verification-style library admission never falls back to another model when fallback is disabled", async () => {
+  let connected = 0;
+  const f = createLocalExecution({
+    engine: { current: () => null, connect: async selection => { connected++; return { model: selection.modelId }; } },
+    library: { plan: async ({ id }) => ({ modelId: id, modelKey: id, backend: "cpu", sizeMiB: 100, ramMiB: 100, gpuMiB: 0 }) },
+    coordinator: { plan: x => x, acquire: async () => { throw new ResourceWaitError("selected model has no resource headroom"); }, recheck: async () => ({ ok: true }) },
+    readSnapshot: async () => ({}),
+  });
+  await assert.rejects(() => f.begin({ provider: "library", model: "selected", resourceFallback: false }), /no resource headroom/);
+  assert.equal(connected, 0);
+});
+
 test("active lease counter only decrements after a successful connect", async () => {
   const deltas = [];
   const f = harness({ connect: async () => { throw Error("model resource unavailable"); } });

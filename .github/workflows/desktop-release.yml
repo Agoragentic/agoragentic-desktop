@@ -115,6 +115,8 @@ jobs:
           $exe = (Resolve-Path (Join-Path $target 'Agoragentic Desktop.exe')).Path
           node scripts/smoke-personal-agent.cjs $exe
           if ($LASTEXITCODE) { exit $LASTEXITCODE }
+          node scripts/smoke-local-setup.cjs $exe
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
           node scripts/smoke-model-discovery.cjs $exe
           if ($LASTEXITCODE) { exit $LASTEXITCODE }
           node scripts/smoke-wallet-installed.cjs $exe
@@ -128,6 +130,17 @@ jobs:
             ${{ needs.prepare.outputs.project }}/.smoke-wallet-*/**/receipt.json
             ${{ needs.prepare.outputs.project }}/.smoke-wallet-*/*.png
           include-hidden-files: true
+          retention-days: 7
+      - name: Retain Windows local setup qualification
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: local-model-windows
+          path: |
+            ${{ needs.prepare.outputs.project }}/.smoke-local-setup-*/receipt.json
+            ${{ needs.prepare.outputs.project }}/.smoke-local-setup-*/**/*.png
+          include-hidden-files: true
+          if-no-files-found: warn
           retention-days: 7
       - uses: actions/upload-artifact@v4
         with:
@@ -166,7 +179,7 @@ jobs:
           tests/updater.test.cjs tests/updates-from-releases.test.cjs tests/usage-reporting.test.cjs
           tests/wallet-connect.test.cjs tests/wallet-funding.test.cjs tests/x402-pay.test.cjs tests/x402-budget.test.cjs
           tests/ecosystem.test.cjs tests/ecosystem-mutation.test.cjs tests/component-manifest.test.cjs
-          tests/mac-minimum-os.test.cjs
+          tests/mac-minimum-os.test.cjs tests/setup-managed-resources.test.cjs
       - name: Native wallet pairing, funding, encryption and restart fixture
         run: |
           export AG_FUNDING_SMOKE_DIR="$PWD/.smoke-wallet-funding"
