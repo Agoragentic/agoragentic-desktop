@@ -149,6 +149,10 @@ jobs:
       - uses: actions/setup-node@v4
         with: {node-version: 22}
       - run: npm ci
+      - name: Preflight Electron Mach-O minimum OS
+        run: |
+          bash scripts/mac-minimum-os.sh \
+            "node_modules/electron/dist/Electron.app/Contents/Frameworks/Electron Helper (Renderer).app/Contents/MacOS/Electron Helper (Renderer)" >/dev/null
       - name: Test Mac models, scheduling, privacy and updates
         run: >-
           node --test tests/mac-platform.test.cjs tests/model-library.test.cjs

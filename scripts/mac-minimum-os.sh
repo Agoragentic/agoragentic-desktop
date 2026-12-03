@@ -3,12 +3,13 @@
 # downstream reader to SIGPIPE otool under pipefail.
 
 mac_minimum_os_for_binary() {
-  local binary="$1" dump status
+  local binary="$1" dump status diagnostic
   if dump="$(otool -l "$binary" 2>&1)"; then
     :
   else
     status=$?
-    echo "Could not inspect Mach-O load commands for $binary (otool exit $status)." >&2
+    diagnostic="$(printf '%s' "$dump" | tr '\r\n' '  ' | cut -c1-4096)"
+    echo "Could not inspect Mach-O load commands for $(basename "$binary") (otool exit $status): $diagnostic" >&2
     return "$status"
   fi
   printf '%s\n' "$dump" | awk '

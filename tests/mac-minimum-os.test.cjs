@@ -64,6 +64,18 @@ test("fails closed when otool fails", () => {
   }
 });
 
+test("caps otool failure diagnostics while retaining the exit code", () => {
+  const f = fixture("printf '%10000s' x >&2; exit 9");
+  try {
+    const result = spawnSync(bash, [helper, f.bin], { cwd: repo, encoding: "utf8", env: { ...process.env, PATH: `${f.tools}${path.delimiter}${process.env.PATH}` } });
+    assert.equal(result.status, 9);
+    assert.match(result.stderr, /otool exit 9/);
+    assert.ok(result.stderr.length < 4300, `diagnostic exceeded cap: ${result.stderr.length}`);
+  } finally {
+    fs.rmSync(f.dir, { recursive: true, force: true });
+  }
+});
+
 test("the old early-exit pipeline is killed by long producer output", () => {
   const f = fixture("printf '%s\\n' 'Load command 1' '      cmd LC_BUILD_VERSION' '      minos 12.3 sdk 14.0' $(seq 1 200000)");
   const baseline = 'set -euo pipefail; otool -l "$1" 2>/dev/null | cat >/dev/null';
