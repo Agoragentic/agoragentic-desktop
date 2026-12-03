@@ -21,7 +21,10 @@ api("runPreview").then(run=>{if(mode==="incomplete")if(run.validation.valid!==fa
 `;
 
 function runMutant(id, source, mode) {
-  const dependencyRoot = process.env.NODE_PATH ? path.dirname(process.env.NODE_PATH) : os.tmpdir();
+  // ESM imports ignore NODE_PATH. Keep the isolated mutant under this checkout
+  // so it resolves the same pinned packages regardless of the runner's TEMP.
+  const dependencyRoot = path.join(root, ".build-cache", "ecosystem-mutations");
+  fs.mkdirSync(dependencyRoot, { recursive: true });
   const dir = fs.mkdtempSync(path.join(dependencyRoot, `eco-${id}-`));
   fs.mkdirSync(path.join(dir, "src"));
   fs.writeFileSync(path.join(dir, "src", "ecosystem.cjs"), source);
