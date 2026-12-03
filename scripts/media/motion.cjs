@@ -29,9 +29,9 @@ const definitions = {
     ]},
   mention:{title:"Bring the right agent into chat",category:"Agent mentions",intro:"Type @ to find a teammate, then write the request in the composer.",height:280,
     states:[
-      {file:"mention-0",crop:[1348,1388,40,1110,1268,265],caption:"01 / Start in the room’s composer",duration:2.5},
-      {file:"mention-1",crop:[1348,1388,40,1110,1268,265],caption:"02 / Find Scout with @Sc",duration:3.1},
-      {file:"mention-2",crop:[1348,1388,40,1110,1268,265],caption:"03 / Write the request. Nothing is sent in this demo.",duration:3.3}
+      {file:"mention-0",crop:[1348,1388,40,950,1268,425],caption:"01 / Start in the room’s composer",duration:2.5},
+      {file:"mention-1",crop:[1348,1388,40,950,1268,425],caption:"02 / Find Scout with @Sc",duration:3.1},
+      {file:"mention-2",crop:[1348,1388,40,950,1268,425],caption:"03 / Write the request. Nothing is sent in this demo.",duration:3.3}
     ]}
 };
 function photo(state) {
