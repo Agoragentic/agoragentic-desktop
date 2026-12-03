@@ -17,6 +17,7 @@ function createResourceTelemetry({
   vulkanBinary,
   totalmem = os.totalmem,
   freemem = os.freemem,
+  availableMemory = typeof process.availableMemory === "function" ? () => process.availableMemory() : null,
   hardwareReader = inspectHardware,
   now = () => Date.now(),
   gpuRefreshMs = DEFAULT_GPU_REFRESH_MS,
@@ -57,8 +58,19 @@ function createResourceTelemetry({
 
   async function readSnapshot() {
     const capturedAt = now();
-    const ramMiB = Math.floor(Number(totalmem()) / 1048576);
-    const availableRamMiB = Math.floor(Number(freemem()) / 1048576);
+    const totalBytes = Number(totalmem());
+    const totalValid = Number.isFinite(totalBytes) && totalBytes >= 0;
+    const freeBytes = Number(freemem());
+    let availableBytes = freeBytes;
+    if (platform === "darwin" && typeof availableMemory === "function" && totalValid) {
+      try {
+        const candidate = availableMemory();
+        if (typeof candidate === "number" && Number.isFinite(candidate) && candidate >= 0 && candidate <= totalBytes) availableBytes = candidate;
+      } catch {}
+    }
+    const availableValid = Number.isFinite(availableBytes) && availableBytes >= 0 && (!totalValid || availableBytes <= totalBytes);
+    const ramMiB = totalValid ? Math.floor(totalBytes / 1048576) : null;
+    const availableRamMiB = availableValid ? Math.floor(availableBytes / 1048576) : null;
     const sample = {
       capturedAt,
       ramCapturedAt: capturedAt,

@@ -2,6 +2,7 @@
 const test = require("node:test");
 const assert = require("node:assert/strict");
 const { createResourcePlanCoordinator, ResourceWaitError, requirement } = require("../src/resource-plan.cjs");
+const { createResourceTelemetry } = require("../src/resource-telemetry.cjs");
 
 const gpu = (clock, free = 7000, name = "NVIDIA") => ({
   capturedAt: clock, ramCapturedAt: clock, gpuCapturedAt: clock,
@@ -25,6 +26,18 @@ test("CPU plans require fresh RAM but do not require GPU evidence", async () => 
   assert.equal((await lease.recheck()).ok, true);
   lease.release(); clock += 16000;
   await assert.rejects(() => c.acquire(c.makePlan({ backend: "cpu", modelKey: "old", ramMiB: 12000, reserveMiB: 0 }), { kind: "foreground" }), /fresh RAM/);
+});
+
+test("Darwin available-memory telemetry admits a starter and still rejects genuine low headroom", async () => {
+  const total = 16 * 1048576 * 1024;
+  let available = 7 * 1048576 * 1024;
+  const telemetry = createResourceTelemetry({ platform: "darwin", totalmem: () => total, freemem: () => 200 * 1048576, availableMemory: () => available, now: () => 1000 });
+  const c = createResourcePlanCoordinator({ now: () => 1000, readSnapshot: () => telemetry.readSnapshot() });
+  const starter = c.makePlan({ backend: "cpu", modelKey: "starter", ramMiB: 1200, reserveMiB: 1024 });
+  const lease = await c.acquire(starter, { kind: "foreground" });
+  lease.release();
+  available = 200 * 1048576;
+  await assert.rejects(() => c.acquire(starter, { kind: "foreground" }), /RAM headroom|resource pressure/);
 });
 
 test("GPU plans reject stale or wrong-device evidence and accept only the selected device", async () => {

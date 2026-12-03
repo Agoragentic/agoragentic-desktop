@@ -179,7 +179,7 @@ jobs:
           tests/updater.test.cjs tests/updates-from-releases.test.cjs tests/usage-reporting.test.cjs
           tests/wallet-connect.test.cjs tests/wallet-funding.test.cjs tests/x402-pay.test.cjs tests/x402-budget.test.cjs
           tests/ecosystem.test.cjs tests/ecosystem-mutation.test.cjs tests/component-manifest.test.cjs
-          tests/mac-minimum-os.test.cjs tests/setup-managed-resources.test.cjs
+          tests/mac-minimum-os.test.cjs tests/setup-managed-resources.test.cjs tests/resource-telemetry.test.cjs tests/resource-plan.test.cjs
       - name: Native wallet pairing, funding, encryption and restart fixture
         run: |
           export AG_FUNDING_SMOKE_DIR="$PWD/.smoke-wallet-funding"
