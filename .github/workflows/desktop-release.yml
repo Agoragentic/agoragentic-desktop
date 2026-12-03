@@ -159,6 +159,7 @@ jobs:
           tests/updater.test.cjs tests/updates-from-releases.test.cjs tests/usage-reporting.test.cjs
           tests/wallet-connect.test.cjs tests/wallet-funding.test.cjs tests/x402-pay.test.cjs tests/x402-budget.test.cjs
           tests/ecosystem.test.cjs tests/ecosystem-mutation.test.cjs tests/component-manifest.test.cjs
+          tests/mac-minimum-os.test.cjs
       - name: Native wallet pairing, funding, encryption and restart fixture
         run: |
           export AG_FUNDING_SMOKE_DIR="$PWD/.smoke-wallet-funding"
@@ -184,7 +185,20 @@ jobs:
           else
             unset CSC_LINK CSC_KEY_PASSWORD
           fi
-          bash scripts/package-mac.sh arm64
+          MAC_PACKAGE_LOG="$RUNNER_TEMP/agoragentic-mac-package.log"
+          set +e
+          bash scripts/package-mac.sh arm64 2>&1 | tee "$MAC_PACKAGE_LOG"
+          package_status=${PIPESTATUS[0]}
+          set -e
+          exit "$package_status"
+      - name: Retain Mac packaging diagnostic
+        if: ${{ always() && needs.prepare.outputs.channel != 'stable' }}
+        uses: actions/upload-artifact@v4
+        with:
+          name: mac-packaging-log
+          path: ${{ runner.temp }}/agoragentic-mac-package.log
+          if-no-files-found: warn
+          retention-days: 7
       - name: Retain native Mac model evidence
         if: always()
         uses: actions/upload-artifact@v4
