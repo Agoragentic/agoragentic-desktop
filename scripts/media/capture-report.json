@@ -78,5 +78,8 @@
     "Interactive estimate changed from 70 to 85 minutes.",
     "Provider choices captured without saving settings or performing sign-in. Read-only detection reports the existing machine's Codex sign-in and installed Claude CLI; no account identity or credentials are captured."
   ],
-  "version": "0.19.10"
+  "version": "0.19.10",
+  "packagedPreview": true,
+  "packagedExecutable": "D:/Agoragentic/worktrees/desktop-resource-vision/.build-cache/packages/d704b7b551744a1aaaafc1bd5e9fdfd5/output/win-unpacked/Agoragentic Desktop.exe",
+  "asarSha256": "d21a7109d4d99ef7c7dbc2a1c2437f521c72165603a3f58ccafaff57c9362665"
 }

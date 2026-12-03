@@ -16,7 +16,7 @@
 
 *The same room in Desktop’s light appearance. Choose **Settings → Desktop → Appearance** to use Light, Dark or Match system. The conversation shown here uses fictional release data.*
 
-*Media preview note: these refreshed images were captured from the installed Windows 0.19.10 preview. At capture time the public download remained 0.19.9, so this media does not claim that 0.19.10 has shipped.*
+*Media preview note: these refreshed images were captured from the verified unpacked Windows 0.19.10 package preview. At capture time the public download remained 0.19.9, so this media does not claim that 0.19.10 has shipped.*
 
 ## Run your first agent locally
 
