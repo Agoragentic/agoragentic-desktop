@@ -4,7 +4,7 @@
 
 mac_minimum_os_for_binary() {
   local binary="$1" dump status diagnostic
-  if dump="$(otool -l "$binary" 2>&1)"; then
+  if dump="$(otool -m -l "$binary" 2>&1)"; then
     :
   else
     status=$?

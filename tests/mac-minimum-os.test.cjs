@@ -11,9 +11,9 @@ const bash = process.platform === "win32"
   ? (process.env.AG_GIT_BASH || "C:/Program Files/Git/bin/bash.exe")
   : "/bin/bash";
 
-function fixture(fakeOtool) {
+function fixture(fakeOtool, binaryName = "sample.bin") {
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), "ag-mac-minos-"));
-  const bin = path.join(dir, "sample.bin");
+  const bin = path.join(dir, binaryName);
   const tools = path.join(dir, "bin");
   fs.mkdirSync(tools);
   fs.writeFileSync(bin, "synthetic Mach-O\n");
@@ -27,6 +27,16 @@ test("reads minos while consuming long otool output", () => {
   try {
     const result = execFileSync(bash, [helper, f.bin], { cwd: repo, encoding: "utf8", env: { ...process.env, PATH: `${f.tools}${path.delimiter}${process.env.PATH}` } });
     assert.equal(result.trim(), "12.3");
+  } finally {
+    fs.rmSync(f.dir, { recursive: true, force: true });
+  }
+});
+
+test("passes -m before -l for a parenthesized Electron helper path", () => {
+  const f = fixture("test \"$1\" = -m && test \"$2\" = -l || exit 12; printf '%s\\n' 'cmd LC_BUILD_VERSION' 'minos 13.0 sdk 14.0'", "Electron Helper (Renderer)");
+  try {
+    const result = execFileSync(bash, [helper, f.bin], { cwd: repo, encoding: "utf8", env: { ...process.env, PATH: `${f.tools}${path.delimiter}${process.env.PATH}` } });
+    assert.equal(result.trim(), "13.0");
   } finally {
     fs.rmSync(f.dir, { recursive: true, force: true });
   }

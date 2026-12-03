@@ -24,7 +24,7 @@ const MACHO=new Set(["feedfacf","cffaedfe","cafebabe","bebafeca"]);
 const MOVED_FONT_LICENSES=new Set(["inter-OFL.txt","jetbrainsmono-OFL.txt","spacegrotesk-OFL.txt"]);
 function isMachO(bytes){return MACHO.has(bytes.subarray(0,4).toString("hex"));}
 function machOSegments(file){
-  const text=child.execFileSync("/usr/bin/otool",["-l",file],{encoding:"utf8"});
+  const text=child.execFileSync("/usr/bin/otool",["-m","-l",file],{encoding:"utf8"});
   const segments=[];let segment=null;
   for(const line of text.split(/\r?\n/)){
     const trimmed=line.trim();
