@@ -151,8 +151,11 @@ jobs:
       - run: npm ci
       - name: Preflight Electron Mach-O minimum OS
         run: |
+          node -e 'require("electron")'
+          ELECTRON_BIN="$(node -p 'require("electron")')"
+          test -f "$ELECTRON_BIN" || { echo "Resolved Electron executable is missing: $ELECTRON_BIN" >&2; exit 1; }
           bash scripts/mac-minimum-os.sh \
-            "node_modules/electron/dist/Electron.app/Contents/Frameworks/Electron Helper (Renderer).app/Contents/MacOS/Electron Helper (Renderer)" >/dev/null
+            "$ELECTRON_BIN" >/dev/null
       - name: Test Mac models, scheduling, privacy and updates
         run: >-
           node --test tests/mac-platform.test.cjs tests/model-library.test.cjs
