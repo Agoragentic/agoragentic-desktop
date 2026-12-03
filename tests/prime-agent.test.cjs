@@ -1,7 +1,15 @@
 "use strict";
 const test = require("node:test");
 const assert = require("node:assert/strict");
-const { createPrimeAgent } = require("../src/prime-agent.cjs");
+const { createPrimeAgent, validateImageMessages } = require("../src/prime-agent.cjs");
+
+test("Prime image envelope accepts bounded base64 vision parts only", () => {
+  const data = Buffer.from("tiny-png-fixture").toString("base64");
+  assert.deepEqual(validateImageMessages([{ role: "user", content: [{ type: "text", text: "Read this" }, { type: "image", mimeType: "image/png", data }] }]), { hasImage: true, count: 1, totalBytes: 16 });
+  assert.throws(() => validateImageMessages([{ role: "user", content: [{ type: "image", mimeType: "image/png", data: "https://example.com/a.png" }] }]), /base64/);
+  assert.throws(() => validateImageMessages([{ role: "user", content: [{ type: "image", mimeType: "image/gif", data }] }]), /base64/);
+  assert.throws(() => validateImageMessages([{ role: "user", content: [{ type: "image", mimeType: "image/png", data: "AAAA" }, { type: "image", mimeType: "image/png", data: "AAAA" }, { type: "image", mimeType: "image/png", data: "AAAA" }, { type: "image", mimeType: "image/png", data: "AAAA" }, { type: "image", mimeType: "image/png", data: "AAAA" }] }]), /limit/);
+});
 
 test("Prime Agent wrapper rejects non-loopback endpoints before spawning", async () => {
   let called = false;

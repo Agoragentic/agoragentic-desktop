@@ -422,7 +422,7 @@ function createRoomPlans({
         note(p, "step-running", s.agentName + " started a local step.", s);
       });
     try {
-      const model = await runner(signal);
+      const model = await runner(signal, { background: true });
       signal.throwIfAborted();
       const prior = plan.steps
         .slice(

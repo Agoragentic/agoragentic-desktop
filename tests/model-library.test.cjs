@@ -54,7 +54,7 @@ const spec = {
   bytes: blob.length,
   sizeMiB: blob.length / 1048576,
 };
-async function fixture(t, fetchImpl = async () => new Response(blob)) {
+async function fixture(t, fetchImpl = async () => new Response(blob), catalog = [spec]) {
   const dir = await fs.mkdtemp(path.join(parent, ".smoke-model-"));
   t.after(() => fs.rm(dir, { recursive: true, force: true }));
   let state = {},
@@ -62,7 +62,7 @@ async function fixture(t, fetchImpl = async () => new Response(blob)) {
     connections = [];
   const options = {
     defaultDirectory: dir,
-    catalog: [spec],
+    catalog,
     getState: () => structuredClone(state),
     updateState: (f) => {
       const n = structuredClone(state);
@@ -96,6 +96,28 @@ async function fixture(t, fetchImpl = async () => new Response(blob)) {
     options,
   };
 }
+const projectorBlob = Buffer.from("MMProj fixture data"),
+  pairSpec = {
+    id: "vision-fixture", label: "Vision fixture", repo: "test/vision", revision,
+    file: "model.gguf", sha256: sha, bytes: blob.length,
+    projector: { file: "mmproj-model.gguf", sha256: crypto.createHash("sha256").update(projectorBlob).digest("hex"), bytes: projectorBlob.length },
+  };
+test("vision pair downloads and verifies both artifacts atomically and passes projector planning fields", async (t) => {
+  let calls = 0;
+  const f = await fixture(t, async (url) => { calls++; return new Response(String(url).includes("mmproj") ? projectorBlob : blob); }, [pairSpec]);
+  const first = await f.lib("download", { id: pairSpec.id });
+  assert.equal(first.verified, true); assert.equal(first.reused, false); assert.equal(calls, 2);
+  const saved = f.state().modelLibrary.models[pairSpec.id];
+  assert.ok(saved.projectorPath); assert.equal((await f.lib("download", { id: pairSpec.id })).reused, true); assert.equal(calls, 2);
+  await f.lib("select", { id: pairSpec.id });
+  const plan = await f.lib.plan({ id: pairSpec.id, preferCpu: true, vision: true });
+  assert.equal(plan.vision, true); assert.equal(plan.projectorPath, saved.projectorPath); assert.equal(plan.sizeMiB, (blob.length + projectorBlob.length) / 1048576);
+  await f.lib.connect({ id: pairSpec.id, vision: true });
+  assert.equal(f.connections.at(-1).projectorPath, saved.projectorPath); assert.equal(f.connections.at(-1).vision, true);
+  const textOnly = await f.lib.plan({ id: pairSpec.id, preferCpu:true });
+  assert.equal(textOnly.projectorPath, undefined);
+  assert.equal(textOnly.sizeMiB, blob.length / 1048576);
+});
 test("GPU recommendation budgets available discrete VRAM, CPU RAM and target storage", () => {
   assert.ok(
     CATALOG.every(

@@ -22,6 +22,7 @@ set -euo pipefail
 [ "$(uname -s)" = "Darwin" ] || { echo "Build the macOS app on a Mac (see docs/MAC.md)." >&2; exit 1; }
 ROOT="$(cd "$(dirname "$0")/.." && pwd)"
 cd "$ROOT"
+source "$ROOT/scripts/mac-minimum-os.sh"
 ARCHES=("${@:-arm64}")
 read -r -a ARCHES <<< "${ARCHES[*]}"
 for a in "${ARCHES[@]}"; do [[ "$a" == arm64 || "$a" == x64 ]] || { echo "Unknown architecture $a (use arm64 or x64)." >&2; exit 1; }; done
@@ -186,7 +187,7 @@ for ARCH in "${ARCHES[@]}"; do
   MIN_OS="$(node -e 'const fs=require("fs"), p=process.argv[1]; console.log(JSON.parse(fs.readFileSync(p)).build.mac.minimumSystemVersion)' "$STAGE/package.json")"
   while IFS= read -r -d '' bin; do
     file -b "$bin" | grep -q 'Mach-O' || continue
-    v="$(otool -l "$bin" 2>/dev/null | awk '/LC_BUILD_VERSION/{b=1} b && /minos/{print $2; exit}')"
+    v="$(mac_minimum_os_for_binary "$bin")"
     [ -n "$v" ] || continue
     higher="$(node -e 'const [a,b]=process.argv.slice(1), p=s=>s.split(".").map(Number); const x=p(a), y=p(b); console.log((y[0]||0)>(x[0]||0)||((y[0]||0)===(x[0]||0)&&(y[1]||0)>(x[1]||0))||((y[0]||0)===(x[0]||0)&&(y[1]||0)===(x[1]||0)&&(y[2]||0)>(x[2]||0))?b:a)' "$MIN_OS" "$v")"
     [ "$higher" = "$MIN_OS" ] || { echo "$(basename "$bin") needs macOS $v."; MIN_OS="$higher"; }
@@ -224,6 +225,7 @@ for ARCH in "${ARCHES[@]}"; do
     node scripts/smoke-usage-reporting.cjs "$APP/Contents/MacOS/$PRODUCT" || { echo "The verified app failed its usage consent and restart test." >&2; exit 1; }
     node scripts/smoke-local-setup.cjs "$APP/Contents/MacOS/$PRODUCT" || { echo "The verified app failed local model inference and restart checks." >&2; exit 1; }
     node scripts/smoke-model-discovery.cjs "$APP/Contents/MacOS/$PRODUCT" || { echo "The verified app failed responsive model discovery checks." >&2; exit 1; }
+    node scripts/smoke-wallet-installed.cjs "$APP/Contents/MacOS/$PRODUCT" || { echo "The verified app failed wallet onboarding and restart checks." >&2; exit 1; }
   fi
 
   # 6. dmg and .app.tar.gz from the verified app. With your Developer ID electron-builder signs with the hardened

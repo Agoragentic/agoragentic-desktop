@@ -1,0 +1,60 @@
+"use strict";
+// Actual application/main/preload qualification. The companion funding smoke
+// qualifies pairing with a synthetic peer; this test never contacts a wallet.
+const fs = require("node:fs"), path = require("node:path"), assert = require("node:assert/strict");
+const { _electron } = require("playwright-core");
+const root = path.resolve(__dirname, "..");
+const out = process.env.AG_INSTALLED_WALLET_SMOKE_DIR || fs.mkdtempSync(path.join(root, ".smoke-wallet-installed-"));
+if (!path.isAbsolute(out)) throw Error("An absolute isolated evidence directory is required.");
+fs.mkdirSync(out, { recursive: true });
+const executablePath = process.argv[2] ? path.resolve(process.argv[2]) : require("electron");
+let desktop;
+async function launch() {
+  desktop = await _electron.launch({ executablePath, args: process.argv[2] ? [] : [root], timeout: 45000,
+    env: { ...process.env, ELECTRON_RUN_AS_NODE: undefined, AGORAGENTIC_DESKTOP_DATA: path.join(out, "profile") } });
+  const page = await desktop.firstWindow();
+  page.setDefaultTimeout(20000);
+  const settings = await page.evaluate(() => window.workspace.settings("get"));
+  if (!settings.setupComplete) {
+    await page.getByRole("button", { name: "Set up a local model", exact: true }).click();
+    await page.getByRole("button", { name: "Open workspace without setup", exact: true }).click();
+  }
+  await page.getByRole("button", { name: "Settings", exact: true }).click();
+  await page.getByRole("button", { name: "Wallet & agent funding", exact: true }).click();
+  await page.getByRole("button", { name: "Connect wallet", exact: true }).waitFor();
+  return page;
+}
+(async () => {
+  const errors = [];
+  let page = await launch(); page.on("pageerror", e => errors.push(e.message));
+  const first = await page.evaluate(() => window.workspace.walletFunding("snapshot"));
+  assert.equal(first.wallet.connected, false);
+  assert.equal(first.wallet.usingDefaultProjectId, true);
+  assert.ok(first.wallet.hasProjectId);
+  // Exercise the actual main/preload route and durable configuration without
+  // opening a relay session or granting an agent spending authority.
+  await page.locator("summary").filter({ hasText: "Advanced: use another WalletConnect project" }).click();
+  await page.getByLabel("WalletConnect project ID override", { exact: true }).fill("0123456789abcdef0123456789abcdef");
+  await page.getByRole("button", { name: "Save override", exact: true }).click();
+  await page.getByText(/Project ID override saved/).waitFor();
+  await desktop.close(); desktop = null;
+  page = await launch(); page.on("pageerror", e => errors.push(e.message));
+  const restored = await page.evaluate(() => window.workspace.walletFunding("snapshot"));
+  assert.equal(restored.wallet.usingDefaultProjectId, false);
+  assert.equal(restored.wallet.connected, false);
+  await page.locator("summary").filter({ hasText: "Advanced: use another WalletConnect project" }).click();
+  await page.getByRole("button", { name: "Use Agoragentic default", exact: true }).click();
+  await page.getByText(/Ready to connect. Desktop includes/).waitFor();
+  assert.equal((await page.evaluate(() => window.workspace.walletFunding("snapshot"))).wallet.usingDefaultProjectId, true);
+  await page.screenshot({ path: path.join(out, "wallet-onboarding.png") });
+  assert.deepEqual(errors, []);
+  const runtime = await desktop.evaluate(({ app, safeStorage }) => ({ version: app.getVersion(), packaged: app.isPackaged, encryptionAvailable: safeStorage.isEncryptionAvailable() }));
+  assert.equal(runtime.encryptionAvailable, true);
+  if (process.argv[2]) assert.equal(runtime.packaged, true);
+  fs.writeFileSync(path.join(out, "receipt.json"), JSON.stringify({ schema: "agoragentic.wallet-installed-smoke.v1", status: "passed", platform: process.platform, ...runtime,
+    checks: ["actual-main-preload", "default-project", "settings-ui", "override-restart", "reset-default", "OS-encryption-available"], walletRelay: false, realFunds: false, errors }, null, 2));
+  console.log("Installed wallet onboarding passed: " + out);
+})().catch(async e => {
+  console.error(e.stack || e.message); process.exitCode = 1;
+  try { const page = await desktop.firstWindow(); fs.writeFileSync(path.join(out, "failure.txt"), await page.locator("body").innerText()); } catch {}
+}).finally(async () => { await desktop?.close().catch(() => {}); });

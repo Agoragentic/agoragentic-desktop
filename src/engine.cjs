@@ -18,7 +18,7 @@ function freePort() {
   });
 }
 
-function createEngine(resources, { platform = process.platform, arch = process.arch, spawnImpl = spawn, fetchImpl = fetch } = {}) {
+function createEngine(resources, { platform = process.platform, arch = process.arch, spawnImpl = spawn, fetchImpl = fetch, activeCount = () => 0 } = {}) {
   let pending,
     child,
     closing = false;
@@ -34,6 +34,9 @@ function createEngine(resources, { platform = process.platform, arch = process.a
     const model = selection.modelPath
       ? path.resolve(selection.modelPath)
       : path.join(resources, "starter.gguf");
+    const projector = selection.vision ? path.resolve(String(selection.projectorPath || "")) : null;
+    if (selection.projectorPath && !selection.vision) throw new Error("A vision projector requires a vision model selection.");
+    if (selection.vision && (!selection.projectorPath || !fs.existsSync(projector) || !fs.statSync(projector).isFile())) throw new Error("The selected vision projector is unavailable.");
     const alias = String(
       selection.modelId ||
         (selection.modelPath
@@ -65,6 +68,7 @@ function createEngine(resources, { platform = process.platform, arch = process.a
       "4",
       "--no-webui",
     ];
+    if (projector) args.push("--mmproj", projector);
     args.push(...command.args);
     const proc = spawnImpl(binary, args, {
       cwd: path.dirname(binary),
@@ -119,6 +123,7 @@ function createEngine(resources, { platform = process.platform, arch = process.a
               model: alias,
               backend,
               device: selection.device || null,
+              ...(projector ? { vision: true, projectorPath: projector } : {}),
               offload,
               loadMs: Date.now() - began,
               token,
@@ -189,11 +194,12 @@ function createEngine(resources, { platform = process.platform, arch = process.a
       const expectedConnected = connected;
       const result = queue.then(async () => {
         if (expectedGeneration !== generation || child !== expectedChild || connected !== expectedConnected || !connected) return false;
+        if (activeCount() !== 0) return false;
         // If the server cannot report slot state, defer to the next sweep.
         if (await requestActive(connected) !== false) return false;
         // The request above yields to inference and reconnects. Re-check all
         // ownership and freshness guards before killing the child.
-        if (expectedGeneration !== generation || child !== expectedChild || connected !== expectedConnected || !connected || Date.now() - lastUsed < ms) return false;
+        if (activeCount() !== 0 || expectedGeneration !== generation || child !== expectedChild || connected !== expectedConnected || !connected || Date.now() - lastUsed < ms) return false;
         activeKey = undefined; pending = undefined; connected = undefined;
         generation++;
         await unloadChild();
@@ -203,7 +209,11 @@ function createEngine(resources, { platform = process.platform, arch = process.a
       return result;
     },
     unload() {
-      const result = queue.then(unloadChild);
+      const result = queue.then(async () => {
+        if (activeCount() !== 0) throw new Error("A local turn is still using the inference engine.");
+        if (await requestActive(connected) !== false) throw new Error("The inference engine activity is unknown or still processing a request.");
+        return unloadChild();
+      });
       queue = result.catch(() => {});
       return result;
     },
@@ -217,10 +227,12 @@ function createEngine(resources, { platform = process.platform, arch = process.a
         selection.modelId || "",
         selection.backend || "cpu",
         selection.device || "",
+        selection.vision ? path.resolve(String(selection.projectorPath || "")) : "",
       ]);
       const next = queue.then(async () => {
         if (closing) throw new Error("Workspace is closing.");
         if (activeKey === key && pending && child) return pending;
+        if (activeCount() !== 0) throw new Error("A local turn is still using the inference engine.");
         await unloadChild();
         activeKey = key;
         connected = undefined;

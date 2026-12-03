@@ -248,7 +248,7 @@ function createMcpConnectors({ getState, updateState, encrypt = async (v) => v, 
     let status = "denied", output = "", error = null;
     if (approve) {
       try {
-        if (Object.hasOwn(builtins, p.serverId)) output = String(await builtins[p.serverId](p.tool, p.args));
+        if (Object.hasOwn(builtins, p.serverId)) output = String(await builtins[p.serverId](p.tool, p.args, { agentId: p.agentId, agentName: p.agentName, conversationId: p.conversationId }));
         else { const server = find(p.serverId); const t = (server.tools || []).find((x) => x.name === p.tool); if (!t || t.policy === "off") throw Error("That tool is turned off.");
           output = await execute(server, t, p.args); }
         status = "completed"; }

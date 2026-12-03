@@ -156,6 +156,13 @@ function scheduleBlinks(m, now) {
 // Springs run in fixed 60 Hz steps so the motion feels the same on any refresh rate.
 function tick(now) {
   raf = 0;
+  // A preference can change while hover/work frames are already scheduled.
+  // Stop that loop immediately instead of waiting for another pointer event.
+  if (document.hidden || reduce()) {
+    for (const m of active) { drawStill(m); m.last = 0; }
+    active.clear();
+    return;
+  }
   for (const m of [...active]) {
     if (!m.canvas.isConnected) { active.delete(m); continue; }
     if (!m.last) { m.last = now; m.amp = amplitude(m); }
@@ -316,6 +323,9 @@ function observer() {
   return io;
 }
 if (typeof document !== "undefined") {
+  document.addEventListener("visibilitychange", () => {
+    if (!document.hidden && !reduce()) for (const m of visible) if (m.working) wake(m);
+  });
   setInterval(() => {
     if (document.hidden || reduce()) return;
     const now = performance.now();

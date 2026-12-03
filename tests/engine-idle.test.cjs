@@ -47,6 +47,40 @@ test("engine retains offload evidence from either native output stream across lo
   }
 });
 
+test("vision engine launch includes a verified projector and keys connections by it", async (t) => {
+  const root = fixture();
+  const projector = path.join(root, "mmproj.gguf");
+  fs.writeFileSync(projector, "projector");
+  t.after(() => fs.rmSync(root, { recursive: true, force: true }));
+  let child, launches = [];
+  const spawnImpl = (_file, args) => {
+    launches.push(args);
+    child = new EventEmitter(); child.stdout = new EventEmitter(); child.stderr = new EventEmitter(); child.exitCode = null; child.signalCode = null;
+    child.kill = () => { child.exitCode = 0; child.emit("exit", 0, "SIGTERM"); };
+    return child;
+  };
+  const fetchImpl = async (url) => url.endsWith("/v1/models") ? { ok: true, json: async () => ({ data: [{ id: "vision" }] }) } : { ok: false, json: async () => ({}) };
+  const engine = createEngine(root, { platform: "linux", spawnImpl, fetchImpl });
+  const config = await engine.connect({ modelPath: path.join(root, "starter.gguf"), modelId: "vision", vision: true, projectorPath: projector });
+  assert.equal(launches[0].includes("--mmproj"), true);
+  assert.equal(launches[0][launches[0].indexOf("--mmproj") + 1], projector);
+  assert.equal(config.vision, true);
+  assert.equal(config.projectorPath, projector);
+  await assert.rejects(engine.connect({ modelPath: path.join(root, "starter.gguf"), modelId: "bad", vision: true, projectorPath: path.join(root, "missing.mmproj") }), /projector/);
+  engine.stop();
+});
+
+test("public engine switching and unload refuse an active local turn", async (t) => {
+  const root = fixture(); t.after(() => fs.rmSync(root, { recursive: true, force: true }));
+  let activeCount = 1, child;
+  const spawnImpl = () => { child = new EventEmitter(); child.stdout = new EventEmitter(); child.stderr = new EventEmitter(); child.exitCode = null; child.signalCode = null; child.kill = () => { child.exitCode = 0; child.emit("exit", 0, "SIGTERM"); }; return child; };
+  const engine = createEngine(root, { platform: "linux", activeCount: () => activeCount, spawnImpl, fetchImpl: async (url) => url.endsWith("/v1/models") ? { ok: true, json: async () => ({ data: [{ id: "agoragentic-starter" }] }) } : { ok: false, json: async () => ({}) } });
+  activeCount = 0; await engine.connect(); activeCount = 1;
+  await assert.rejects(engine.connect({ modelPath: path.join(root, "starter.gguf"), modelId: "other" }), /still using/);
+  await assert.rejects(engine.unload(), /still using/);
+  activeCount = 0; engine.stop();
+});
+
 test("idle unload defers while llama reports an active slot, then unloads after it clears", async (t) => {
   const root = fixture();
   t.after(() => fs.rmSync(root, { recursive: true, force: true }));
@@ -100,6 +134,20 @@ test("idle unload fails closed for empty or unknown slot responses", async (t) =
   }
 });
 
+test("public unload fails closed when slot activity is unknown", async (t) => {
+  const root = fixture();
+  t.after(() => fs.rmSync(root, { recursive: true, force: true }));
+  let child;
+  const spawnImpl = () => { child = new EventEmitter(); child.stderr = new EventEmitter(); child.exitCode = null; child.signalCode = null; child.kill = () => { child.exitCode = 0; child.emit("exit", 0, "SIGTERM"); }; return child; };
+  const engine = createEngine(root, { platform: "linux", spawnImpl, fetchImpl: async (url) => {
+    if (url.endsWith("/v1/models")) return { ok: true, json: async () => ({ data: [{ id: "agoragentic-starter" }] }) };
+    return { ok: true, json: async () => ({ state: "mystery" }) };
+  } });
+  await engine.connect();
+  await assert.rejects(() => engine.unload(), /unknown|processing/);
+  assert.equal(child.exitCode, null);
+});
+
 test("idle unload rechecks a touch that arrives while slot inspection is pending", async (t) => {
   const root = fixture();
   t.after(() => fs.rmSync(root, { recursive: true, force: true }));
@@ -122,6 +170,27 @@ test("idle unload rechecks a touch that arrives while slot inspection is pending
   engine.touch();
   // The computer can resume long after the status response was requested.
   now += 60001;
+  releaseSlots();
+  assert.equal(await unloading, false);
+  assert.equal(child.exitCode, null);
+});
+
+test("engine unload rechecks the authoritative foreground lease after slot inspection", async (t) => {
+  const root = fixture();
+  t.after(() => fs.rmSync(root, { recursive: true, force: true }));
+  let child, releaseSlots, activeCount = 0;
+  const slotsReady = new Promise((resolve) => { releaseSlots = resolve; });
+  const spawnImpl = () => { child = new EventEmitter(); child.stderr = new EventEmitter(); child.exitCode = null; child.signalCode = null; child.kill = () => { child.exitCode = 0; child.emit("exit", 0, "SIGTERM"); }; return child; };
+  const engine = createEngine(root, { platform: "linux", activeCount: () => activeCount, spawnImpl, fetchImpl: async (url) => {
+    if (url.endsWith("/v1/models")) return { ok: true, json: async () => ({ data: [{ id: "agoragentic-starter" }] }) };
+    await slotsReady;
+    return { ok: true, json: async () => [{ is_processing: false }] };
+  } });
+  await engine.connect();
+  await new Promise((resolve) => setTimeout(resolve, 5));
+  const unloading = engine.unloadIfIdle(1);
+  await new Promise((resolve) => setImmediate(resolve));
+  activeCount = 1;
   releaseSlots();
   assert.equal(await unloading, false);
   assert.equal(child.exitCode, null);

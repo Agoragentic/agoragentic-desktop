@@ -7,6 +7,7 @@ const path = require("node:path");
 const {finished} = require("node:stream/promises");
 const asar = require("@electron/asar");
 const {verifyPackage, runtimeFiles} = require("../scripts/verify-package.cjs");
+const {generate} = require("../scripts/generate-component-manifest.cjs");
 
 for (const mac of [false, true]) {
   test(`project license survives packaging and tampering is rejected (${mac ? "macOS" : "Windows"})`, async t => {
@@ -30,7 +31,16 @@ for (const mac of [false, true]) {
       write(source,name,value);
       write(input,name,value);
     }
-    for (const base of [source,input]) write(base,"package.json",JSON.stringify({version:"0.0.0"}));
+    for (const base of [source,input]) write(base,"package.json",JSON.stringify({name:"fixture",version:"0.0.0",dependencies:{"@fixture/example":"1.0.0"}}));
+    write(source,"package-lock.json",JSON.stringify({name:"fixture",version:"0.0.0",lockfileVersion:3,packages:{"":{name:"fixture",version:"0.0.0"},"node_modules/@fixture/example":{version:"1.0.0",license:"MIT",integrity:"synthetic"}}}));
+    write(source,"THIRD-PARTY-NOTICES.txt","fixture notices");
+    for(const folder of ["official-memory","risk-fork"])fs.mkdirSync(path.join(source,"src",folder),{recursive:true});
+    for(const base of [source,input]){
+      write(base,"src/upstream-integrations.json",JSON.stringify({repository:"fixture",commit:"fixture",version:"0.0.0",entries:[]}));
+      write(base,"node_modules/@fixture/example/package.json",JSON.stringify({name:"@fixture/example",version:"1.0.0"}));
+    }
+    const manifest=generate(source);
+    for(const base of [source,input])write(base,"src/component-manifest.json",manifest);
     for (const [dir,name] of runtimeFiles(mac)) {
       write(source,`vendor/${dir}/${name}`,"inert fixture");
       write(resources,`${dir}/${name}`,"inert fixture");
@@ -65,5 +75,8 @@ for (const mac of [false, true]) {
     }
     await pack();
     assert.equal(verifyPackage(app,source).version,"0.0.0");
+    write(input,"node_modules/@fixture/example/package.json",JSON.stringify({name:"@fixture/example",version:"2.0.0"}));
+    await pack();
+    assert.throws(()=>verifyPackage(app,source),/Packaged dependency differs/,"valid ASAR with incompatible runtime package must fail");
   });
 }

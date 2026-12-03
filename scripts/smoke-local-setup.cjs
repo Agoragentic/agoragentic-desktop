@@ -40,6 +40,16 @@ async function goChat() {
 (async () => {
   await launch();
   receipt.hardware = await page.evaluate(() => window.workspace.setup("inspect"));
+  receipt.mainProcessMemory = await desktop.evaluate(() => {
+    const os = process.getBuiltinModule("node:os");
+    return {
+      node: process.version,
+      uv: process.versions.uv,
+      totalBytes: os.totalmem(),
+      freeBytes: os.freemem(),
+      availableBytes: typeof process.availableMemory === "function" ? process.availableMemory() : null,
+    };
+  });
   receipt.recommendation = await page.evaluate(() => window.workspace.library("recommend"));
   receipt.library = await page.evaluate(() => window.workspace.library("list"));
   assert.ok(receipt.hardware && Number.isFinite(receipt.hardware.freeDiskGiB), "hardware inspection did not return a bounded result");

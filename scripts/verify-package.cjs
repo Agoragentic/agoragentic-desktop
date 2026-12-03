@@ -24,7 +24,7 @@ const MACHO=new Set(["feedfacf","cffaedfe","cafebabe","bebafeca"]);
 const MOVED_FONT_LICENSES=new Set(["inter-OFL.txt","jetbrainsmono-OFL.txt","spacegrotesk-OFL.txt"]);
 function isMachO(bytes){return MACHO.has(bytes.subarray(0,4).toString("hex"));}
 function machOSegments(file){
-  const text=child.execFileSync("/usr/bin/otool",["-l",file],{encoding:"utf8"});
+  const text=child.execFileSync("/usr/bin/otool",["-m","-l",file],{encoding:"utf8"});
   const segments=[];let segment=null;
   for(const line of text.split(/\r?\n/)){
     const trimmed=line.trim();
@@ -57,6 +57,7 @@ function verifySignedNative(relative,packaged,sourceBytes,source){
 // options.signed: a code-signed macOS app, whose executables were re-signed during packaging, so they can't match
 // the unsigned source byte for byte; they must still be Mach-O programs (codesign --verify checks the signature).
 function verifyPackage(appDir,source,{signed=false}={}) {
+  require("./generate-component-manifest.cjs").verify(source);
   const mac=fs.existsSync(path.join(appDir,"Info.plist")) && fs.existsSync(path.join(appDir,"MacOS"));
   const resources=path.join(appDir,mac?"Resources":"resources");
   const file=path.join(resources,"app.asar");
@@ -101,6 +102,11 @@ function verifyPackage(appDir,source,{signed=false}={}) {
   }
   const expectedVersion=JSON.parse(fs.readFileSync(path.join(source,"package.json"))).version;
   if(JSON.parse(asar.extractFile(file,"package.json")).version!==expectedVersion)throw Error("Wrong packaged version");
+  const components=JSON.parse(asar.extractFile(file,path.join("src","component-manifest.json")));
+  for(const dependency of components.directDependencies){
+    const installed=JSON.parse(asar.extractFile(file,path.join("node_modules",dependency.name,"package.json")));
+    if(installed.version!==dependency.version)throw Error("Packaged dependency differs from locked compatibility version: "+dependency.name);
+  }
   for(const [dir,executable] of runtimeFiles(mac)){
     const packaged=fs.readFileSync(path.join(resources,dir,executable));
       if(mac&&signed&&executable!=="LICENSE"){

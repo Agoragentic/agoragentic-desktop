@@ -144,6 +144,24 @@ test("conversation history survives restart and is sent on the next turn", async
   assert.equal((await chat("get", { id })).messages.length, 4);
 });
 
+test("local chat holds its foreground lease across preparation and releases it after the turn", async (t) => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), "agora-chat-lease-"));
+  t.after(() => fs.rmSync(dir, { recursive: true, force: true }));
+  let held = 0, profileObserved = false, admissionKind;
+  const store = openStore(dir);
+  const engine = { connect: async () => ({ endpoint: "http://127.0.0.1:12800/v1", model: "fixture" }) };
+  const chat = createChat({ ...store, engine,
+    acquireResourceLease: (_kind, kind) => { admissionKind = kind; held++; return () => { held--; }; },
+    getProfile: async () => { profileObserved = held === 1; return ""; },
+    fetchImpl: async () => { assert.equal(held, 1); return Response.json({ choices: [{ message: { content: "reply" } }] }); },
+  });
+  const { id } = await chat("new");
+  await chat("send", { id, text: "A scheduled local turn", scheduled: "schedule-1" });
+  assert.equal(profileObserved, true);
+  assert.equal(held, 0);
+  assert.equal(admissionKind, "background");
+});
+
 test("hosted chat excludes locally injected GitHub Memory Agent briefings", async (t) => {
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), "agora-chat-memory-boundary-"));
   t.after(() => fs.rmSync(dir, { recursive: true, force: true }));

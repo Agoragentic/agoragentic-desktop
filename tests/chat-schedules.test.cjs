@@ -134,3 +134,48 @@ test("the trust check sees the message in progress, but not one a schedule sent"
   state.conversations[0].inFlight.scheduled = true;
   assert.equal((await tc.check({ conversationId: "c", app: "Gmail", tool: "send", args: { to: "sam@example.com" } })).decision, "ask");
 });
+
+test("scheduled chat preserves unknown, failed, and approval-waiting receipt outcomes", async () => {
+  const state = { conversations: [{ id: "c", messages: [] }] };
+  const outcomes = [
+    [{ status: "unknown", name: "write" }, "unconfirmed"],
+    [{ status: "failed", name: "read" }, "failed"],
+    [{ status: "awaiting-approval", name: "send" }, "waiting-approval"],
+  ];
+  for (const [row, expected] of outcomes) {
+    const schedules = createChatSchedules({ getState: () => state, updateState: (f) => f(state), send: async () => ({ messages: [{ toolReceipts: [row] }] }) });
+    const schedule = await schedules.rpc("create", { conversationId: "c", prompt: "check news", kind: "interval", intervalMinutes: 30 });
+    await schedules.rpc("runNow", { id: schedule.id });
+    assert.equal(state.chatSchedules[0].lastRun.result, expected);
+    state.chatSchedules.shift();
+  }
+});
+
+test("receipt uncertainty outranks direct success and pauses recurrence until explicit resume", async () => {
+  let clock = new Date("2026-12-03T12:00:00Z").getTime(), calls = 0;
+  const state = { conversations: [{ id: "c", messages: [] }] };
+  const send = async () => { calls++; return { status: "responded", messages: [{ toolReceipts: [{ status: "unknown", name: "write" }] }] }; };
+  const options = { getState: () => state, updateState: (f) => f(state), now: () => clock, send };
+  const scheduler = createChatSchedules(options);
+  const saved = await scheduler.rpc("create", { conversationId: "c", prompt: "check status", kind: "interval", intervalMinutes: 30 });
+  clock = state.chatSchedules[0].next;
+  assert.equal((await scheduler.tick())[0].result, "unconfirmed");
+  assert.equal(calls, 1); assert.equal(state.chatSchedules[0].enabled, false); assert.match(state.chatSchedules[0].pauseReason, /unconfirmed/);
+  clock += 31 * 60000;
+  assert.deepEqual(await scheduler.tick(), []); assert.equal(calls, 1);
+  const restarted = createChatSchedules(options);
+  assert.deepEqual(await restarted.tick(), []); assert.equal(calls, 1);
+  await restarted.rpc("setEnabled", { id: saved.id, enabled: true });
+  assert.equal(state.chatSchedules[0].pauseReason, undefined);
+  assert.equal((await restarted.rpc("runNow", { id: saved.id })).result, "unconfirmed");
+  assert.equal(calls, 2); assert.equal(state.chatSchedules[0].enabled, false);
+});
+
+test("approval-waiting receipt is paused, not failed", async () => {
+  const state = { conversations: [{ id: "c", messages: [] }] };
+  const scheduler = createChatSchedules({ getState: () => state, updateState: (f) => f(state), send: async () => ({ status: "responded", messages: [{ toolReceipts: [{ status: "awaiting-approval", name: "send" }] }] }) });
+  const saved = await scheduler.rpc("create", { conversationId: "c", prompt: "check status", kind: "interval", intervalMinutes: 30 });
+  const result = await scheduler.rpc("runNow", { id: saved.id });
+  assert.equal(result.result, "waiting-approval"); assert.equal(state.chatSchedules[0].lastRun.result, "waiting-approval");
+  assert.equal(state.chatSchedules[0].enabled, false); assert.equal(state.chatSchedules[0].lastRun.error, undefined);
+});

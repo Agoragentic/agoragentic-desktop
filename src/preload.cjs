@@ -51,6 +51,7 @@ for (const name of [
   "agentBrowser",
   "vault",
   "wallet",
+  "walletFunding",
   "agentOs",
   "payments",
   "commerce",
@@ -108,6 +109,11 @@ api.onModelState = (listener) => {
   const receive = (_event, st) => { if (st && typeof st === "object") listener(st); };
   ipcRenderer.on("desk:model-state", receive);
   return () => ipcRenderer.removeListener("desk:model-state", receive);
+};
+api.onResourceState = (listener) => {
+  const receive = (_event, st) => { if (st && typeof st === "object") listener(st); };
+  ipcRenderer.on("desk:resource-state", receive);
+  return () => ipcRenderer.removeListener("desk:resource-state", receive);
 };
 api.onUpdates = (listener) => {
   const receive = (_event, st) => { if (st && typeof st === "object") listener(st); };

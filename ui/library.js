@@ -28,7 +28,7 @@ export function memoryBudget(hw) {
   return free - Math.max(1600, free * 0.33);
 }
 export function modelSizeMiB(s) {
-  const bytes = Number(s?.bytes || s?.size || (s?.sizeMiB || 0) * 1048576);
+  const bytes = Number(s?.totalBytes || s?.bytes || s?.size || (s?.sizeMiB || 0) * 1048576);
   return bytes / 1048576;
 }
 export function fitFor(s, hw) {
@@ -58,6 +58,7 @@ export async function mountLibrary(root, app, { onFinish } = {}) {
   // Selection state. `model` keeps the old select-like shape so the flows below stay unchanged.
   const model = { value: "", disabled: false };
   const info = el("div", "hardware-summary"),
+    resourceStatus = el("small", "resource-status muted"),
     path = el("code"),
     status = el("p", "status"),
     source = el("small", "source-chip"),
@@ -65,6 +66,13 @@ export async function mountLibrary(root, app, { onFinish } = {}) {
     list = el("div", "model-list"),
     featured = el("div", "model-featured"),
     warn = el("div", "memory-warning");
+  panel.append(resourceStatus);
+  const fallbackLabel = el("label", "row model-resource-choice");
+  const fallback = el("input"); fallback.type = "checkbox"; fallback.checked = true;
+  fallbackLabel.append(fallback, document.createTextNode("Use a smaller local model when other apps need memory"));
+  panel.append(fallbackLabel, el("small", "muted", "Background work waits when memory is tight. Active replies finish first. Image requests keep a vision model; nothing switches to a paid service."));
+  app.settings("get").then(s => { fallback.checked = s.resourceFallback !== false; }).catch(() => {});
+  fallback.onchange = async () => { try { await app.settings("resourceFallback", {enabled:fallback.checked}); } catch(e) { fallback.checked = !fallback.checked; app.notify?.(e.message); } };
   warn.hidden = true;
   status.setAttribute("role", "status");
   list.setAttribute("role", "radiogroup");
@@ -257,7 +265,7 @@ export async function mountLibrary(root, app, { onFinish } = {}) {
       f = fitFor(s, hw);
     source.textContent = s ? [s.repo, s.file, (s.revision || "").slice(0, 10)].filter(Boolean).join(" · ") : "";
     details.textContent = s
-      ? `${s.license || "License: see publisher model card"} · ${gib(s.bytes || s.sizeMiB * 1048576)} · ${f?.ok ? "Fits current memory budget" : "Unavailable: exceeds current memory budget"}`
+      ? `${s.license || "License: see publisher model card"} · ${gib(s.totalBytes || s.bytes || s.sizeMiB * 1048576)} · ${f?.ok ? "Fits current memory budget" : "Unavailable: exceeds current memory budget"}` + (s.projector ? " · Optional vision: includes a verified image projector. Select this model for a room agent, then attach an image." : "")
       : "";
     status.textContent = "";
     pick.textContent = s?.installed ? "Test model" : "Download and test";
@@ -286,7 +294,7 @@ export async function mountLibrary(root, app, { onFinish } = {}) {
     const meta = el(
       "div",
       "model-row-meta",
-      [gib(s.bytes || s.size || s.sizeMiB * 1048576), quantOf(s), engine, s.license].filter(Boolean).join(" · "),
+      [gib(s.totalBytes || s.bytes || s.size || s.sizeMiB * 1048576), quantOf(s), s.projector ? "Text + vision" : engine, s.license].filter(Boolean).join(" · "),
     );
     const fit = el("div", "model-row-fit");
     if (f) {
@@ -410,6 +418,7 @@ export async function mountLibrary(root, app, { onFinish } = {}) {
           ].join(" · "),
         ),
       );
+      resourceStatus.textContent = "Resource monitor: checking fresh main-process headroom…";
       meters.replaceChildren();
       if (dev) meter("GPU memory", dev.memoryMiB, dev.freeMiB, "models run here");
       meter("System memory", hw.ramMiB, hw.availableRamMiB, dev ? "" : "models run here");
@@ -496,4 +505,16 @@ export async function mountLibrary(root, app, { onFinish } = {}) {
     status.textContent = e.message;
     folder.disabled = false;
   }
+  const showResource = (state) => {
+    if (!state || typeof state !== "object") return;
+    const level = String(state.level || "unknown");
+    resourceStatus.textContent = level === "normal"
+      ? "Resource monitor: normal headroom"
+      : level === "unknown"
+        ? "Resource monitor: waiting for fresh main-process headroom"
+        : "Resource monitor: " + level + " headroom · idle local models may be released sooner";
+    resourceStatus.title = String(state.reason || "");
+  };
+  app.settings("resourceState").then(showResource).catch(() => {});
+  app.onResourceState?.(showResource);
 }

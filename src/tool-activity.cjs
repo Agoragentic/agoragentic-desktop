@@ -1,7 +1,7 @@
 "use strict";
 const { randomUUID } = require("node:crypto");
 
-const ACTIVITY_STATUSES = new Set(["started", "completed", "failed", "awaiting-approval", "interrupted"]);
+const ACTIVITY_STATUSES = new Set(["started", "completed", "failed", "unknown", "awaiting-approval", "interrupted"]);
 
 function cleanActivity(event) {
   if (!event || typeof event !== "object" || !ACTIVITY_STATUSES.has(event.status)) return null;

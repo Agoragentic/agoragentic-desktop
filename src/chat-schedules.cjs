@@ -131,29 +131,54 @@ function createChatSchedules({ getState, updateState, send, estimateCost = () =>
   }
   function view(s) { return { ...s, label: describe(s), cost: projected(s, s.conversationId), nextAt: s.next ? iso(s.next) : null }; }
 
+  // The chat adapter may return either a direct status or the persisted
+  // assistant message. Keep tool-level uncertainty visible without treating
+  // an approval wait as a failure or silently retrying an effect.
+  function responseOutcome(response) {
+    const direct = response && typeof response === "object" ? (response.status || response.result) : null;
+    const message = response?.messages?.at?.(-1) || response?.message || response?.assistant;
+    const receipts = response?.toolReceipts || message?.toolReceipts || response?.receipt?.toolReceipts || [];
+    if (Array.isArray(receipts) && receipts.length) {
+      const states = receipts.map((row) => String(row?.status || row?.state || "").toLowerCase());
+      if (states.some((state) => ["unknown", "unconfirmed", "requested"].includes(state))) return "unconfirmed";
+      if (states.some((state) => ["awaiting-approval", "approval_required", "pending_approval", "waiting for approval"].includes(state))) return "waiting-approval";
+      if (states.some((state) => ["failed", "error", "rejected"].includes(state))) return "failed";
+      return "responded";
+    }
+    return ["verified", "responded", "unverified", "failed", "unconfirmed", "waiting-approval"].includes(direct) ? direct : "responded";
+  }
+
   async function runOne(id, { manual = false } = {}) {
     const s = read().find((x) => x.id === id);
     if (!s) throw Error("That schedule is gone.");
     if (runningJobs.has(id)) return { result: "busy", error: "A run is already in progress." };
     runningJobs.add(id);
-    const started = iso();
+    const resuming = s.lastRun?.result === "waiting-memory" && s.lastRun?.resourceWait?.phase === "before-inference";
+    const started = resuming ? s.lastRun.at : iso();
+    const runId = resuming && s.lastRun.runId ? s.lastRun.runId : randomUUID();
     let result = "responded", error = null;
     try {
-    updateState((st) => { const x = (st.chatSchedules || []).find((y) => y.id === id); if (x) x.lastRun = { at: started, result: "running", manual }; });
+    updateState((st) => { const x = (st.chatSchedules || []).find((y) => y.id === id); if (x) x.lastRun = { at: started, result: "running", manual, runId }; });
     try {
-      const response = await send(s.conversationId, s.prompt, s.id);
-      const status = response && typeof response === "object" ? (response.status || response.result) : null;
-      result = ["verified", "responded", "unverified"].includes(status) ? status : "responded";
+      const response = await send(s.conversationId, s.prompt, s.id, { runId });
+      result = responseOutcome(response);
     }
     catch (e) {
+      if (e?.code === "DESKTOP_RESOURCE_RESTART" && read().find(x => x.id === id)?.lastRun?.result === "waiting-memory")
+        return { result: "waiting-memory", runId };
       result = "failed"; error = clean(e?.message || e, 240);
       updateState((st) => { const c = (st.conversations || []).find((x) => x.id === s.conversationId); if (c) c.lastFailure = { at: started, reason: error }; });
     }
       updateState((st) => {
         const x = (st.chatSchedules || []).find((y) => y.id === id); if (!x) return;
-        x.lastRun = { at: started, result, ...(error ? { error } : {}), manual };
+        x.lastRun = { at: started, result, ...(error ? { error } : {}), manual, runId };
         x.history = [x.lastRun, ...(x.history || [])].slice(0, HISTORY);
-        if (!manual) x.next = nextRun(x, now());
+        if (["unconfirmed", "waiting-approval"].includes(result)) {
+          x.enabled = false;
+          x.pauseReason = result === "waiting-approval"
+            ? "Paused: an action is waiting for your approval. Resume explicitly after reviewing it."
+            : "Paused: a tool outcome is unconfirmed. Verify the affected source before resuming.";
+        } else if (!manual) x.next = nextRun(x, now());
       });
     } finally { runningJobs.delete(id); }
     return { result, error };
@@ -165,8 +190,9 @@ function createChatSchedules({ getState, updateState, send, estimateCost = () =>
     const done = [];
     try {
       for (const s of read()) {
-        if (!s.enabled || !s.next || s.next > now()) continue;
-        if (now() - s.next > CATCH_UP_MS) { updateState((st) => { const x = st.chatSchedules.find((y) => y.id === s.id); if (x) { x.next = nextRun(x, now()); x.lastRun = { at: iso(), result: "skipped", error: "Desktop was closed at the scheduled time." }; x.history = [x.lastRun, ...(x.history || [])].slice(0, HISTORY); } }); continue; }
+        const waiting = s.lastRun?.result === "waiting-memory" && s.lastRun?.resourceWait?.phase === "before-inference";
+        if (!s.enabled || (!waiting && (!s.next || s.next > now()))) continue;
+        if (!waiting && now() - s.next > CATCH_UP_MS) { updateState((st) => { const x = st.chatSchedules.find((y) => y.id === s.id); if (x) { x.next = nextRun(x, now()); x.lastRun = { at: iso(), result: "skipped", error: "Desktop was closed at the scheduled time." }; x.history = [x.lastRun, ...(x.history || [])].slice(0, HISTORY); } }); continue; }
         done.push({ id: s.id, conversationId: s.conversationId, ...(await runOne(s.id)) });
       }
     } finally { running = false; }
@@ -193,11 +219,11 @@ function createChatSchedules({ getState, updateState, send, estimateCost = () =>
     if (action === "offer") { const o = offerFor(p.text); return o ? { ...o, cost: projected(o, p.conversationId) } : null; }
     if (action === "create") return create({ conversationId: String(p.conversationId || ""), prompt: p.prompt, kind: p.kind, hour: p.hour, minute: p.minute, weekdays: p.weekdays, intervalMinutes: p.intervalMinutes });
     if (action === "runNow") return runOne(String(p.id || ""), { manual: true });
-    if (action === "setEnabled") { updateState((st) => { const x = (st.chatSchedules || []).find((y) => y.id === p.id); if (!x) throw Error("That schedule is gone."); x.enabled = p.enabled !== false; if (x.enabled) x.next = nextRun(x, now()); }); return rpc("list"); }
+    if (action === "setEnabled") { updateState((st) => { const x = (st.chatSchedules || []).find((y) => y.id === p.id); if (!x) throw Error("That schedule is gone."); x.enabled = p.enabled !== false; if (x.enabled) { x.next = nextRun(x, now()); delete x.pauseReason; } }); return rpc("list"); }
     if (action === "remove") { updateState((st) => { st.chatSchedules = (st.chatSchedules || []).filter((x) => x.id !== p.id); }); return rpc("list"); }
     throw Error("Unknown schedule action.");
   }
-  return { rpc, tick, offerFor, ideas };
+  return { rpc, tick, offerFor, ideas, responseOutcome };
 }
 
 module.exports = { createChatSchedules, parseSchedule, nextRun, describe };

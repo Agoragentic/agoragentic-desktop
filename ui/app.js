@@ -10,6 +10,7 @@ import {appendFollowUp,appendDetachedReceipts} from "./follow-up.js";
 import {addWorkInbox} from "./work-inbox.js";
 import {agentAvatar as renderAgentAvatar} from "./agent-avatar.js";
 import {avatarElement,newSeed,nextSeed,cheerAvatars} from "./avatar-gen.js";
+import {agentArtwork} from "./agent-artwork.js";
 // Replies whose agent portrait already did its happy hop.
 const cheeredReplies=new Set();
 import { mountLab } from "./workbench.js";
@@ -230,11 +231,17 @@ function mountWorkingLine(article,id){
   line.append(dots,roll,time);copy.replaceWith(line);
   const phase=(s)=>s<15?"Writing a reply":s<45?"Still working on it":"Taking a while. You can keep using the app";
   let shown="",first=true;
+  let resourceWait = null, reading = false;
+  const cancel = button("Cancel", "turn-action", () => api.chat("cancel", {id}).catch(e => notify(e.message)));
+  cancel.type = "button"; cancel.setAttribute("aria-label", "Cancel this reply"); line.append(cancel);
   const tick=()=>{
     // The first update runs before the thread is on the page; later ones stop once the line is gone.
     if(!first&&(!line.isConnected||!sending.has(id))){clearInterval(timer);if(!sending.has(id))sendStartedAt.delete(id);return;}
     const secs=Math.floor((Date.now()-started)/1000);
-    const text=phase(secs);
+    if (!reading) { reading = true; void api.chat("get", {id}).then(c => { resourceWait = c?.inFlight?.resourceWait || null; }).catch(() => {}).finally(() => { reading = false; }); }
+    const text=resourceWait ? "Waiting for memory · other apps have priority" : phase(secs);
+    line.dataset.waiting = String(!!resourceWait);
+    line.title = resourceWait?.reason || "";
     if(text!==shown){
       const prev=roll.firstElementChild;
       if(prev&&shown){prev.className="roll-out";setTimeout(()=>prev.remove(),280);}
@@ -543,8 +550,15 @@ function renderChat(root, chat, settings) {
       el("p","empty-description",chat?.roomId ? "Give your agents a goal, or mention a member to bring them in."
         : chatAgent ? (chatAgent.primary ? "I keep track of your other agents, check in with you every day and can hand work to them." : chatAgent.instructions ? chatAgent.instructions.slice(0,160)+(chatAgent.instructions.length>160?"…":"") : chatAgent.role || "Your personal agent.") + " Settings are under ⋯."
         : hosted ? "Messages in this chat go to "+providerNames[settings.provider]+"." : "Work with your local agent."));
-    if (chatAgent?.avatarSeed) { const big = el("div","agent-empty-face"); big.append(avatarElement(chatAgent.avatarSeed, chatAgent.name)); big.setAttribute("aria-hidden","true"); hero.append(big); hero.classList.add("is-agent"); }
     hero.append(intro);
+    const art = agentArtwork(chatAgent ? [chatAgent] : []);
+    hero.append(art);
+    if (chat?.roomId) app.roomLibrary("snapshot", { roomId: chat.roomId }).then(view => {
+      if (!art.isConnected) return;
+      const room = view.rooms.find(r => r.id === chat.roomId);
+      const members = (room?.memberAgentIds || []).map(mid => view.agents.find(a => a.id === mid)).filter(Boolean);
+      art.replaceWith(agentArtwork(members));
+    }).catch(() => {});
     const starters = el("div","visual-starters");
     const suggestions = [
       ["checklist","Make a checklist","Build a checklist for reviewing a desktop release before sharing it with my team."],
@@ -605,8 +619,8 @@ function renderChat(root, chat, settings) {
       heartbeats = heartbeats.filter(heartbeat => heartbeat.conversationId === id || (chat?.agentId && heartbeat.agentId === chat.agentId));
       activityPanel.replaceChildren();
       const events = Array.isArray(trail) ? trail.slice(-24) : [];
-      const active = events.filter(event => !["completed", "failed", "interrupted"].includes(event.status));
-      const completed = events.filter(event => ["completed", "failed", "interrupted"].includes(event.status));
+      const active = events.filter(event => !["completed", "failed", "unknown", "interrupted"].includes(event.status));
+      const completed = events.filter(event => ["completed", "failed", "unknown", "interrupted"].includes(event.status));
       if (!events.length && !heartbeats.length) { activityPanel.hidden = true; return; }
       activityPanel.hidden = false;
       const heading = el("div", "activity-trail-heading");
@@ -627,7 +641,7 @@ function renderChat(root, chat, settings) {
       if (completed.length) {
         const details = el("details", "activity-trail-history");
         details.open = historyOpen;
-        details.append(el("summary", "", "Completed activity · " + completed.length));
+        details.append(el("summary", "", "Past activity · " + completed.length));
         for (const event of completed.slice().reverse()) details.append(renderEvent(event));
         activityPanel.append(details);
       }
@@ -778,14 +792,16 @@ function renderChat(root, chat, settings) {
       // Diagrams are drawn where their ```mermaid block was; the first text part goes through the usual answer view.
       const parts = role === "assistant" && text.includes("```mermaid") ? mermaidParts(text) : null;
       if (parts) text = parts[0]?.text || "";
-      appendIntelligentAnswer(article, text, {
+      const responseBody = el("div", "response-body");
+      article.append(responseBody);
+      appendIntelligentAnswer(responseBody, text, {
         role,
         generatedSurface: message?.generatedSurface,
         viewKey: message?.created ? JSON.stringify([id, message.created, message.agentId || role]) : undefined,
       });
       for (const part of parts ? parts.slice(parts[0]?.text ? 1 : 0) : []) {
-        if (part.diagram) appendDiagram(article, app, part.diagram, messagePreviewUrls);
-        else for (const chunk of part.text.split(/\n{2,}/)) article.append(el("p", "intelligent-answer-copy", chunk));
+        if (part.diagram) appendDiagram(responseBody, app, part.diagram, messagePreviewUrls);
+        else for (const chunk of part.text.split(/\n{2,}/)) responseBody.append(el("p", "intelligent-answer-copy", chunk));
       }
       if (message?.meetingId) { const open = button("Open meeting", "btn ghost small", () => app.openMeeting(message.meetingId)); article.append(open); }
       if (message?.kind === "profile-setup") appendProfileSetupCard(article, app, message);
@@ -800,12 +816,22 @@ function renderChat(root, chat, settings) {
       }
       appendGithubSources(article, message?.githubSources, app, id);
       appendWorkSources(article, message?.workSources, app, id);
-      if(message?.toolReceipts?.length){
+      const toolReceipts = [...(message?.toolReceipts || []), ...(message?.memberToolReceipts || []).map(r => ({...r,roomMemberReceipt:true}))];
+      if(toolReceipts.length){
+        const failed = toolReceipts.filter(r => r.status === "failed" || r.status === "unknown");
+        if (failed.length) {
+          const notice = el("aside", "response-notice");
+          notice.setAttribute("role", "status");
+          notice.append(el("strong", "", "Some work needs attention"));
+          for (const r of failed) notice.append(el("p", "", r.name + " · " + (r.reason || (r.status === "unknown" ? "The result could not be confirmed. Check the source before trying again." : "The tool failed. This is not evidence that no results exist."))));
+          article.insertBefore(notice, responseBody);
+        }
         const receipts=el("details","tool-receipts");
-        receipts.append(el("summary","",message.toolReceipts.length+" tool receipt"+(message.toolReceipts.length===1?"":"s")));
-        for(const r of message.toolReceipts){
-          receipts.append(el("p","muted",r.name+" · "+(r.reconciled?"verified "+r.reconciled:(r.status||"completed"))+(Number.isFinite(r.elapsedMs)?" · "+r.elapsedMs+" ms":"")));
-          if(r.identity&&r.callId&&!r.reconciled&&["unknown","completed","failed"].includes(r.status)){
+        receipts.append(el("summary","", "Activity · " + toolReceipts.length + " tool call" + (toolReceipts.length===1?"":"s") + (failed.length ? " · " + failed.length + " need attention" : "")));
+        for(const r of toolReceipts){
+          receipts.append(el("p","muted",(r.agentName?r.agentName+" · ":"")+r.name+" · "+(r.reconciled?"verified "+r.reconciled:(r.status||"completed"))+(Number.isFinite(r.elapsedMs)?" · "+r.elapsedMs+" ms":"")));
+          if (r.reason) receipts.append(el("p", "receipt-reason", r.reason));
+          if(!r.roomMemberReceipt&&r.identity&&r.callId&&!r.reconciled&&["unknown","completed","failed"].includes(r.status)){
             for(const [outcome,label] of [["completed","I verified it completed"],["not-applied","I verified it did not happen"]]){
               const button=el("button","btn ghost small",label);
               button.onclick=async()=>{
@@ -1016,7 +1042,12 @@ function renderChat(root, chat, settings) {
         rendered.dataset.scanId = m.scanReceipt.scanId;
         rendered.dataset.scanRunId = m.scanReceipt.runId || "";
       }
-      if(m.runtime)thread.lastElementChild.append(el("small","muted",(m.runtime==="prime"?"Prime Agent":"Pi") + (m.tools?.length?" · "+m.tools.join(", "):"")));
+      if(m.runtime)thread.lastElementChild.dataset.runtime = m.runtime;
+      if (m.resourceFallback) {
+        const note = el("div", "resource-fallback-receipt");
+        note.append(el("strong", "", "Answered with " + (m.resourceFallback.modelLabel || m.model || "a smaller local model")), el("span", "", m.resourceFallback.reason));
+        thread.lastElementChild.append(note);
+      }
       if (m.role === "assistant" && m.modelRouting?.automatic) {
         const receipt = el("div", "model-routing-receipt");
         receipt.setAttribute("aria-label", "Model handoff");

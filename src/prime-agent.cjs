@@ -4,6 +4,27 @@ const {spawn:defaultSpawn}=require("node:child_process");
 const {createHash}=require("node:crypto");
 const {createPrimeProgress}=require("./prime-progress.cjs");
 const LOCAL=/^http:\/\/(?:127\.0\.0\.1|localhost)(?::\d+)?\/v1\/?$/i;
+const MAX_IMAGE_BYTES = 4 * 1024 * 1024;
+const MAX_IMAGE_TOTAL_BYTES = 8 * 1024 * 1024;
+const MAX_IMAGE_COUNT = 4;
+const MAX_IMAGE_MIME = new Set(["image/png", "image/jpeg", "image/webp"]);
+function validateImageMessages(messages) {
+  let count = 0, total = 0, hasImage = false;
+  for (const message of Array.isArray(messages) ? messages : []) {
+    if (!Array.isArray(message?.content)) continue;
+    for (const part of message.content) {
+      if (part?.type !== "image") continue;
+      hasImage = true; count++;
+      if (count > MAX_IMAGE_COUNT) throw Error("Prime image limit exceeded.");
+      if (!MAX_IMAGE_MIME.has(part.mimeType) || typeof part.data !== "string" || !part.data || !/^(?:[A-Za-z0-9+/]{4})*(?:[A-Za-z0-9+/]{2}==|[A-Za-z0-9+/]{3}=)?$/.test(part.data)) throw Error("Prime images must use bounded base64 PNG, JPEG, or WebP data.");
+      const bytes = Buffer.from(part.data, "base64");
+      if (!bytes.length || bytes.length > MAX_IMAGE_BYTES) throw Error("Prime image exceeds the 4 MiB limit.");
+      total += bytes.length;
+      if (total > MAX_IMAGE_TOTAL_BYTES) throw Error("Prime image budget exceeded.");
+    }
+  }
+  return { hasImage, count, totalBytes: total };
+}
 const canonical=v=>Array.isArray(v)?v.map(canonical):v&&typeof v==="object"?Object.fromEntries(Object.keys(v).sort().map(key=>[key,canonical(v[key])])):v;
 const digest=v=>createHash("sha256").update(JSON.stringify(canonical(v))).digest("hex");
 
@@ -23,8 +44,9 @@ function createPrimeAgent({resources,spawn=defaultSpawn,requestTimeoutSeconds=12
       const progress=createPrimeProgress({idleTimeoutMs:requestTimeoutSeconds*1000});
       const toolController=new AbortController();
       const toolSignal=input.signal?AbortSignal.any([input.signal,toolController.signal]):toolController.signal;
+      const imageBudget=validateImageMessages(input.messages);
       const packet=JSON.stringify({request_timeout_seconds:requestTimeoutSeconds,endpoint:input.endpoint,model:input.model,system_prompt:input.systemPrompt||"",messages:input.messages||[],tools,api_key:input.token||undefined});
-      if(Buffer.byteLength(packet)>40000)throw Error("Prime context exceeds the local input budget.");
+      if(Buffer.byteLength(packet)>(imageBudget.hasImage ? 8 * 1024 * 1024 : 40000))throw Error("Prime context exceeds the local input budget.");
       const child=spawn(binary,[],{cwd:root,shell:false,windowsHide:true,stdio:["pipe","pipe","pipe"],
         env:{SystemRoot:process.env.SystemRoot,windir:process.env.SystemRoot}});
       let pending="",stderr="",finished=false,finalAnswer=null,lastRead="",repeats=0,recoveryUsed=false,chain=Promise.resolve();
@@ -139,3 +161,4 @@ function createPrimeAgent({resources,spawn=defaultSpawn,requestTimeoutSeconds=12
   };
 }
 module.exports={createPrimeAgent};
+module.exports.validateImageMessages = validateImageMessages;

@@ -7,3 +7,4 @@
 :root[data-theme="light"] .chat-page .workroom-intro .empty-description { color: rgba(250, 246, 242, 0.8); }
 /* Primary buttons keep their orange fill and white label everywhere. */
 :root[data-theme="light"] .btn.primary { background: var(--accent); border-color: var(--accent); color: #ffffff; }
+:root[data-theme="light"] .wallet-qr svg { background: #fff; }

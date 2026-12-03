@@ -7,7 +7,15 @@ const path = require("node:path");
 const {
   createRoomAttachments,
   previewFor,
+  MAX_IMAGE_BYTES,
+  MAX_IMAGE_TOTAL_BYTES,
+  MAX_IMAGE_COUNT,
 } = require("../src/room-attachments.cjs");
+function pngBytes(size=16, fill=0) {
+  const bytes=Buffer.alloc(size,fill);
+  Buffer.from([137,80,78,71,13,10,26,10]).copy(bytes);
+  return bytes;
+}
 function harness(initial = {}) {
   let failUpdates = false;
   let state = {
@@ -238,4 +246,52 @@ test("attachment bytes and previews survive a change of workspace directory",()=
   assert.equal(service("readPreview",{conversationId:"chat-a",id:file.id}).text,"portable evidence");
   assert.equal(h.state().roomAttachments[0].storedPath,undefined);
   assert.equal(h.state().roomAttachments[0].preview.text,undefined);
+});
+
+test("vision resolution returns transient bytes and persists only a digest", async()=>{
+  const h=harness();
+  const row=h.api("stage",{conversationId:"chat-a",name:"diagram.png",mime:"image/png",bytes:pngBytes()});
+  assert.equal(typeof row.sha256,"string");
+  const bundle=h.api.resolveImages("chat-a",[row.id]);
+  assert.equal(bundle.images.length,1);
+  assert.ok(Buffer.isBuffer(bundle.images[0].data));
+  assert.deepEqual(bundle.images[0].data,pngBytes());
+  assert.equal(Object.hasOwn(h.state().roomAttachments[0],"data"),false);
+  assert.equal(Object.hasOwn(h.state().roomAttachments[0],"base64"),false);
+  await bundle.recheck();
+});
+
+test("vision resolution rejects unsupported types, bad signatures, and image bounds",()=>{
+  const h=harness();
+  const gif=h.api("stage",{conversationId:"chat-a",name:"x.gif",mime:"image/gif",bytes:Buffer.from("GIF89a")});
+  assert.throws(()=>h.api.resolveImages("chat-a",[gif.id]),/PNG, JPEG, and WebP/);
+  const bad=h.api("stage",{conversationId:"chat-a",name:"bad.png",mime:"image/png",bytes:Buffer.from("not an image")});
+  assert.throws(()=>h.api.resolveImages("chat-a",[bad.id]),/do not match/);
+  const big=h.api("stage",{conversationId:"chat-a",name:"big.png",mime:"image/png",bytes:pngBytes(MAX_IMAGE_BYTES+1)});
+  assert.throws(()=>h.api.resolveImages("chat-a",[big.id]),/4 MB/);
+  const rows=[];
+  for(let i=0;i<MAX_IMAGE_COUNT+1;i++)rows.push(h.api("stage",{conversationId:"chat-a",name:`${i}.png`,mime:"image/png",bytes:pngBytes()}));
+  assert.throws(()=>h.api.resolveImages("chat-a",rows.map(r=>r.id)),/between 1 and 4/);
+  const total=harness();
+  const each=Math.floor(MAX_IMAGE_TOTAL_BYTES/3)+1;
+  const totalRows=[0,1,2].map(i=>total.api("stage",{conversationId:"chat-a",name:`total-${i}.png`,mime:"image/png",bytes:pngBytes(each)}));
+  assert.throws(()=>total.api.resolveImages("chat-a",totalRows.map(r=>r.id)),/total 8 MB/);
+});
+
+test("vision recheck rejects a staged file changed after selection", async()=>{
+  const h=harness();
+  const row=h.api("stage",{conversationId:"chat-a",name:"mutable.webp",mime:"image/webp",bytes:Buffer.concat([Buffer.from("RIFF"),Buffer.alloc(4),Buffer.from("WEBP"),Buffer.from("one")])});
+  const bundle=h.api.resolveImages("chat-a",[row.id]);
+  const scope=require("node:crypto").createHash("sha256").update("chat-a").digest("hex");
+  const target=path.join(h.dir,"attachments",scope,row.id+".bin");
+  fs.writeFileSync(target,Buffer.concat([Buffer.from("RIFF"),Buffer.alloc(4),Buffer.from("WEBP"),Buffer.from("two")]))
+  await assert.rejects(bundle.recheck(),/changed/);
+});
+
+test("legacy image rows acquire a digest on first resolution",()=>{
+  const h=harness();
+  const row=h.api("stage",{conversationId:"chat-a",name:"legacy.jpg",mime:"image/jpeg",bytes:Buffer.from([255,216,255,1,2])});
+  delete h.state().roomAttachments[0].sha256;
+  h.api.resolveImages("chat-a",[row.id]);
+  assert.equal(typeof h.state().roomAttachments[0].sha256,"string");
 });

@@ -9,6 +9,7 @@ const { verifyTypedData } = require("viem");
 const { createX402, USDC } = require("../src/x402-pay.cjs");
 
 const PAY_TO = "0x1111111111111111111111111111111111111111";
+const TEST_ACCOUNT = privateKeyToAccount("0x" + "11".repeat(32));
 function paidApi({ amount = "10000" } = {}) {
   const seen = [];
   const server = http.createServer((req, res) => {
@@ -20,13 +21,13 @@ function paidApi({ amount = "10000" } = {}) {
       return res.end(JSON.stringify(required));
     }
     seen.push(JSON.parse(Buffer.from(header, "base64").toString("utf8")));
-    res.writeHead(200, { "content-type": "application/json", "PAYMENT-RESPONSE": Buffer.from(JSON.stringify({ success: true, transaction: "0xabc", network: "eip155:84532", payer: "0x" })).toString("base64") });
+    res.writeHead(200, { "content-type": "application/json", "PAYMENT-RESPONSE": Buffer.from(JSON.stringify({ success: true, transaction: "0x" + "a".repeat(64), network: "eip155:84532", payer: TEST_ACCOUNT.address })).toString("base64") });
     res.end(JSON.stringify({ forecast: "sunny" }));
   });
   return new Promise((r) => server.listen(0, "127.0.0.1", () => r({ server, url: "http://127.0.0.1:" + server.address().port + "/data", seen })));
 }
 function harness({ allow = true, limits } = {}) {
-  const account = privateKeyToAccount(generatePrivateKey());
+  const account = TEST_ACCOUNT;
   let s = { wallet: limits ? { limits } : {} }; const queued = [];
   const x = createX402({
     wallet: { signer: () => ({ address: account.address, signTypedData: (a) => account.signTypedData(a) }) },
@@ -41,7 +42,7 @@ test("a 402 is paid within limits after the trust check, with a signature that p
   const api = await paidApi(); const h = harness();
   try {
     const r = await h.x.pay({ url: api.url, who: { agentName: "Prime" } });
-    assert.equal(r.status, 200); assert.equal(r.paid, 0.01); assert.equal(r.tx, "0xabc"); assert.match(r.body, /sunny/);
+    assert.equal(r.status, 200); assert.equal(r.paid, 0.01); assert.equal(r.tx, "0x" + "a".repeat(64)); assert.match(r.body, /sunny/);
     const sent = api.seen[0], auth = sent.payload.authorization;
     assert.equal(auth.to.toLowerCase(), PAY_TO); assert.equal(String(auth.value), "10000"); assert.equal(auth.from.toLowerCase(), h.account.address.toLowerCase());
     const ok = await verifyTypedData({ address: h.account.address, signature: sent.payload.signature, primaryType: "TransferWithAuthorization",

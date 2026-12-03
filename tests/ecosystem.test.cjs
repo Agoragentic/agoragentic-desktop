@@ -5,7 +5,8 @@ const assert = require("node:assert/strict");
 const fs = require("node:fs");
 const os = require("node:os");
 const path = require("node:path");
-const { createEcosystem, validatePacket } = require("../src/ecosystem.cjs");
+const { createEcosystem, validatePacket, scanProject } = require("../src/ecosystem.cjs");
+const { validatePacketAuthoritative } = require("../src/ecosystem-validation.cjs");
 
 function fixture(manifest = true) {
   const root = fs.mkdtempSync(path.join(os.tmpdir(), "agora-eco-"));
@@ -100,5 +101,59 @@ test("exports retained evidence through the save dialog", async () => {
   assert.match(result.path, /agoragentic-evidence-/);
   assert.equal(saved.length, 1);
   assert.match(saved[0].content, /local no-spend preview only/);
+  fs.rmSync(root, { recursive: true, force: true });
+});
+
+test("blocks an incomplete scan and records bounded omission reasons", async () => {
+  const root = fixture();
+  fs.writeFileSync(path.join(root, "large.md"), "x".repeat(17000));
+  fs.mkdirSync(path.join(root, "a", "b", "c", "d"), { recursive: true });
+  fs.writeFileSync(path.join(root, "a", "b", "c", "d", "deep.md"), "hidden tail");
+  const scanned = scanProject(root);
+  assert.equal(scanned.complete, false);
+  assert.ok(scanned.omissionCounts.content_preview_truncated >= 1);
+  assert.ok(scanned.omissionCounts.max_depth >= 1);
+  const { api } = harness(root);
+  const run = await api("runPreview");
+  assert.equal(run.assessment.status, "blocked");
+  assert.equal(run.assessment.scanComplete, false);
+  assert.match(run.validation.errors.join(" "), /project-scan-incomplete/);
+  assert.equal(run.proof.checks.scan_complete, false);
+  assert.ok(run.project.omissions.length >= 2);
+  fs.rmSync(root, { recursive: true, force: true });
+});
+
+test("blocks the file-count bound instead of presenting a complete receipt", async () => {
+  const root = fixture();
+  for (let i = 0; i < 90; i++) fs.writeFileSync(path.join(root, `file-${String(i).padStart(3, "0")}.md`), "bounded");
+  const scanned = scanProject(root);
+  assert.equal(scanned.complete, false);
+  assert.ok(scanned.omissionCounts.max_files >= 1);
+  fs.rmSync(root, { recursive: true, force: true });
+});
+
+test("authoritative validation rejects malformed nested policy", async () => {
+  const root = fixture();
+  const { api } = harness(root);
+  const run = await api("runPreview");
+  const malformed = structuredClone(run.packet);
+  malformed.tool_policy = {};
+  const result = await validatePacketAuthoritative(malformed);
+  assert.equal(result.authoritative, true);
+  assert.equal(result.valid, false);
+  assert.ok(result.errors.length > 0);
+  fs.rmSync(root, { recursive: true, force: true });
+});
+
+test("direct validatePacket action uses authoritative validation", async () => {
+  const root = fixture();
+  const { api } = harness(root);
+  const run = await api("runPreview");
+  const malformed = structuredClone(run.packet);
+  malformed.tool_policy = {};
+  const result = await api("validatePacket", { packet: malformed });
+  assert.equal(result.authoritative, true);
+  assert.equal(result.valid, false);
+  assert.ok(result.errors.length > 0);
   fs.rmSync(root, { recursive: true, force: true });
 });

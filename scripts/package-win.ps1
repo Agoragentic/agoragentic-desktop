@@ -42,5 +42,7 @@ try {
   if($LASTEXITCODE -ne 0){throw 'The verified archive failed its application startup test.'}
   & node (Join-Path $PSScriptRoot 'smoke-usage-reporting.cjs') (Join-Path $unpacked 'Agoragentic Desktop.exe')
   if($LASTEXITCODE -ne 0){throw 'The verified archive failed its usage consent and restart test.'}
+  & node (Join-Path $PSScriptRoot 'smoke-wallet-installed.cjs') (Join-Path $unpacked 'Agoragentic Desktop.exe')
+  if($LASTEXITCODE -ne 0){throw 'The verified archive failed its wallet onboarding and restart test.'}
   & (Join-Path $PSScriptRoot 'finish-package.ps1') -BuildRoot $buildRoot
 } finally {Pop-Location}
