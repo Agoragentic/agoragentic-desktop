@@ -42,9 +42,9 @@ const fixture = {
   conversations: [
     { id: "sample-chat", title: "Release readiness", roomId: "sample-room", updated: now, messages: [
       message("ask", "What still needs an owner before the release?"),
-      message("scout", "One item needs an owner: the rollback check. The launch notes still mark it as open. Assign a test owner before the go / no-go review.", agents[0]),
-      message("editor", "I can draft the handoff with an owner, next action and closing condition for each blocker. You can edit it here before anything is sent.", agents[1]),
-      message("checker", "I’ll compare the completed checklist with the installer receipt and flag any claim that still needs evidence.", agents[2]),
+      message("scout", "The rollback check is open. Assign a test owner before the go / no-go review.", agents[0]),
+      message("editor", "I can draft the owner, next action and closing condition for each blocker.", agents[1]),
+      message("checker", "I’ll compare the checklist with the installer receipt and flag claims needing evidence.", agents[2]),
     ] },
     { id: "sample-plan-chat", title: "Plan the handoff", roomId: "plan-room", updated: now, messages: [
       message("plan-ask", "Plan a release handoff for Scout and Editor. Let me review it first."),

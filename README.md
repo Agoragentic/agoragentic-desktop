@@ -16,6 +16,8 @@
 
 *The same room in Desktop’s light appearance. Choose **Settings → Desktop → Appearance** to use Light, Dark or Match system. The conversation shown here uses fictional release data.*
 
+*Media preview note: these refreshed images were captured from the installed Windows 0.19.10 preview. At capture time the public download remained 0.19.9, so this media does not claim that 0.19.10 has shipped.*
+
 ## Run your first agent locally
 
 On the welcome screen, choose **Set up a local model**. Desktop checks available RAM, GPU memory and storage, then offers **Download, test & use** for a model that fits. You can choose the drive under **Customize**. It verifies the model file and tests a real reply before selecting it. Already have the same verified file? Desktop reuses it. For a quick offline start without a download, choose **Customize → Use included offline starter**. The installer includes the Prime Agent runner, llama.cpp and Qwen2.5 0.5B. Inference on your own hardware has no per-token provider fee. Between jobs, Desktop can unload its models to give GPU memory and RAM back to other apps. [Idle model settings](#give-gpu-memory-back-between-jobs)
