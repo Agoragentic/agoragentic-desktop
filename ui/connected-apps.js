@@ -1,3 +1,5 @@
+import { mountGoogleWorkspace } from "./google-workspace.js";
+
 const PROVIDERS = [
   ["gmail", "Gmail", "Email search and read-only message context"],
   ["github", "GitHub", "Repositories, issues, and public work context"],
@@ -70,7 +72,7 @@ export async function mountConnectedApps(root, app, { continueToLocal, picker = 
     make(
       "p",
       "muted",
-      "Choose an app to sign in through your browser. Your agent can read the sources you connect.",
+      "Choose an app and review its available access. Google is a temporary read-only viewer during the pilot; agent imports and automation are unavailable.",
     ),
   );
   const keyDetails = make("details", "managed-key");
@@ -110,7 +112,9 @@ export async function mountConnectedApps(root, app, { continueToLocal, picker = 
   toolbar.append(chips, catalogSearch, onlyLabel);
   const hint = make("div", "connected-apps-empty");
   const cards = make("div", "app-catalog");
-  panel.append(toolbar, hint, cards, keyStatus);
+  const workspaceHost = make("div", "connected-google-workspace");
+  workspaceHost.hidden = true;
+  panel.append(toolbar, hint, cards, workspaceHost, keyStatus);
 
   const footer = make("div", "row connected-apps-footer");
   const refresh = make("button", "btn", "Refresh connections");
@@ -125,6 +129,7 @@ export async function mountConnectedApps(root, app, { continueToLocal, picker = 
 
   let sharing = {};
   let state = { configured: false, providers: [] };
+  let workspaceViewer = null;
   let timer,
     lastView = "",
     requested = null,
@@ -162,6 +167,19 @@ export async function mountConnectedApps(root, app, { continueToLocal, picker = 
   }
   const isConnected = (item) => item.connected === true || item.status === "connected";
   const isPending = (item) => ["pending", "authorizing"].includes(item.status);
+  const closeWorkspace = () => {
+    const viewer = workspaceViewer;
+    workspaceViewer = null;
+    viewer?.dispose();
+    workspaceHost.hidden = true;
+    cards.hidden = false;
+  };
+  const openWorkspace = () => {
+    if (workspaceViewer || typeof app.googleWorkspace !== "function") return;
+    cards.hidden = true;
+    workspaceHost.hidden = false;
+    workspaceViewer = mountGoogleWorkspace(workspaceHost, app, { onClose: closeWorkspace });
+  };
 
   function renderChips(entries) {
     const present = new Set(entries.map(([id]) => categoryOf(id)));
@@ -307,6 +325,13 @@ export async function mountConnectedApps(root, app, { continueToLocal, picker = 
         scope.append(allow, document.createTextNode("Share this account’s reports with child agents"));
         pop.append(scope);
       }
+      if (current.direct === "google" && id === "gmail" && typeof app.googleWorkspace === "function") {
+        const workspace = make("button", "btn", "Open read-only Workspace");
+        workspace.type = "button";
+        workspace.title = "Temporary Gmail, Drive metadata and Calendar view; no agent imports or automations.";
+        workspace.addEventListener("click", openWorkspace);
+        pop.append(workspace);
+      }
       const disconnect = make("button", "btn app-disconnect", "Disconnect");
       disconnect.type = "button";
       disconnect.addEventListener("click", async () => {
@@ -336,7 +361,7 @@ export async function mountConnectedApps(root, app, { continueToLocal, picker = 
     if (!hint.hidden && connectedCount === 0)
       hint.append(
         make("h3", "section-title", "No apps connected"),
-        make("p", "muted", "Pick an app below. Sign-in happens in your browser, and your agent reads only what you connect."),
+        make("p", "muted", "Pick an app below. Sign-in happens in your browser. Each connector shows its available actions; signing in alone does not start agent work."),
       );
     else if (!hint.hidden) {
       // After the first connection: offer to learn about the person, like Linger's onboarding.
@@ -346,7 +371,7 @@ export async function mountConnectedApps(root, app, { continueToLocal, picker = 
       go.onclick = () => app.openProfile();
       hint.append(
         make("h3", "section-title", "Let Agoragentic learn about you"),
-        make("p", "muted", "Use Refresh data on a connected app to import records, then build your background, career timeline and wiki from them. It runs on your local model and every detail cites its source."),
+        make("p", "muted", "Use Refresh data on a supported app to choose records for your local profile. Google viewer results are excluded from learning and automation during the pilot."),
         go,
       );
     }
@@ -431,8 +456,8 @@ export async function mountConnectedApps(root, app, { continueToLocal, picker = 
     render();
   }
   timer = setInterval(() => {
-    if (!root.isConnected) return clearInterval(timer);
+    if (!root.isConnected) { clearInterval(timer); closeWorkspace(); return; }
     refreshState().catch(() => {});
   }, 4000);
-  return { refresh: refreshState, close: () => clearInterval(timer) };
+  return { refresh: refreshState, close: () => { clearInterval(timer); closeWorkspace(); } };
 }

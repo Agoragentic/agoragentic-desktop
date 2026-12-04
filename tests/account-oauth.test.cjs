@@ -8,6 +8,7 @@ function harness(routes, extras = {}) {
   const opened = [];
   const fetchImpl = async (url, options = {}) => {
     const body = await routes(String(url), options);
+    if (body instanceof Response) return body;
     return {
       ok: true,
       status: 200,
@@ -46,6 +47,223 @@ test("configure encrypts secrets and status is keyed/redacted", async () => {
   assert.equal(result.status, "ready");
   assert.equal(h.getState().accounts.google.clientSecret, "enc:secret");
   assert.equal((await oauth.rpc("snapshot")).google.account, null);
+});
+
+const gmailRead = "https://www.googleapis.com/auth/gmail.readonly";
+const driveRead = "https://www.googleapis.com/auth/drive.metadata.readonly";
+function deferred() {
+  let resolve;
+  const promise = new Promise(done => { resolve = done; });
+  return { promise, resolve };
+}
+
+function googleFixture(t, routes) {
+  const invalidations = [];
+  const h = harness(routes);
+  const oauth = createAccountOAuth({
+    ...h, cli: null, env: {}, build: { googleClientId: "synthetic-publisher" },
+    encrypt: value => "enc:" + value,
+    decrypt: value => value.slice(4),
+    onGoogleGrantInvalidated: event => invalidations.push(event),
+  });
+  t.after(oauth.close);
+  function expire() {
+    h.updateState(state => { state.accounts.google.expiresAt = 0; });
+  }
+  function complete(code) {
+    const auth = new URL(h.opened.at(-1));
+    const callback = new URL(auth.searchParams.get("redirect_uri"));
+    callback.search = new URLSearchParams({ code, state: auth.searchParams.get("state") });
+    return new Promise((resolve, reject) => {
+      http.get(callback, res => {
+        res.resume();
+        res.on("end", () => res.statusCode === 200 ? resolve(auth) : reject(Error("Synthetic OAuth callback failed")));
+      }).on("error", reject);
+    });
+  }
+  async function connect(code) {
+    await oauth.rpc("connect", { provider: "google" });
+    return complete(code);
+  }
+  return { ...h, oauth, invalidations, expire, connect, complete };
+}
+
+test("fresh Google grants bind verified identity, actual granted scope and fresh consent lifetime", async t => {
+  const f = googleFixture(t, (url, init) => {
+    if (url === ENDPOINTS.google.token) return {
+      access_token: init.body.get("code"), expires_in: 3600,
+      ...(init.body.get("code") === "first" ? { refresh_token: "refresh-first", scope: gmailRead } : {}),
+    };
+    return { sub: init.headers.Authorization.replace("Bearer ", ""), email: "fixture@example.test" };
+  });
+  const auth = await f.connect("first");
+  assert.doesNotMatch(auth.searchParams.get("scope"), /gmail\.send/);
+  const first = await f.oauth.acquireGoogleGrant();
+  assert.equal(first.accountKey, "first");
+  assert.deepEqual(first.scopes, [gmailRead]);
+  assert.equal(f.getState().accounts.google.token, "enc:first");
+  assert.equal(typeof f.getState().accounts.google.grantId, "string");
+  const redact = await f.oauth.rpc("status", { provider: "google" });
+  assert.equal(redact.accessToken, undefined);
+  assert.equal(redact.refreshToken, undefined);
+  assert.equal(redact.grantId, undefined);
+
+  const pending = await f.oauth.rpc("connect", { provider: "google" });
+  assert.equal(pending.connected, false);
+  assert.equal(first.signal.aborted, true);
+  await assert.rejects(f.oauth.acquireGoogleGrant(), /Connect Google Workspace/);
+  assert.equal(await f.oauth.token("google"), "");
+  const nextAuth = await f.complete("second");
+  const second = await f.oauth.acquireGoogleGrant();
+  assert.equal(second.accountKey, "second");
+  assert.notEqual(second.generation, first.generation);
+  assert.deepEqual(second.scopes, nextAuth.searchParams.get("scope").split(" "));
+  assert.equal(f.getState().accounts.google.refreshToken, null);
+  assert.equal(f.oauth.invalidateGoogleGrant(first), false);
+  assert.equal(f.oauth.isGoogleGrantCurrent(second), true);
+  f.expire();
+  await assert.rejects(f.oauth.acquireGoogleGrant(), /Reconnect Google/);
+});
+
+test("a stale refresh cannot repopulate state or delete the next grant's shared refresh", async t => {
+  const oldStarted = deferred(), nextStarted = deferred(), oldReply = deferred(), nextReply = deferred();
+  const refreshes = [];
+  const f = googleFixture(t, (url, init) => {
+    if (url === ENDPOINTS.google.user) return { sub: init.headers.Authorization.replace("Bearer ", "") };
+    if (init.body.get("grant_type") === "authorization_code") {
+      const code = init.body.get("code");
+      return { access_token: code, refresh_token: "refresh-" + code, expires_in: 3600, scope: gmailRead };
+    }
+    const value = init.body.get("refresh_token");
+    refreshes.push(value);
+    if (value === "refresh-old") { oldStarted.resolve(init.signal); return oldReply.promise; }
+    nextStarted.resolve(init.signal);
+    return nextReply.promise;
+  });
+  await f.connect("old");
+  f.expire();
+  const stale = f.oauth.acquireGoogleGrant();
+  const rejectsStale = assert.rejects(stale);
+  const oldSignal = await oldStarted.promise;
+  await f.connect("new");
+  assert.equal(oldSignal.aborted, true);
+  f.expire();
+  const current = f.oauth.acquireGoogleGrant();
+  const currentSignal = await nextStarted.promise;
+  oldReply.resolve({ access_token: "stale", refresh_token: "stale-refresh", scope: driveRead, expires_in: 3600 });
+  await rejectsStale;
+  const duplicate = f.oauth.acquireGoogleGrant();
+  assert.equal(currentSignal.aborted, false);
+  nextReply.resolve({ access_token: "fresh", expires_in: 3600 });
+  assert.deepEqual(await current, await duplicate);
+  assert.deepEqual(refreshes, ["refresh-old", "refresh-new"]);
+  const live = await f.oauth.acquireGoogleGrant();
+  assert.deepEqual(live.scopes, [gmailRead]);
+  assert.equal(live.accessToken, "fresh");
+  assert.equal(f.getState().accounts.google.refreshToken, "enc:refresh-new");
+});
+
+test("narrowed refresh aborts the old grant and caller cancellation does not abort shared refresh", async t => {
+  const started = deferred(), refreshed = deferred();
+  const f = googleFixture(t, (url, init) => {
+    if (url === ENDPOINTS.google.user) return { sub: "person" };
+    if (init.body.get("grant_type") === "authorization_code") {
+      return { access_token: "old", refresh_token: "refresh", scope: gmailRead + " " + driveRead, expires_in: 3600 };
+    }
+    started.resolve(init.signal);
+    return refreshed.promise;
+  });
+  await f.connect("old");
+  const old = await f.oauth.acquireGoogleGrant();
+  f.expire();
+  const cancellation = new AbortController();
+  const canceled = f.oauth.acquireGoogleGrant(cancellation.signal);
+  const rejectsCanceled = assert.rejects(canceled, { name: "AbortError" });
+  const refreshSignal = await started.promise;
+  const stillWaiting = f.oauth.acquireGoogleGrant();
+  const rejectsWaiting = assert.rejects(stillWaiting, /connection changed/);
+  cancellation.abort();
+  await rejectsCanceled;
+  assert.equal(refreshSignal.aborted, false);
+  refreshed.resolve({ access_token: "narrowed", scope: driveRead, expires_in: 3600 });
+  await rejectsWaiting;
+  assert.equal(old.signal.aborted, true);
+  const narrowed = await f.oauth.acquireGoogleGrant();
+  assert.deepEqual(narrowed.scopes, [driveRead]);
+  assert.notEqual(narrowed.generation, old.generation);
+  assert.equal(f.invalidations.at(-1).reason, "scopes");
+});
+
+test("disconnect invalidates before remote revoke; failure stays disconnected and conditional invalidation stays scoped", async t => {
+  const revokeStarted = deferred(), revokeReply = deferred();
+  const f = googleFixture(t, (url, init) => {
+    if (url === ENDPOINTS.google.revoke) {
+      revokeStarted.resolve(init);
+      return revokeReply.promise;
+    }
+    if (url === ENDPOINTS.google.user) return { sub: "person" };
+    return { access_token: "access", refresh_token: "refresh", scope: gmailRead, expires_in: 3600 };
+  });
+  await f.connect("first");
+  const old = await f.oauth.acquireGoogleGrant();
+  const disconnecting = f.oauth.disconnect("google");
+  const revoke = await revokeStarted.promise;
+  assert.equal(revoke.body.get("token"), "refresh");
+  assert.equal(revoke.redirect, "error");
+  assert.equal(old.signal.aborted, true);
+  assert.equal(f.oauth.isGoogleGrantCurrent(old), false);
+  assert.equal(f.getState().accounts.google, undefined);
+  await assert.rejects(f.oauth.rpc("connect", { provider: "google" }), /disconnect to finish/);
+  revokeReply.resolve(new Response("private provider message", { status: 503 }));
+  const status = await disconnecting;
+  assert.equal(status.connected, false);
+  assert.match(status.error, /remote revocation could not be confirmed/);
+  assert.doesNotMatch(status.error, /private provider message/);
+  await f.connect("fresh");
+  const current = await f.oauth.acquireGoogleGrant();
+  assert.equal(f.oauth.invalidateGoogleGrant(old), false);
+  assert.equal(f.oauth.invalidateGoogleGrant(current), true);
+  assert.equal(current.signal.aborted, true);
+  await assert.rejects(f.oauth.acquireGoogleGrant(), /Connect Google Workspace/);
+  assert.deepEqual(f.invalidations.map(event => event.reason), ["disconnect", "unauthorized"]);
+});
+
+test("invalid_grant on refresh clears the exact proved grant, and legacy OAuth tokens gain no MCP scope", async t => {
+  const f = googleFixture(t, (url, init) => {
+    if (url === ENDPOINTS.google.user) return { sub: "person" };
+    if (init.body.get("grant_type") === "refresh_token")
+      return Response.json({ error: "invalid_grant", error_description: "private provider message" }, { status: 400 });
+    return { access_token: "access", refresh_token: "refresh", scope: gmailRead, expires_in: 3600 };
+  });
+  f.updateState(s => { s.accounts.google = { token: "enc:legacy", account: { id: "person" } }; });
+  await assert.rejects(f.oauth.acquireGoogleGrant(), /Connect Google Workspace/);
+  await f.connect("fresh");
+  const proof = await f.oauth.acquireGoogleGrant();
+  f.expire();
+  await assert.rejects(f.oauth.acquireGoogleGrant(), /authorization expired/);
+  assert.equal(proof.signal.aborted, true);
+  assert.equal(f.getState().accounts.google.token, undefined);
+  assert.equal(f.invalidations.at(-1).reason, "unauthorized");
+});
+
+test("cancel, configure and close invalidate outstanding Google grant proofs", async t => {
+  const f = googleFixture(t, url => url === ENDPOINTS.google.user
+    ? { sub: "person" } : { access_token: "access", scope: gmailRead, expires_in: 3600 });
+  await f.connect("first");
+  const first = await f.oauth.acquireGoogleGrant();
+  await f.oauth.rpc("cancel", { provider: "google" });
+  assert.equal(first.signal.aborted, true);
+  const second = await f.oauth.acquireGoogleGrant();
+  assert.notEqual(first.generation, second.generation);
+  assert.equal(f.oauth.invalidateGoogleGrant(first), false);
+  await f.oauth.rpc("configure", { provider: "google", clientId: "other" });
+  assert.equal(second.signal.aborted, true);
+  await f.connect("fresh");
+  const third = await f.oauth.acquireGoogleGrant();
+  f.oauth.close();
+  assert.equal(third.signal.aborted, true);
+  await assert.rejects(f.oauth.acquireGoogleGrant(), /Connect Google Workspace/);
+  assert.deepEqual(f.invalidations.map(event => event.reason), ["cancel", "configure", "close"]);
 });
 
 test("Google uses a real ephemeral loopback callback with PKCE/state and stores refresh token", async () => {

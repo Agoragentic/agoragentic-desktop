@@ -278,7 +278,16 @@ function createChat({
     const message = typed || (attachmentIds.length ? "Review the attached files." : "");
     if (!message || message.length > 6000)
       throw new Error("Enter a message of 1 to 6,000 characters.");
-    let state = getState();
+    // Sending only needs this conversation plus routing/configuration fields. Avoid cloning
+    // the entire workspace (including every other chat's history) on the hot path.
+    let state = readState(current => ({
+      settings: current.settings,
+      desktopInference: current.desktopInference,
+      agentRuntime: current.agentRuntime,
+      lab: current.lab,
+      chatSchedules: input.scheduled ? current.chatSchedules : undefined,
+      conversations: current.conversations.filter(item => item.id === input.id),
+    }));
     const conversation = find(state, input.id);
     if (conversation.restoredFrom) throw Error("Restored history is read-only. Start a new chat to request new work.");
     const scheduledRun = input.scheduled && input.scheduleRunId && state.chatSchedules?.find(item =>

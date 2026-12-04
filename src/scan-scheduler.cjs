@@ -43,13 +43,14 @@ function scanIntent(text) {
     /\b(?:check|monitor|watch|scan)\b[\s\S]*\b(?:news|websites?|web pages?|prices?|https?:\/\/)[\s\S]*\b(?:every|hourly|daily|24\s*\/\s*7)\b/i.test(t);
 }
 
-function createScanScheduler({ getState, updateState, search, open, canRead = () => true, notify = () => {}, now = () => Date.now() }) {
+function createScanScheduler({ getState, readState, updateState, search, open, canRead = () => true, notify = () => {}, now = () => Date.now() }) {
   const iso = (t = now()) => new Date(t).toISOString();
   const startedAt = iso();
   const active = new Map();
   let lastTickAt = null, closed = false, ticking = false;
-  const read = () => getState().agentScans || [];
-  const conversation = (id) => getState().conversations?.find((c) => c.id === id);
+  const select = typeof readState === "function" ? readState : (selector) => selector(getState());
+  const read = () => select((state) => state.agentScans || []);
+  const conversation = (id) => select((state) => state.conversations?.find((c) => c.id === id));
   const find = (id) => read().find((s) => s.id === id);
   const patch = (id, fn) => updateState((st) => { const s = st.agentScans?.find((x) => x.id === id); if (s) return fn(s, st); });
   const sourceKey = (s) => JSON.stringify(s);
@@ -82,7 +83,7 @@ function createScanScheduler({ getState, updateState, search, open, canRead = ()
   }
   function snapshot() {
     const scans = read().map(view);
-    const agents = getState().personalAgents?.agents || [];
+    const agents = select((state) => state.personalAgents?.agents || []);
     const heartbeats = agents.map((a) => {
       const owned = scans.filter((s) => s.agentId === a.id);
       const enabled = owned.filter((s) => s.enabled);

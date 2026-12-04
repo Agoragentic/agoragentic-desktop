@@ -4,6 +4,16 @@ import { mountConnectedApps } from "./connected-apps.js";
 import { mountCustomConnectors } from "./mcp-connectors.js";
 import { mountWebSearch } from "./web-search.js";
 import { integrationDiscovery } from "./integration-discovery.js";
+
+export function refreshConnectionStatusNodes(root, statuses) {
+  if (!root?.isConnected) return false;
+  for (const node of root.querySelectorAll("[data-connector-status]")) {
+    const provider = node.dataset.connectorStatus;
+    if (provider in statuses) node.textContent = statuses[provider] ? "Connected" : "Not connected";
+  }
+  return true;
+}
+
 export function mountConnections(root, app) {
   let state = { sources: [], records: [], activity: [] };
   let busy = false;
@@ -12,6 +22,10 @@ export function mountConnections(root, app) {
   let connectedOnly = false;
   let technicalOpen = false;
   let recordsOpen = false;
+  let statusRevision = 0;
+  let directRefresh = null;
+  let statusRefreshQueued = false;
+  let lastConnectedMembership = null;
   const statuses = {};
   const esc = (value) =>
     String(value ?? "").replace(
@@ -126,7 +140,7 @@ export function mountConnections(root, app) {
       )
       .map(
         (service) =>
-          `<button class="connector-card ${selected === service.id ? "selected" : ""}" data-service="${service.id}"><span class="connector-category">${esc(service.category)}</span><strong>${esc(service.name)}</strong><span class="muted">${esc(service.description)}</span><span class="status">${service.local ? "Local/public" : statuses[service.id === "drive" ? "google" : service.id] ? "Connected" : "Not connected"}</span></button>`,
+          `<button class="connector-card ${selected === service.id ? "selected" : ""}" data-service="${service.id}"><span class="connector-category">${esc(service.category)}</span><strong>${esc(service.name)}</strong><span class="muted">${esc(service.description)}</span><span class="status" data-connector-status="${service.id === "drive" ? "google" : service.id}">${service.local ? "Local/public" : statuses[service.id === "drive" ? "google" : service.id] ? "Connected" : "Not connected"}</span></button>`,
       )
       .join("");
   }
@@ -143,9 +157,9 @@ export function mountConnections(root, app) {
     if (selected === "graph")
       return `${credentialForm("graph")}<form data-form="graph" class="stack"><label>Start ISO date<input name="startDateTime" required placeholder="2026-01-01T00:00:00Z"></label><label>End ISO date<input name="endDateTime" required placeholder="2026-01-02T00:00:00Z"></label><button class="btn primary" type="submit" ${busy ? "disabled" : ""}>Read calendar</button></form>`;
     if (selected === "google")
-      return `<div class="stack"><form data-form="gmail" class="stack"><label>Gmail query<input name="query" placeholder="from:team@example.com"></label><button class="btn primary" type="submit" ${busy ? "disabled" : ""}>Read Gmail metadata</button></form><form data-form="drive" class="stack"><label>Drive query<input name="query" placeholder="name contains 'briefing'"></label><button class="btn" type="submit" ${busy ? "disabled" : ""}>Read Drive metadata</button></form></div>`;
+      return `<div class="stack"><p class="muted">Google Workspace is available through the temporary read-only viewer in the connected Google card above. It does not import records, run automations or write messages.</p></div>`;
     if (selected === "drive")
-      return `<form data-form="drive" class="stack"><label>Drive query<input name="query" placeholder="name contains 'briefing'"></label><button class="btn primary" type="submit" ${busy ? "disabled" : ""}>Read Drive metadata</button></form>`;
+      return `<div class="stack"><p class="muted">The temporary Workspace viewer can request Google Drive metadata. Drive access remains under qualification; a connection does not guarantee Google will permit the request.</p></div>`;
     if (selected === "memory")
       return `<div class="stack"><p class="muted">Choose a native Agoragentic Memory briefing JSON. Only its summary, scope, timestamp, and evidence links are retained.</p><button class="btn primary" data-action="memory" ${busy ? "disabled" : ""}>Choose briefing JSON</button></div>`;
     return `<form data-form="ecosystem" class="stack"><select name="source"><option value="triptych">Triptych OS / Agent OS</option><option value="marketplace">Marketplace catalog</option><option value="interchange">Agent Commerce Interchange</option><option value="ecf-core">ECF Core</option><option value="micro-ecf">Micro ECF</option><option value="harness-core">Harness Core</option><option value="memory">Agoragentic Memory public repo</option><option value="risk-fork">Risk Fork</option></select><button class="btn primary" type="submit" ${busy ? "disabled" : ""}>Refresh public source</button><p class="muted">If the Memory repository returns 404, the card reports it unavailable and keeps local briefing import available.</p></form>`;
@@ -154,7 +168,7 @@ export function mountConnections(root, app) {
     const active =
       services.find((service) => service.id === selected) || services[0];
     const provider = selected === "drive" ? "google" : selected;
-    root.innerHTML = `<div class="page-head"><div><div class="eyebrow">AGORAGENTIC CONNECTIONS</div><h1>Connected sources</h1><p class="muted">Your agents can read the apps you connect, but not change anything in them. Sign-in tokens are kept in a separate vault and never saved with your data.</p></div><button class="btn" data-action="refresh">Refresh</button></div><section class="connector-toolbar"><input data-filter placeholder="Filter services" value="${esc(filter)}"><label class="toggle"><input type="checkbox" data-connected ${connectedOnly ? "checked" : ""}> Connected only</label></section><section class="connector-layout"><div class="connector-catalog">${serviceCards() || '<p class="muted">No services match this filter.</p>'}</div><div class="panel stack"><div class="section-title">${esc(active.name)}</div>${active.local ? selectedPanel() : `<div class="row"><span class="status">${statuses[provider] ? "Connected" : "Not connected"}</span><button class="btn" data-status="${provider}" ${busy ? "disabled" : ""}>Check status</button><button class="btn" data-disconnect="${provider}" ${busy ? "disabled" : ""}>Disconnect</button></div>${selectedPanel()}<p class="muted">Required scopes are read-only; no messages or files are written.</p>`}</div></section><section class="row"><section class="panel stack"><div class="section-title">Local artifacts</div><form data-form="folder" class="row"><input name="label" placeholder="Label (optional)"><button class="btn" type="submit" ${busy ? "disabled" : ""}>Choose folder</button></form><button class="btn" data-action="file" ${busy ? "disabled" : ""}>Choose a document</button></section><section class="panel stack"><div class="section-title">GitHub public context</div><form data-form="github" class="stack"><input name="owner" required value="agoragentic" placeholder="Owner"><input name="repo" required placeholder="Repository"><button class="btn" type="submit" ${busy ? "disabled" : ""}>Inspect repository and issues</button></form></section></section><section class="panel stack"><div class="section-title">Collected records</div><div class="list">${
+    root.innerHTML = `<div class="page-head"><div><div class="eyebrow">AGORAGENTIC CONNECTIONS</div><h1>Connected sources</h1><p class="muted">Choose which sources to connect and review their available actions. Google currently offers a temporary read-only viewer. Sign-in tokens are stored in a separate vault.</p></div><button class="btn" data-action="refresh">Refresh</button></div><section class="connector-toolbar"><input data-filter placeholder="Filter services" value="${esc(filter)}"><label class="toggle"><input type="checkbox" data-connected ${connectedOnly ? "checked" : ""}> Connected only</label></section><section class="connector-layout"><div class="connector-catalog">${serviceCards() || '<p class="muted">No services match this filter.</p>'}</div><div class="panel stack"><div class="section-title">${esc(active.name)}</div>${active.local ? selectedPanel() : `<div class="row"><span class="status" data-connector-status="${provider}">${statuses[provider] ? "Connected" : "Not connected"}</span><button class="btn" data-status="${provider}" ${busy ? "disabled" : ""}>Check status</button><button class="btn" data-disconnect="${provider}" ${busy ? "disabled" : ""}>Disconnect</button></div>${selectedPanel()}<p class="muted">Required scopes are read-only; no messages or files are written.</p>`}</div></section><section class="row"><section class="panel stack"><div class="section-title">Local artifacts</div><form data-form="folder" class="row"><input name="label" placeholder="Label (optional)"><button class="btn" type="submit" ${busy ? "disabled" : ""}>Choose folder</button></form><button class="btn" data-action="file" ${busy ? "disabled" : ""}>Choose a document</button></section><section class="panel stack"><div class="section-title">GitHub public context</div><form data-form="github" class="stack"><input name="owner" required value="agoragentic" placeholder="Owner"><input name="repo" required placeholder="Repository"><button class="btn" type="submit" ${busy ? "disabled" : ""}>Inspect repository and issues</button></form></section></section><section class="panel stack"><div class="section-title">Collected records</div><div class="list">${
       state.records.length
         ? state.records
             .slice()
@@ -327,15 +341,47 @@ export function mountConnections(root, app) {
     if (form.dataset.form === "gmail") return call("readGmail", data);
     if (form.dataset.form === "drive") return call("readGoogleDrive", data);
   });
-  Promise.all(
-    ["github", "slack", "notion", "graph", "google"].map(async (provider) => {
-      try {
-        const result = await app.connections("accountStatus", { provider });
-        statuses[provider] = result.connected === true;
-      } catch {
-        statuses[provider] = false;
+  function refreshDirectStatuses(initial = false) {
+    if (directRefresh) { statusRefreshQueued = true; return directRefresh; }
+    const revision = ++statusRevision;
+    directRefresh = (async () => {
+      if (!initial && typeof app.accounts === "function") {
+        try {
+          const snapshot = await app.accounts("snapshot");
+          statuses.google = snapshot?.google?.connected === true;
+        } catch {}
+      } else {
+    await Promise.all(
+      ["github", "slack", "notion", "graph", "google"].map(async (provider) => {
+        try {
+          const result = await app.connections("accountStatus", { provider });
+          statuses[provider] = result.connected === true;
+        } catch {
+          statuses[provider] = false;
+        }
+      }),
+    );
       }
-    }),
-  ).finally(() => refresh());
-  return { refresh };
+    if (revision !== statusRevision || !refreshConnectionStatusNodes(root, statuses)) { if (!root.isConnected) unsubscribeState?.(); return; }
+    const catalog = root.querySelector(".connector-catalog");
+      const membership = services.filter(service => !service.local && statuses[service.id === "drive" ? "google" : service.id]).map(service => service.id).join("|");
+      const membershipChanged = membership !== lastConnectedMembership;
+      lastConnectedMembership = membership;
+      if (catalog && connectedOnly && membershipChanged) catalog.innerHTML = serviceCards() || '<p class="muted">No services match this filter.</p>';
+    })().finally(() => {
+      directRefresh = null;
+      if (statusRefreshQueued) {
+        statusRefreshQueued = false;
+        if (root.isConnected) void refreshDirectStatuses(false);
+      }
+    });
+    return directRefresh;
+  }
+  let unsubscribeState = null;
+  if (typeof app.onState === "function") unsubscribeState = app.onState(() => {
+    if (!root.isConnected) { statusRevision++; unsubscribeState?.(); return; }
+    void refreshDirectStatuses();
+  });
+  refreshDirectStatuses(true).finally(() => refresh());
+  return { refresh, close: () => { statusRevision++; statusRefreshQueued = false; unsubscribeState?.(); } };
 }

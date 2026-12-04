@@ -295,6 +295,18 @@ function appendTeamPlan(host, team) {
 const seenCounts=new Map();
 const historyWindows=new Map();
 let stateRefreshTimer,workView;
+export function startActivityHeartbeatPoll({ thread, isHidden, isCurrent, list, draw, intervalMs = 30000, schedule = setInterval, cancel = clearInterval }) {
+  let timer;
+  const tick = () => {
+    if (!thread.isConnected) { cancel(timer); return; }
+    if (isHidden()) return;
+    void list().then(snapshot => {
+      if (thread.isConnected && isCurrent()) draw(snapshot?.heartbeats || []);
+    }).catch(() => {});
+  };
+  timer = schedule(tick, intervalMs);
+  return () => cancel(timer);
+}
 function refreshVisibleState(){
   if(document.hidden || stateRefreshTimer)return;
   stateRefreshTimer=setTimeout(()=>{
@@ -1155,7 +1167,9 @@ function renderChat(root, chat, settings, { historyScroll } = {}) {
         const updated = await api.chat("get",{id,tail:historyWindows.get(id)||100});
         if(!thread.isConnected || page !== "chat" || activeId !== id) return;
         const scanSnapshot = typeof api.scans === "function" ? await api.scans("list").catch(() => null) : null;
-        drawActivity(updated.activityTrail, scanSnapshot?.heartbeats || []);
+        if(!thread.isConnected || page !== "chat" || activeId !== id) return;
+        chat.activityTrail = updated.activityTrail;
+        drawActivity(chat.activityTrail, scanSnapshot?.heartbeats || []);
         const routing = updated.inFlight?.modelRouting;
         const workingLine = thread.querySelector(".working-line");
         if (workingLine && routing?.automatic) {
@@ -1200,11 +1214,23 @@ function renderChat(root, chat, settings, { historyScroll } = {}) {
         if(info && updated.githubRepo?.watch) info.textContent=watchDescription(updated.githubRepo.watch);
       };
     }
-    const livePoll = setInterval(() => {
+    // Store state events refresh ordinary chats immediately. Scan heartbeats are an
+    // in-memory liveness signal, so they need a cheap bounded snapshot refresh too;
+    // do not reread chat history just to update the activity panel.
+    const heartbeatPoll = typeof api.scans === "function" ? startActivityHeartbeatPoll({
+      thread,
+      isHidden: () => document.hidden,
+      isCurrent: () => page === "chat" && activeId === id,
+      list: () => api.scans("list"),
+      draw: heartbeats => drawActivity(chat?.activityTrail, heartbeats),
+    }) : null;
+    // Keep the interval for an active remote repository watch, whose provider may
+    // change without a local write; this path still refreshes the thread itself.
+    const livePoll = chat?.githubRepo?.watch?.enabled ? setInterval(() => {
       if (!thread.isConnected) return clearInterval(livePoll);
       const refresh = refreshRepoThread;
       if (refresh && !document.hidden) void refresh().catch(() => {});
-    }, 30000);
+    }, 30000) : null;
     if (pending) {
       const pendingIsNew = seenBefore !== undefined && seenBefore <= (chat?.totalMessages ?? chat?.messages?.length ?? 0);
       turn("user", pending);

@@ -2,7 +2,7 @@
 
 **Run a team of AI agents on your own computer.** Agoragentic Desktop brings the agent runner, an offline starter model and a shared room to Windows and Apple Silicon. Give the team a goal, watch the work unfold and approve the exact file change or follow-up in chat. Your agents can pick up the room again after a restart.
 
-**[Download for Windows or Apple Silicon](https://agoragentic.com/desktop/)** · [Release notes](https://github.com/Agoragentic/agoragentic-desktop/releases) · [First run](#first-run) · [Build from source](#build-from-source)
+**[Download for Windows or Apple Silicon](https://agoragentic.com/desktop/)** · [Release notes](https://github.com/Agoragentic/agoragentic-desktop/releases) · [First run](#first-run) · [Support](mailto:support@agoragentic.com) · [Build from source](#build-from-source)
 
 <picture>
   <source media="(max-width: 600px)" srcset="assets/readme/studio/hero-mobile.webp">
@@ -31,7 +31,7 @@ On the welcome screen, choose **Set up a local model**. Desktop checks available
 
 For a larger local model, let setup inspect the GPU, RAM and storage, choose the model drive and test the recommendation with a real response. Your machine runs the agent and the model. You can also choose a hosted provider for a conversation, connect an external account or delegate to a paired computer. Each of those sends the relevant request to that destination. The included Qwen2.5 0.5B starter is a small first model. For more demanding work you can download larger weights or select a different provider. [Local model options](#choose-where-inference-runs)
 
-**Try this with GitHub.** Pick a GitHub repository and ask **what’s blocked?** Open a source link, then say **watch this**. When the findings change, the update comes back to that conversation. Add a Gmail thread or Notion page and ask for a follow-up. Read it, change the wording and choose whether to send it.
+**Try this with GitHub.** Pick a GitHub repository and ask **what’s blocked?** Open a source link, then say **watch this**. When the findings change, the update comes back to that conversation. Add a Notion page and ask for a follow-up. Read it, change the wording and choose whether to apply it.
 
 [Open models, Codex and Claude](#bring-an-open-weight-model-codex-claude-or-your-own-api) · [Agents and rooms](#give-a-room-a-goal) · [Sources](#follow-work-across-apps) · [Memory](#see-what-your-agent-remembers) · [Code edits](#review-code-before-it-runs) · [Skills](#turn-a-good-run-into-a-skill) · [Local models](#choose-where-inference-runs)
 
@@ -140,22 +140,22 @@ Scout, Editor and Checker share the launch room. Its roster opens the conversati
 
 ## Follow work across apps
 
-A repo conversation starts from a baseline. **What changed?** compares newer observations with that baseline. **Draft the follow-up** turns the findings into text you can review with the sources beside it. For example, you can catch a blocked pull request, check the selected launch note for its owner and draft a reply in the original email thread.
+A repo conversation starts from a baseline. **What changed?** compares newer observations with that baseline. **Draft the follow-up** turns the findings into text you can review with the sources beside it. For example, you can catch a blocked pull request, check the selected launch note for its owner and draft a comment for the original pull request.
 
 | Source you select | What the room can prepare | What you approve |
 | --- | --- | --- |
 | GitHub repository | A blocker brief with links to issues and pull requests | The exact comment and its target issue or pull request |
-| Gmail thread | A reply grounded in the selected conversation | Sending the displayed body to the displayed recipient and subject |
+| Google Workspace pilot | Temporary Gmail and Calendar viewer; Drive metadata pending qualification | No sends, imports or automated Google actions during the pilot |
 | Notion page | A paragraph to add to the selected page | Appending its displayed text to that page through a write-capable connection |
 
 **Preview action** shows the account, destination and content together. An edit requires a new preview. Desktop saves the provider’s receipt in chat. If delivery was interrupted and the provider’s outcome is unknown, the card says **Delivery unconfirmed** so you can inspect the destination before another send.
 
 <picture>
   <source media="(max-width: 600px)" srcset="assets/readme/studio/sources-mobile.webp">
-  <img src="assets/readme/studio/sources.webp" width="960" alt="Choose a GitHub repository, Gmail thread or Notion page. Each source supports a specific review and approval in the room.">
+  <img src="assets/readme/studio/sources.webp" width="960" alt="Earlier source-picker illustration. GitHub and Notion support room actions; Google room actions are unavailable during the read-only pilot.">
 </picture>
 
-GitHub can use a signed-in CLI. Google sign-in requires a configured Desktop OAuth client or a supported managed connection. Notion’s hosted sign-in supports reading, and appends need an integration with insert permission. The connector picker also lists other services with different read and action support. [Connection guide](docs/CONNECTORS.md)
+The source-picker illustration above predates the Google pilot; its Gmail room option is not currently available. GitHub can use a signed-in CLI. Google sign-in is optional and currently limited to approved publisher test users or your own Desktop OAuth client. Google results stay in a five-minute read-only viewer and are cleared when it closes; Google imports, sending, monitoring and learning are unavailable during the pilot. Notion’s hosted sign-in supports reading, and appends need an integration with insert permission. The connector picker also lists other services with different read and action support. [Connection guide](docs/CONNECTORS.md)
 
 In **Connectors → Integration directory**, search the 112 entries in the bundled Agoragentic catalog. Each guide opens at the Git revision included with your copy. Risk Fork, Micro ECF, Harness Core and the Premortem Golden Loop also have local controls you can open directly. Agents can look up the same guides with `/integrations`.
 
@@ -196,7 +196,7 @@ The test runs with your local account permissions. If Desktop closes mid-operati
 
 Save a successful room goal as a skill. Choose a schedule or watch a selected source for changes. A weekly release brief can use the same reviewers and sources each time, with the draft and its approval in the room. Desktop checks while it is running and can catch up after reopening. A paired Blackbox Prime worker can take an approved step over Tailscale, queue it while the GPU is busy and return its result to the original chat.
 
-**How a room learns from your edits.** Three distinct skill runs with confirmed GitHub, Gmail or Notion deliveries give a room examples to learn from. When membership and source selections still match, Desktop can compare new instructions, agent assignments, tools and review steps against those past runs. Both versions see the same inputs. Your approved text is kept out of the model prompts and used for scoring. A candidate has to improve on a held-out example and preserve the checked earlier results. Ties keep the existing skill. Open **Replay results** to inspect the decision. [Replay tests](tests/skill-replay.test.cjs) · [Room workflow tests](tests/room-workflow.test.cjs)
+**How a room learns from your edits.** Three distinct skill runs with confirmed GitHub or Notion deliveries give a room examples to learn from. When membership and source selections still match, Desktop can compare new instructions, agent assignments, tools and review steps against those past runs. Both versions see the same inputs. Your approved text is kept out of the model prompts and used for scoring. A candidate has to improve on a held-out example and preserve the checked earlier results. Ties keep the existing skill. Open **Replay results** to inspect the decision. [Replay tests](tests/skill-replay.test.cjs) · [Room workflow tests](tests/room-workflow.test.cjs)
 
 The **Improvement lab** also lets you test a local chat instruction on examples you choose. In this example, the desired change is a handoff that names an owner and next action. You can inspect the output before adopting the revision.
 
@@ -232,6 +232,8 @@ A reply can also contain an interactive table, comparison chart or calculator. I
 </picture>
 
 ## Updates and troubleshooting
+
+For help with Desktop, email [support@agoragentic.com](mailto:support@agoragentic.com), or open **Settings → About → Email support**. Include your app version and what happened. Share diagnostics only after reviewing them; never send passwords, API keys or wallet recovery phrases.
 
 **Help improve Desktop, only if you choose.** Under **Settings → Privacy & data**, optional basic usage reporting is off by default. Preview the exact report before enabling it: the app version, operating system, CPU architecture, UTC day and a random reporting ID. Desktop reports an active day while you use its window. It never includes chats, prompts, files, connector content, credentials or wallet addresses. Turning it off stops future reports and clears the local reporting ID. [What is collected and retained](docs/USAGE-REPORTING.md)
 

@@ -53,5 +53,8 @@ try {
   if($LASTEXITCODE -ne 0){throw 'The verified archive failed its usage consent and restart test.'}
   & node (Join-Path $PSScriptRoot 'smoke-wallet-installed.cjs') (Join-Path $unpacked 'Agoragentic Desktop.exe')
   if($LASTEXITCODE -ne 0){throw 'The verified archive failed its wallet onboarding and restart test.'}
+  $env:AG_GOOGLE_SMOKE_DIR=Join-Path $buildRoot 'google-workspace'
+  & node (Join-Path $PSScriptRoot 'smoke-google-workspace.cjs') (Join-Path $unpacked 'Agoragentic Desktop.exe')
+  if($LASTEXITCODE -ne 0){throw 'The verified archive failed support IPC or the synthetic Google viewer checks.'}
   & (Join-Path $PSScriptRoot 'finish-package.ps1') -BuildRoot $buildRoot
 } finally {Pop-Location}

@@ -37,3 +37,51 @@
 .account-cli-hint {
   margin: 0;
 }
+.google-workspace-modal {
+  max-width: 960px;
+  margin-inline: auto;
+}
+.google-workspace-modal .page-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 1rem;
+}
+.google-workspace-modal .status {
+  margin-block: 1rem .5rem;
+}
+.google-workspace-forms {
+  display: grid;
+  gap: .75rem;
+  margin-block: 1rem 1.5rem;
+}
+.google-workspace-form {
+  display: flex;
+  flex-wrap: wrap;
+  gap: .5rem;
+}
+.google-workspace-form input {
+  flex: 1 1 200px;
+  min-width: 0;
+}
+.google-workspace-form .btn {
+  min-width: 132px;
+}
+.google-workspace-results,
+.google-workspace-approval {
+  margin: 0;
+}
+.google-workspace-result-card + .google-workspace-result-card {
+  margin-top: 1.25rem;
+  padding-top: 1rem;
+  border-top: 1px solid var(--border, #9eacc033);
+}
+.google-workspace-result-card p {
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+  line-height: 1.6;
+}
+.google-workspace-approval .row {
+  flex-wrap: wrap;
+  gap: .5rem;
+}

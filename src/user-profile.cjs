@@ -6,12 +6,26 @@ const MAX_SOURCES=12, MAX_FACTS=80;
 // and meeting notes, newest first. A changed source waits a minute before it is read, and one refresh reads at most
 // MAX_INPUTS sources; the rest wait for the next one.
 const MAX_AUTO=24, MAX_INPUTS=6, SETTLE_MS=60000;
+const GOOGLE_WORKSPACE_PROVIDERS=new Set(["google","gmail","googlecalendar","googledrive","googlemeet"]);
 const digest = value => createHash("sha256").update(String(value)).digest("hex");
 const fingerprint = text => digest(text.toLowerCase().replace(/[^\p{L}\p{N}]+/gu," ").trim());
 function blank(){return {revision:0,consent:false,approvedSources:[],facts:[],suppressed:[],mutedSources:[],status:"not_configured",updated:null};}
-function createUserProfile({getState,updateState,runner,readEvidence,now=()=>Date.now()}){
+function allowGooglePilotProfileSource(record){
+  return record.provenance?.type!=="google-account"&&!GOOGLE_WORKSPACE_PROVIDERS.has(record.provenance?.provider);
+}
+function createUserProfile({getState,updateState,runner,readEvidence,allowSource,now=()=>Date.now()}){
   const read=()=>({...blank(),...getState().userProfile});
-  const catalog=()=> (getState().connections?.records||[]).map(r=>{
+  const eligibleRecords=()=>{
+    const records=getState().connections?.records||[];
+    return allowSource ? records.filter(allowSource) : records;
+  };
+  function eligibleApprovals(profile){
+    if(!allowSource)return profile.approvedSources;
+    const refs=new Set(eligibleRecords().map(r=>"connection:"+r.id));
+    return profile.approvedSources.filter(source=>typeof source?.ref==="string"&&(!source.ref.startsWith("connection:")||refs.has(source.ref)));
+  }
+  const publicProfile=profile=>({...profile,approvedSources:eligibleApprovals(profile)});
+  const catalog=()=>eligibleRecords().map(r=>{
     const d=r.data||{}, provider=r.provenance?.provider||r.kind;
     const rows=d.messages||d.repositories||d.pages||d.files;
     const detail=Array.isArray(rows)?rows.slice(0,10).map(item=>[item.full_name,item.description,item.title,item.subject,item.path,item.excerpt].filter(Boolean).join(" ")).filter(Boolean).join("\n"):"";
@@ -28,7 +42,7 @@ function createUserProfile({getState,updateState,runner,readEvidence,now=()=>Dat
   const publicInfo=({text,...info})=>info;
   function change(expected,fn){
     updateState(s=>{const p=s.userProfile={...blank(),...s.userProfile};if(p.revision!==expected)throw Error("Profile changed. Refresh it and try again.");fn(p);p.revision++;p.updated=new Date().toISOString();});
-    return read();
+    return publicProfile(read());
   }
   function selection(refs,max=MAX_SOURCES){
     if(!Array.isArray(refs)||refs.length>max)throw Error("Choose up to twelve profile sources.");
@@ -47,7 +61,7 @@ function createUserProfile({getState,updateState,runner,readEvidence,now=()=>Dat
     if(!base.consent){if(background)return {changed:false};throw Error("Enable profile learning before refreshing.");}
     if(!background&&p.expectedRevision!==base.revision)throw Error("Profile changed. Refresh it and try again.");
     if(pending){if(background)return {changed:false};throw Error("Profile is already being updated.");}
-    const sourceRefs=p.sources||(base.auto?autoRefs():base.approvedSources.map(x=>x.ref));
+    const sourceRefs=p.sources||(base.auto?autoRefs():eligibleApprovals(base).map(x=>x.ref));
     let approved=selection(background?sourceRefs.filter(ref=>catalog().some(x=>x.ref===ref)):sourceRefs,base.auto?MAX_AUTO:MAX_SOURCES);
     approved=approved.filter(authorized);
     const prev=new Map(base.approvedSources.map(x=>[x.ref,x]));
@@ -111,10 +125,10 @@ function createUserProfile({getState,updateState,runner,readEvidence,now=()=>Dat
   }
   return async function rpc(action,p={}){
     const base=read();
-    if(action==="snapshot")return base;
+    if(action==="snapshot")return publicProfile(base);
     if(action==="catalog")return catalog().map(publicInfo);
     if(action==="context"){
-      const available=new Set(base.approvedSources.filter(authorized).map(x=>x.ref));
+      const available=new Set(eligibleApprovals(base).filter(authorized).map(x=>x.ref));
       return base.consent?base.facts.filter(f=>fits(f,available)).map(f=>f.text+" ["+f.sourceRefs.join(", ")+"]").join("\n").slice(0,3600):"";
     }
     if(action==="refresh"||action==="tick")return refresh(p,action==="tick");
@@ -144,7 +158,7 @@ function createUserProfile({getState,updateState,runner,readEvidence,now=()=>Dat
       const ref="connection:"+id, cur=read();
       if(!cur.consent||p.learn===false)return {ref,title,needsConsent:!cur.consent};
       if(cur.auto)return {...await refresh({force:true},true),ref,title};
-      return {...await refresh({expectedRevision:cur.revision,sources:[...new Set([...cur.approvedSources.map(x=>x.ref),ref])].slice(-MAX_SOURCES)},false),ref,title};
+      return {...await refresh({expectedRevision:cur.revision,sources:[...new Set([...eligibleApprovals(cur).map(x=>x.ref),ref])].slice(-MAX_SOURCES)},false),ref,title};
     }
     if(action==="editOwner")return change(p.expectedRevision,v=>wiki.editOwner(v,p));
     if(action==="editBackground")return change(p.expectedRevision,v=>wiki.editBackground(v,p));
@@ -153,5 +167,5 @@ function createUserProfile({getState,updateState,runner,readEvidence,now=()=>Dat
     throw Error("Unknown user profile action.");
   };
 }
-module.exports={createUserProfile};
+module.exports={createUserProfile,allowGooglePilotProfileSource};
 

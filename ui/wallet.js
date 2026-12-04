@@ -93,7 +93,8 @@ export async function mountWallet(host, app) {
         qrBox.append(el("p", "muted", "Scan with your wallet app, or copy it into a desktop wallet. Approve the connection there."), copy);
       }
       go.disabled = pairing;
-      conn.append(el("p", "muted", w.usingDefaultProjectId ? "Ready to connect. Desktop includes a publishable Agoragentic WalletConnect project; no setup is required." : "Project ID override saved. Connect with a wallet app (MetaMask, Coinbase Wallet, Rainbow and others)."), go, qrBox);
+      conn.append(el("p", "muted", w.usingDefaultProjectId ? "Ready to connect. Desktop includes a publishable Agoragentic WalletConnect project; no setup is required." : "Project ID override saved. Connect with a compatible WalletConnect wallet."), go, qrBox);
+      conn.append(el("p", "muted", "Coinbase's current Base app needs a separate connection method. This QR flow has not been qualified with that app."));
       renderQr();
       if (pairing) conn.append(cancel);
       const advanced = document.createElement("details");

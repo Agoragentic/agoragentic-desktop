@@ -25,7 +25,7 @@ function createEmbeddedBackgroundRunner({ store, localRunner }) {
     } };
   };
 }
-function createLocalProfile({ store, localRunner, readEvidence, now }) {
-  return createUserProfile({ ...store, readEvidence, now, runner: createEmbeddedBackgroundRunner({ store, localRunner }) });
+function createLocalProfile({ store, localRunner, readEvidence, allowSource, now }) {
+  return createUserProfile({ ...store, readEvidence, allowSource, now, runner: createEmbeddedBackgroundRunner({ store, localRunner }) });
 }
 module.exports = { createEmbeddedBackgroundRunner, createLocalProfile };

@@ -22,6 +22,7 @@ for (const name of [
   "autopilot",
   "platforms",
   "accounts",
+  "googleWorkspace",
   "managed",
   "companion",
   "githubRepo",
@@ -75,6 +76,11 @@ for (const name of [
     return result.value;
   };
 }
+api.onGoogleWorkspaceClosed = (listener) => {
+  const receive = (_event, value) => { if (value && typeof value.id === "string") listener({ id: value.id }); };
+  ipcRenderer.on("desk:google-workspace-closed", receive);
+  return () => ipcRenderer.removeListener("desk:google-workspace-closed", receive);
+};
 api.onBrief = (listener) => {
   const receive = (_event,id) => { if (typeof id === "string") listener(id); };
   ipcRenderer.on("desk:brief-ready", receive);

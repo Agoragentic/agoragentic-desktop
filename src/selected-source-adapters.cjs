@@ -1,5 +1,6 @@
 "use strict";
 const {accountKey} = require("./delegation-policy.cjs");
+const {GOOGLE_PILOT_MESSAGE} = require("./connections.cjs");
 const GMAIL = "https://gmail.googleapis.com/gmail/v1/users/me";
 const NOTION = "https://api.notion.com/v1";
 const notionVersion = [{type:"header",name:"Notion-Version",value:"2022-06-28"}];
@@ -134,7 +135,7 @@ async function providerWrite(provider, action, p, request) {
   }
   throw Error("Unsupported provider action.");
 }
-function createSelectedSourceAdapters({managed,nativeAccounts,notion,getCredential,fetchImpl=fetch}) {
+function createSelectedSourceAdapters({managed,nativeAccounts,notion,getCredential,fetchImpl=fetch,googleWorkspacePilot=false}) {
   async function direct(provider,access,url,method="GET",body,parameters=[],signal) {
     const response=await fetchImpl(url,{method,redirect:"error",headers:{Authorization:"Bearer "+access,...Object.fromEntries(parameters.map(v=>[v.name,v.value])),...(body?{"Content-Type":"application/json"}:{})},...(body?{body:JSON.stringify(body)}:{}),signal:AbortSignal.any([AbortSignal.timeout(18000),...(signal?[signal]:[])])});
     if(!response.ok){const e=Error("The "+provider+" source returned HTTP "+response.status+".");e.definitelyRejected=[400,401,403,404,422].includes(response.status);throw e;}
@@ -170,8 +171,24 @@ function createSelectedSourceAdapters({managed,nativeAccounts,notion,getCredenti
     const kind=raw?.status==="pending" || !snapshot?.configured ? (provider==="notion"?"hosted":"direct") : "managed";
     return {kind,connected:false,authPending:raw?.status==="pending",authMessage:raw?.error||row?.error||managedError||null,userCode:raw?.userCode||null};
   }
-  async function status(provider){const {kind,access,address,...visible}=await route(provider);return visible;}
+  async function status(provider){
+    if(googleWorkspacePilot && provider==="gmail"){
+      const snapshot=await managed?.snapshot?.();
+      const row=snapshot?.providers.find(item=>item.id==="gmail");
+      const native=await nativeAccounts?.rpc("status",{provider:"google"});
+      return {connected:Boolean(row?.connected || native?.connected),canRead:false,accountKey:null,
+        authPending:row?.status==="pending" || native?.status==="pending",authMessage:GOOGLE_PILOT_MESSAGE};
+    }
+    const {kind,access,address,...visible}=await route(provider);return visible;
+  }
   async function auth(provider,action) {
+    if(googleWorkspacePilot && provider==="gmail"){
+      if(action==="connect")throw Error(GOOGLE_PILOT_MESSAGE);
+      const snapshot=await managed?.snapshot?.();
+      if(snapshot?.providers.some(row=>row.id==="gmail" && row.status==="pending"))await managed.rpc(action,{provider});
+      else await nativeAccounts?.rpc(action,{provider:"google"});
+      return status(provider);
+    }
     const state=await route(provider);
     if(action==="connect"&&state.connected)return status(provider);
     if(state.kind==="managed")await managed.rpc(action,{provider});
@@ -180,6 +197,7 @@ function createSelectedSourceAdapters({managed,nativeAccounts,notion,getCredenti
     return status(provider);
   }
   async function invoke(provider,op,p={}) {
+    if(googleWorkspacePilot && provider==="gmail")throw Error(GOOGLE_PILOT_MESSAGE);
     const s=await route(provider);
     if(!s.connected || (op!=="list" && p.accountKey!==s.accountKey))throw Error("The connected account changed. Select the source again.");
     let result;

@@ -31,6 +31,8 @@ jobs:
         run: node --test tests/proactive.test.cjs tests/package-license.test.cjs
       - name: Check setup and wallet recovery behavior
         run: node --test tests/setup-managed-resources.test.cjs tests/resource-plan.test.cjs tests/wallet-connect.test.cjs tests/wallet-funding.test.cjs tests/wallet-connect-relay.test.cjs
+      - name: Check optional Google access and large chat histories
+        run: node --test tests/account-oauth.test.cjs tests/google-workspace-mcp.test.cjs tests/google-workspace-viewer.test.cjs tests/google-workspace-ui.test.cjs tests/google-workspace-isolation.test.cjs tests/connected-apps.test.cjs tests/profile-setup-ui.test.cjs tests/connections-status.test.cjs tests/user-profile.test.cjs tests/history-performance.test.cjs tests/scan-scheduler.test.cjs
 
   recovery-ui:
     name: Recovery UI (${{ matrix.os }})
@@ -50,11 +52,13 @@ jobs:
         env:
           AG_SETUP_RECOVERY_SMOKE_DIR: ${{ runner.temp }}/desktop-setup-recovery
           AG_FUNDING_SMOKE_DIR: ${{ runner.temp }}/desktop-wallet-recovery
+          AG_GOOGLE_SMOKE_DIR: ${{ runner.temp }}/desktop-google-workspace
         shell: bash
         run: |
           set -euo pipefail
           node scripts/smoke-setup-recovery.cjs
           node scripts/smoke-wallet-funding.cjs
+          node scripts/smoke-google-workspace.cjs
       - name: Retain native recovery evidence
         if: always()
         uses: actions/upload-artifact@v4
@@ -67,5 +71,7 @@ jobs:
             ${{ runner.temp }}/desktop-wallet-recovery/receipt.json
             ${{ runner.temp }}/desktop-wallet-recovery/*.png
             ${{ runner.temp }}/desktop-wallet-recovery/failure.txt
+            ${{ runner.temp }}/desktop-google-workspace/receipt.json
+            ${{ runner.temp }}/desktop-google-workspace/*.png
           include-hidden-files: true
           retention-days: 7
