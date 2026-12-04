@@ -34,7 +34,7 @@ if(process.versions.electron){
     fs.writeFileSync(path.join(out,"preload.cjs"),'const {contextBridge,ipcRenderer}=require("electron");contextBridge.exposeInMainWorld("fixture",{wallet:(a,p)=>ipcRenderer.invoke("wallet-test","wallet",a,p),walletFunding:(a,p)=>ipcRenderer.invoke("wallet-test","walletFunding",a,p),payments:(a,p)=>ipcRenderer.invoke("wallet-test","payments",a,p),onWallet:(fn)=>{ipcRenderer.on("wallet-change",fn);}});');
     const fileURL=require("node:url").pathToFileURL;
     const css=["style.css","design-system.css","theme-light.css","theme-light-tuning.css"].map(f=>'<link rel="stylesheet" href="'+fileURL(path.join(root,"ui",f)).href+'">').join("");
-    fs.writeFileSync(path.join(out,"start.mjs"),'import {mountWallet} from '+JSON.stringify(fileURL(path.join(root,"ui/wallet.js")).href)+';await mountWallet(document.getElementById("settings-wallet"),window.fixture);');
+    fs.writeFileSync(path.join(out,"start.mjs"),'import {mountWallet} from '+JSON.stringify(fileURL(path.join(root,"ui/wallet.js")).href)+';await mountWallet(document.getElementById("settings-wallet"),{...window.fixture,walletFunding:async(...args)=>{await window.__walletSnapshotHold;return window.fixture.walletFunding(...args);}});');
     fs.writeFileSync(path.join(out,"index.html"),'<!doctype html><html data-theme="light"><meta charset="utf-8"><meta http-equiv="Content-Security-Policy" content="default-src \'none\'; script-src \'self\' file:; style-src \'self\' file:; img-src \'self\' file:; font-src \'self\' file:"><title>Funding test — synthetic wallet</title>'+css+'<body><main class="page"><div id="settings-wallet" class="settings-section"></div></main><script type="module" src="start.mjs"></script></body></html>');
     win=new BrowserWindow({width:1180,height:1000,show:false,webPreferences:{preload:path.join(out,"preload.cjs"),contextIsolation:true,nodeIntegration:false,sandbox:true,backgroundThrottling:false,offscreen:true}});
     win.webContents.session.webRequest.onBeforeRequest((details,done)=>done({cancel:!details.url.startsWith("file:")}));
@@ -50,9 +50,18 @@ if(process.versions.electron){
     const launch=()=>_electron.launch({executablePath,args:[__filename],env:childEnv,timeout:30000});
     let app=activeApp=await launch();let page=await app.firstWindow();page.setDefaultTimeout(12000);const errors=[];page.on("pageerror",e=>errors.push(e.message));
     assert.equal(await page.getByRole("button",{name:"Cancel connection",exact:true}).count(),0,"idle disconnected view must not offer cancellation");
+    await page.getByLabel("Coinbase wallet network",{exact:true}).selectOption("eip155:84532");
     await page.evaluate(() => window.fixture.wallet("gateNext"));
+    await page.evaluate(() => { window.__walletSnapshotHold = new Promise(resolve => { window.__releaseWalletSnapshot = resolve; }); });
     await page.getByRole("button",{name:"Other wallets · QR",exact:true}).click();
+    assert.equal(await page.getByLabel("Coinbase wallet network",{exact:true}).isDisabled(),true,"network choice must freeze before the start snapshot resolves");
+    await page.evaluate(() => {
+      const stale = document.querySelector('[aria-label="Coinbase wallet network"]');
+      stale.value = "eip155:8453"; stale.dispatchEvent(new Event("change"));
+      window.__releaseWalletSnapshot(); window.__walletSnapshotHold = null;
+    });
     await page.getByRole("button",{name:"Cancel connection",exact:true}).waitFor();
+    assert.equal(await page.getByLabel("Coinbase wallet network",{exact:true}).inputValue(),"eip155:84532","starting a connection must retain the selected network label");
     await page.locator("summary").filter({hasText:"Advanced: use another WalletConnect project"}).click();
     assert.equal(await page.getByRole("button",{name:"Save override",exact:true}).isDisabled(),true,"project changes must wait for cancellation");
     await page.evaluate(() => { window.__oldWalletCard = document.querySelector("#settings-wallet .settings-card"); });
@@ -63,6 +72,7 @@ if(process.versions.electron){
     assert.equal(await page.getByRole("button",{name:"Copy link",exact:true}).count(),1,"pairing link should be visible before approval");
     await page.evaluate(() => window.fixture.wallet("notify"));
     await page.getByRole("img",{name:"Scan with your wallet app",exact:true}).waitFor();
+    assert.equal(await page.getByLabel("Coinbase wallet network",{exact:true}).inputValue(),"eip155:84532","wallet updates must retain the selected network");
     assert.equal(await page.getByRole("button",{name:"Copy link",exact:true}).count(),1,"pairing link should survive a wallet rerender");
     await page.getByRole("button",{name:"Cancel connection",exact:true}).click();
     await page.getByRole("button",{name:"Other wallets · QR",exact:true}).waitFor();

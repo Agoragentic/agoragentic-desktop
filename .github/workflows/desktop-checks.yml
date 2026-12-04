@@ -54,6 +54,7 @@ jobs:
           AG_FUNDING_SMOKE_DIR: ${{ runner.temp }}/desktop-wallet-recovery
           AG_GOOGLE_SMOKE_DIR: ${{ runner.temp }}/desktop-google-workspace
           AG_BROWSER_WALLET_SMOKE_DIR: ${{ runner.temp }}/desktop-browser-wallet
+          AG_INSTALLED_WALLET_SMOKE_DIR: ${{ runner.temp }}/desktop-wallet-main
         shell: bash
         run: |
           set -euo pipefail
@@ -61,6 +62,7 @@ jobs:
           node scripts/smoke-wallet-funding.cjs
           node scripts/smoke-google-workspace.cjs
           node scripts/smoke-wallet-browser.cjs
+          node scripts/smoke-wallet-installed.cjs
       - name: Retain native recovery evidence
         if: always()
         uses: actions/upload-artifact@v4
@@ -77,5 +79,8 @@ jobs:
             ${{ runner.temp }}/desktop-google-workspace/*.png
             ${{ runner.temp }}/desktop-browser-wallet/receipt.json
             ${{ runner.temp }}/desktop-browser-wallet/*.png
+            ${{ runner.temp }}/desktop-wallet-main/receipt.json
+            ${{ runner.temp }}/desktop-wallet-main/*.png
+            ${{ runner.temp }}/desktop-wallet-main/failure.txt
           include-hidden-files: true
           retention-days: 7

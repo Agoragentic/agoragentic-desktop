@@ -14,6 +14,7 @@ export async function mountWallet(host, app) {
   let pairingLink = null;
   let pairingMessage = null;
   let statusMessage = null;
+  let selectedNetwork = "eip155:8453";
   const setStatus = (message) => { statusMessage = message || ""; status.textContent = statusMessage; };
   async function render() {
     const version = ++renderVersion;
@@ -50,11 +51,14 @@ export async function mountWallet(host, app) {
       for (const [value, label] of [["eip155:8453", "Base"], ["eip155:84532", "Base Sepolia · test network"]]) {
         const option = el("option", "", label); option.value = value; network.append(option);
       }
+      network.value = selectedNetwork;
+      network.onchange = () => { if (pairingPhase === "idle") selectedNetwork = network.value; };
       network.disabled = pairing;
       const beginConnection = async (method, chain) => {
         const attempt = ++pairingAttempt;
         pairingPhase = "starting";
         pairingVisible = true;
+        network.disabled = true;
         pairingLink = null;
         statusMessage = null;
         pairingMessage = method === "connectBrowser" ? "Continue in your browser with Coinbase. Keep the wallet page open after connecting." : "Pairing is pending. Cancel connection before changing WalletConnect project settings.";

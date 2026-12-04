@@ -86,6 +86,7 @@ async function launch() {
   await page.getByLabel("Coinbase wallet network", { exact: true }).selectOption("eip155:84532");
   await page.getByRole("button", { name: "Coinbase / Base account", exact: true }).click();
   await page.getByText(/Continue in your browser with Coinbase/).waitFor();
+  assert.equal(await page.getByLabel("Coinbase wallet network", { exact: true }).inputValue(), "eip155:84532", "Pending connection must display the selected test network");
   const browserRoute = await desktop.evaluate(async () => {
     for (let i = 0; i < 200 && !global.__walletSmokeOpen; i++) await new Promise(resolve => setTimeout(resolve, 50));
     if (!global.__walletSmokeOpen) throw Error("Browser wallet launch did not complete");
@@ -93,16 +94,18 @@ async function launch() {
     if (url.hostname !== "127.0.0.1" || url.protocol !== "http:") throw Error("Expected isolated loopback wallet route");
     const page = await fetch(url.origin + url.pathname, { redirect: "error" });
     const sdk = await fetch(url.origin + "/browser-wallet/sdk.js", { redirect: "error" });
-    return { page: page.status, sdk: sdk.status, size: (await sdk.arrayBuffer()).byteLength };
+    return { page: page.status, sdk: sdk.status, size: (await sdk.arrayBuffer()).byteLength, chain: new URLSearchParams(url.hash.slice(1)).get("chain") };
   });
   assert.equal(browserRoute.page, 200); assert.equal(browserRoute.sdk, 200);
   assert.ok(browserRoute.size > 100000, "packaged Coinbase SDK must be served");
+  assert.equal(browserRoute.chain, "eip155:84532", "Browser request must use the displayed network");
   assert.equal((await page.evaluate(() => window.workspace.walletFunding("snapshot"))).wallet.connected, false);
   await page.getByRole("button", { name: "Cancel connection", exact: true }).click();
   await page.getByRole("button", { name: "Cancel connection", exact: true }).waitFor({ state: "hidden" });
   const canceled = await page.evaluate(() => window.workspace.walletFunding("snapshot"));
   assert.equal(canceled.wallet.pairing, false); assert.equal(canceled.wallet.connected, false);
   assert.equal(await page.getByRole("button", { name: "Coinbase / Base account", exact: true }).isEnabled(), true);
+  assert.equal(await page.getByLabel("Coinbase wallet network", { exact: true }).inputValue(), "eip155:84532", "Cancel must keep the selected network for retry");
   await desktop.evaluate(({ shell }) => { shell.openExternal = global.__walletSmokeOriginalOpen; delete global.__walletSmokeOriginalOpen; delete global.__walletSmokeOpen; });
   await page.screenshot({ path: path.join(out, "wallet-onboarding.png") });
   assert.deepEqual(errors, []);
@@ -110,7 +113,7 @@ async function launch() {
   assert.equal(runtime.encryptionAvailable, true);
   if (process.argv[2]) assert.equal(runtime.packaged, true);
   fs.writeFileSync(path.join(out, "receipt.json"), JSON.stringify({ schema: "agoragentic.wallet-installed-smoke.v1", status: "passed", platform: process.platform, ...runtime,
-    checks: ["actual-main-preload", "default-project", "settings-ui", "override-restart", "reset-default", "browser-launch-route", "pinned-sdk-served", "browser-cancel", "OS-encryption-available"], walletRelay: false, realFunds: false, errors }, null, 2));
+    checks: ["actual-main-preload", "default-project", "settings-ui", "override-restart", "reset-default", "browser-launch-route", "pending-network-label", "bridge-network-match", "cancel-network-retained", "pinned-sdk-served", "browser-cancel", "OS-encryption-available"], walletRelay: false, realFunds: false, errors }, null, 2));
   console.log("Installed wallet onboarding passed: " + out);
 })().catch(async e => {
   console.error(e.stack || e.message); process.exitCode = 1;
