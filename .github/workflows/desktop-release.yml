@@ -59,7 +59,7 @@ jobs:
       - uses: actions/checkout@v4
         with: {persist-credentials: false}
       - uses: actions/setup-node@v4
-        with: {node-version: 22}
+        with: {node-version: 24}
       - run: npm ci
       - name: Prepare native Prime binaries used by the Windows integration tests
         shell: pwsh
@@ -82,6 +82,8 @@ jobs:
           CSC_KEY_PASSWORD: ${{ needs.prepare.outputs.channel == 'stable' && secrets.WINDOWS_CSC_KEY_PASSWORD || '' }}
           DESKTOP_WINDOWS_PUBLISHER: ${{ vars.DESKTOP_WINDOWS_PUBLISHER }}
           DESKTOP_APPLE_TEAM: ${{ vars.DESKTOP_APPLE_TEAM }}
+          DESKTOP_GOOGLE_CLIENT_ID: ${{ vars.DESKTOP_GOOGLE_CLIENT_ID }}
+          DESKTOP_GOOGLE_CLIENT_SECRET: ${{ secrets.DESKTOP_GOOGLE_CLIENT_SECRET }}
           PUBLISH: ${{ needs.prepare.outputs.channel == 'stable' }}
         run: |
           if ($env:PUBLISH -eq 'true') {
@@ -129,7 +131,23 @@ jobs:
           path: |
             ${{ needs.prepare.outputs.project }}/.smoke-wallet-*/**/receipt.json
             ${{ needs.prepare.outputs.project }}/.smoke-wallet-*/*.png
+            ${{ needs.prepare.outputs.project }}/.smoke-wallet-*/failure.txt
           include-hidden-files: true
+          retention-days: 7
+      - name: Retain Windows reliability qualification
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: reliability-windows
+          path: |
+            ${{ needs.prepare.outputs.project }}/.build-cache/packages/**/reliability/receipt.json
+            ${{ needs.prepare.outputs.project }}/.build-cache/packages/**/reliability/*.png
+            ${{ needs.prepare.outputs.project }}/.build-cache/packages/**/recovery/receipt.json
+            ${{ needs.prepare.outputs.project }}/.build-cache/packages/**/recovery/*.png
+            ${{ needs.prepare.outputs.project }}/.build-cache/packages/**/history/receipt.json
+            ${{ needs.prepare.outputs.project }}/.build-cache/packages/**/history/*.png
+          include-hidden-files: true
+          if-no-files-found: warn
           retention-days: 7
       - name: Retain Windows local setup qualification
         if: always()
@@ -160,7 +178,7 @@ jobs:
       - uses: actions/checkout@v4
         with: {persist-credentials: false}
       - uses: actions/setup-node@v4
-        with: {node-version: 22}
+        with: {node-version: 24}
       - run: npm ci
       - name: Preflight Electron Mach-O minimum OS
         run: |
@@ -175,7 +193,9 @@ jobs:
           tests/work-routing.test.cjs tests/work-routing-integration.test.cjs
           tests/subscription-runtimes.test.cjs tests/models-page-ui.test.cjs
           tests/room-agents.test.cjs tests/chat-schedules.test.cjs tests/scan-scheduler.test.cjs
-          tests/scheduled-chat.test.cjs
+          tests/scheduled-specialist-reliability.test.cjs tests/github-repo-watch.test.cjs tests/conversation-work-sources.test.cjs tests/trust-check.test.cjs tests/prime-turn-progress.test.cjs tests/scheduled-chat.test.cjs tests/chat-reliability.test.cjs tests/personal-agents.test.cjs tests/inference-stream.test.cjs
+          tests/workspace-transactions.test.cjs tests/workspace-backups.test.cjs tests/workspace-recovery.test.cjs
+          tests/profile-local.test.cjs tests/release-oauth.test.cjs tests/work-overview.test.cjs
           tests/updater.test.cjs tests/updates-from-releases.test.cjs tests/usage-reporting.test.cjs
           tests/wallet-connect.test.cjs tests/wallet-funding.test.cjs tests/x402-pay.test.cjs tests/x402-budget.test.cjs
           tests/ecosystem.test.cjs tests/ecosystem-mutation.test.cjs tests/component-manifest.test.cjs
@@ -194,6 +214,8 @@ jobs:
           APPLE_APP_SPECIFIC_PASSWORD: ${{ needs.prepare.outputs.channel == 'stable' && secrets.APPLE_APP_SPECIFIC_PASSWORD || '' }}
           APPLE_TEAM_ID: ${{ vars.DESKTOP_APPLE_TEAM }}
           DESKTOP_APPLE_TEAM: ${{ vars.DESKTOP_APPLE_TEAM }}
+          DESKTOP_GOOGLE_CLIENT_ID: ${{ vars.DESKTOP_GOOGLE_CLIENT_ID }}
+          DESKTOP_GOOGLE_CLIENT_SECRET: ${{ secrets.DESKTOP_GOOGLE_CLIENT_SECRET }}
           DESKTOP_WINDOWS_PUBLISHER: ${{ vars.DESKTOP_WINDOWS_PUBLISHER }}
           PUBLISH: ${{ needs.prepare.outputs.channel == 'stable' }}
         run: |
@@ -236,7 +258,23 @@ jobs:
           path: |
             ${{ needs.prepare.outputs.project }}/.smoke-wallet-*/**/receipt.json
             ${{ needs.prepare.outputs.project }}/.smoke-wallet-*/*.png
+            ${{ needs.prepare.outputs.project }}/.smoke-wallet-*/failure.txt
           include-hidden-files: true
+          retention-days: 7
+      - name: Retain Mac reliability qualification
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: reliability-macos
+          path: |
+            ${{ needs.prepare.outputs.project }}/.build-cache/**/reliability/receipt.json
+            ${{ needs.prepare.outputs.project }}/.build-cache/**/reliability/*.png
+            ${{ needs.prepare.outputs.project }}/.build-cache/**/recovery/receipt.json
+            ${{ needs.prepare.outputs.project }}/.build-cache/**/recovery/*.png
+            ${{ needs.prepare.outputs.project }}/.build-cache/**/history/receipt.json
+            ${{ needs.prepare.outputs.project }}/.build-cache/**/history/*.png
+          include-hidden-files: true
+          if-no-files-found: warn
           retention-days: 7
       - uses: actions/upload-artifact@v4
         with:
@@ -263,7 +301,7 @@ jobs:
       - uses: actions/checkout@v4
         with: {persist-credentials: false}
       - uses: actions/setup-node@v4
-        with: {node-version: 22}
+        with: {node-version: 24}
       - uses: actions/download-artifact@v4
         with:
           pattern: desktop-*
@@ -277,6 +315,8 @@ jobs:
           GH_TOKEN: ${{ github.token }}
           DESKTOP_WINDOWS_PUBLISHER: ${{ vars.DESKTOP_WINDOWS_PUBLISHER }}
           DESKTOP_APPLE_TEAM: ${{ vars.DESKTOP_APPLE_TEAM }}
+          DESKTOP_GOOGLE_CLIENT_ID: ${{ vars.DESKTOP_GOOGLE_CLIENT_ID }}
+          DESKTOP_GOOGLE_CLIENT_SECRET: ${{ secrets.DESKTOP_GOOGLE_CLIENT_SECRET }}
         run: |
           set -euo pipefail
           : "${DESKTOP_UPDATE_KEY_PEM:?Update signing key required}"
@@ -316,7 +356,7 @@ jobs:
       - uses: actions/checkout@v4
         with: {fetch-depth: 0, persist-credentials: false}
       - uses: actions/setup-node@v4
-        with: {node-version: 22}
+        with: {node-version: 24}
       - uses: actions/download-artifact@v4
         with:
           pattern: "*-upgrade-*"

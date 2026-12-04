@@ -5,6 +5,7 @@ const fs = require("node:fs");
 const os = require("node:os");
 const path = require("node:path");
 const {spawn,execFile} = require("node:child_process");
+const { isCompletionStream, readCompletionStream } = require("./inference-stream.cjs");
 const runFile=require("node:util").promisify(execFile);
 
 const PROVIDERS = new Set(["codex", "claude", "api"]);
@@ -145,7 +146,7 @@ function cliArguments(config,cwd){
          "--no-session-persistence","--disable-slash-commands","--permission-mode","dontAsk",...chosenModel];
 }
 
-function createDesktopInference({ getState, updateState, encrypt, decrypt, fetchImpl = globalThis.fetch, scratchRoot, detectAuth=authAvailable }) {
+function createDesktopInference({ getState, readState = select => select(getState()), updateState, encrypt, decrypt, fetchImpl = globalThis.fetch, scratchRoot, detectAuth=authAvailable }) {
   let authenticated={codex:false,claude:false};
   const snapshot = () => {
     const config = getState().desktopInference || {};
@@ -174,21 +175,29 @@ function createDesktopInference({ getState, updateState, encrypt, decrypt, fetch
     });
     return snapshot();
   };
-  const complete = async (messages, signal, expectedIdentity) => {
+  const complete = async (messages, signal, expectedIdentity, { onText } = {}) => {
+    signal?.throwIfAborted();
     const normalized = normalizeMessages(messages);
-    const current = identity(getState());
+    const current = readState(identity);
     if (expectedIdentity && expectedIdentity !== current) throw Error("Inference settings changed; review and retry.");
-    const config = getState().desktopInference || {};
+    const config = readState(state => state.desktopInference) || {};
     if (!PROVIDERS.has(config.provider)) throw Error("Select an inference provider first.");
     if (config.provider === "api") {
       const endpoint = validateApiEndpoint(config.endpoint);
+      const streaming = typeof onText === "function" && /\/chat\/completions\/?$/.test(new URL(endpoint).pathname);
       const headers = { "content-type": "application/json" };
       if (config.apiKey) headers.authorization = `Bearer ${decrypt(Buffer.from(config.apiKey, "base64")).toString("utf8")}`;
-      const response = await fetchImpl(endpoint, { method: "POST", headers, redirect: "error", body: JSON.stringify({ model: config.model, messages: normalized, stream: false }), signal });
+      const response = await fetchImpl(endpoint, { method: "POST", headers, redirect: "error", body: JSON.stringify({ model: config.model, messages: normalized, stream: streaming }), signal });
       if (!response.ok) throw Error(`Inference API returned HTTP ${response.status}.`);
-      const data = await boundedJson(response);
+      const data = streaming && isCompletionStream(response)
+        ? await readCompletionStream(response, { signal, onText: text => {
+          if (readState(identity) !== current) throw Error("Inference settings changed during the request.");
+          onText(text);
+        } })
+        : await boundedJson(response);
+      signal?.throwIfAborted();
       const text = data.choices?.[0]?.message?.content || data.output_text || data.output;
-      if (identity(getState()) !== current) throw Error("Inference settings changed during the request.");
+      if (readState(identity) !== current) throw Error("Inference settings changed during the request.");
       if (typeof text !== "string" || !text.trim()) throw Error("The inference API returned no text.");
       return text.trim();
     }
@@ -201,7 +210,7 @@ function createDesktopInference({ getState, updateState, encrypt, decrypt, fetch
     const args=cliArguments(config,cwd);
     try {
       const answer=await run(command,args,prompt,{cwd,signal});
-      if(identity(getState())!==current)throw Error("Inference settings changed during the request.");
+      if(readState(identity)!==current)throw Error("Inference settings changed during the request.");
       return answer;
     }
     finally { fs.rmSync(cwd, { recursive: true, force: true }); }

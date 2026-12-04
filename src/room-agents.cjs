@@ -494,7 +494,9 @@ const goal=updateState(state=>{const goals=roomGoalState(state), row={id:"roomgo
     }
     let proposal=null;
     const replies=[],completedRunners=[],history=first.chat.messages.slice(-10).map(m=>(m.agentName||m.role)+": "+m.content.slice(0,600)).join("\n");
-    const signal=AbortSignal.timeout(Math.min(15*60*1000,first.members.length*100000));
+    const timeout=AbortSignal.timeout(Math.min(15*60*1000,first.members.length*100000));
+    const signal=options.signal ? AbortSignal.any([options.signal,timeout]) : timeout;
+    signal.throwIfAborted();
     const sendResourceWait=meta=>updateState(state=>{
       const chat=state.conversations.find(item=>item.id===id);if(!chat)return;
       const at=new Date().toISOString();chat.inFlight={...(chat.inFlight||{}),text:String(message).slice(0,6000),at,resourceWait:{phase:"before-inference",reason:String(meta?.reason||"Waiting for local memory").slice(0,240),at:chat.inFlight?.resourceWait?.at||at}};
@@ -535,12 +537,14 @@ const goal=updateState(state=>{const goals=roomGoalState(state), row={id:"roomgo
         // A reply that opens by tagging a room member ("@Scout Your shop is…") reads as noise; the tag goes.
         for(const m of selectedMembers){const head=String(result).match(/^\s*@([^\s,:]+)[,:]?\s+/);if(head&&head[1].toLowerCase()===m.name.toLowerCase().replace(/\s+/g,"")){result=result.slice(head[0].length);result=(result[0]||"").toUpperCase()+result.slice(1);break;}}
         const cleanResult=result.trim().slice(0,8000), surface=await generatedSurface(cleanResult,message,signal);
+        signal.throwIfAborted();
         const replyMeta=executionMeta(agentRunner);
         replies.push({role:"assistant",kind:"room-agent-reply",content:cleanResult,...(replyMeta||{}),...(agentRunner.lastTools?.length?{tools:[...new Set(agentRunner.lastTools)]}:{}),...(agentRunner.lastPrimeProgress?{primeProgress:agentRunner.lastPrimeProgress,toolReceipts:agentRunner.lastToolReceipts||[]}:{}),...(surface?{generatedSurface:surface}:{}),...stamp,...(privateTurn?{privateWork:true}:{}),agentAvatarSerial:agent.avatarSerial,created:new Date().toISOString()});
         completedRunners.push(agentRunner);
       }
       guard();
       readDrafts();
+      signal.throwIfAborted();
       return updateState(state=>{
         const chat=state.conversations.find(c=>c.id===id);
         if(chat.inFlight)delete chat.inFlight;

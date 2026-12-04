@@ -7,18 +7,24 @@ const root = path.resolve(__dirname, "..");
 const out = process.env.AG_INSTALLED_WALLET_SMOKE_DIR || fs.mkdtempSync(path.join(root, ".smoke-wallet-installed-"));
 if (!path.isAbsolute(out)) throw Error("An absolute isolated evidence directory is required.");
 fs.mkdirSync(out, { recursive: true });
+const profile = path.join(out, "profile");
+if (fs.existsSync(profile)) throw Error("Use a new isolated wallet smoke profile.");
+fs.mkdirSync(profile);
+// Generic first-run setup has its own native smoke. Start this wallet-settings
+// fixture after that boundary, with no wallet state, accounts or model work.
+fs.writeFileSync(path.join(profile, "workspace.json"), JSON.stringify({
+  version: 1, setupComplete: true, settings: { provider: "starter", model: "" }, conversations: [],
+  autopilot: { enabled: false, everEnabled: true, paused: true, running: false }, usageReporting: { enabled: false },
+}));
 const executablePath = process.argv[2] ? path.resolve(process.argv[2]) : require("electron");
 let desktop;
 async function launch() {
   desktop = await _electron.launch({ executablePath, args: process.argv[2] ? [] : [root], timeout: 45000,
-    env: { ...process.env, ELECTRON_RUN_AS_NODE: undefined, AGORAGENTIC_DESKTOP_DATA: path.join(out, "profile") } });
+    env: { ...process.env, ELECTRON_RUN_AS_NODE: undefined, AGORAGENTIC_DESKTOP_DATA: profile, AGORAGENTIC_DESKTOP_TEST: "1" } });
   const page = await desktop.firstWindow();
   page.setDefaultTimeout(20000);
   const settings = await page.evaluate(() => window.workspace.settings("get"));
-  if (!settings.setupComplete) {
-    await page.getByRole("button", { name: "Set up a local model", exact: true }).click();
-    await page.getByRole("button", { name: "Open workspace without setup", exact: true }).click();
-  }
+  assert.equal(settings.setupComplete, true, "Wallet fixture starts after separately qualified generic setup");
   await page.getByRole("button", { name: "Settings", exact: true }).click();
   await page.getByRole("button", { name: "Wallet & agent funding", exact: true }).click();
   await page.getByRole("button", { name: "Connect wallet", exact: true }).waitFor();
@@ -56,5 +62,9 @@ async function launch() {
   console.log("Installed wallet onboarding passed: " + out);
 })().catch(async e => {
   console.error(e.stack || e.message); process.exitCode = 1;
-  try { const page = await desktop.firstWindow(); fs.writeFileSync(path.join(out, "failure.txt"), await page.locator("body").innerText()); } catch {}
+  try {
+    const page = await desktop.firstWindow();
+    fs.writeFileSync(path.join(out, "failure.txt"), await page.locator("body").innerText());
+    await page.screenshot({ path: path.join(out, "failure.png"), animations: "disabled", timeout: 5000 });
+  } catch {}
 }).finally(async () => { await desktop?.close().catch(() => {}); });

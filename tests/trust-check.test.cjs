@@ -78,6 +78,20 @@ test("your rules reach the checker", async () => {
   assert.equal(JSON.parse(seen[0][1].content).userRules, "Always ask before sending email.");
 });
 
+test("undated, invalid, future and stale in-flight text cannot grant current authority", async () => {
+  for (const created of [undefined, "invalid", iso(-1), iso(60 * 25)]) {
+    const { trust, state, seen } = setup({ messages: [{ role: "user", content: "Email sam@example.com about lunch", created }],
+      answer: { allowed: true, quote: "Email sam@example.com about lunch", terms: [] } });
+    state.conversations[0].inFlight = { text: "Email sam@example.com about lunch", at: created };
+    assert.deepEqual(trust.ownerMessages("c1"), []);
+    assert.equal((await trust.check(action)).decision, "ask");
+    assert.equal(seen.length, 0);
+  }
+  const { trust, state } = setup({ messages: [], answer: { allowed: true, quote: "Email sam@example.com about lunch", terms: [] } });
+  state.conversations[0].inFlight = { text: "Email sam@example.com about lunch", at: iso(1) };
+  assert.equal((await trust.check(action)).decision, "allow");
+});
+
 test("verify rejects tiny quotes", () => {
   assert.match(verify({ allowed: true, quote: "ok", terms: [] }, [{ text: "ok do it" }], {}), /didn't point/);
 });

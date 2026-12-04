@@ -27,6 +27,7 @@ function safeMessages(messages) {
 }
 
 async function runPiTurn({ endpoint: target, token = "", model, messages = [], descriptors = [], execute, signal, fetchImpl, onToolActivity, activityRunId } = {}) {
+  signal?.throwIfAborted();
   const baseUrl = endpoint(target);
   if (!baseUrl) throw Error("Pi requires a local OpenAI-compatible /v1 loopback endpoint.");
   if (typeof model !== "string" || !model.trim()) throw Error("Choose a local Pi model.");
@@ -94,14 +95,20 @@ async function runPiTurn({ endpoint: target, token = "", model, messages = [], d
   });
   const stop = () => agent.abort();
   signal?.addEventListener("abort", stop, { once: true });
-  const prompt = last?.role === "user" ? textFrom(last) || "Continue the conversation." : "Continue the conversation.";
-  if (last?.role === "user" || !last) await agent.prompt(prompt);
-  else await agent.continue();
-  const final = agent.state.messages.at(-1);
-  const text = textFrom(final);
-  const called = agent.state.messages.flatMap((m) => Array.isArray(m.content) ? m.content.filter((x) => x?.type === "toolCall").map((x) => x.name) : []);
-  signal?.removeEventListener("abort", stop);
-  return { text, receipts, tools: [...new Set(called.map((name) => wireToHost.get(name) || name))] };
+  try {
+    signal?.throwIfAborted();
+    const prompt = last?.role === "user" ? textFrom(last) || "Continue the conversation." : "Continue the conversation.";
+    if (last?.role === "user" || !last) await agent.prompt(prompt);
+    else await agent.continue();
+    signal?.throwIfAborted();
+    const final = agent.state.messages.at(-1);
+    if (final?.stopReason === "aborted" || final?.stopReason === "error") throw Error("Pi stopped before completing the model response.");
+    const text = textFrom(final);
+    const called = agent.state.messages.flatMap((m) => Array.isArray(m.content) ? m.content.filter((x) => x?.type === "toolCall").map((x) => x.name) : []);
+    return { text, receipts, tools: [...new Set(called.map((name) => wireToHost.get(name) || name))] };
+  } finally {
+    signal?.removeEventListener("abort", stop);
+  }
 }
 
 module.exports = { endpoint, runPiTurn };

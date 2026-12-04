@@ -1,4 +1,5 @@
 "use strict";
+const { isCompletionStream, readCompletionStream } = require("./inference-stream.cjs");
 
 const PROVIDERS = Object.freeze({
   openai: {
@@ -178,7 +179,7 @@ function createProviders({
   if (typeof fetchImpl !== "function")
     throw new TypeError("fetchImpl must be a function");
 
-  async function request(providerId, path, options = {}) {
+  async function request(providerId, path, options = {}, onText) {
     const provider = providerOf(providerId);
     const key = getKey(providerId);
     if (!key) throw new Error(`${provider.label} API key is required.`);
@@ -193,13 +194,17 @@ function createProviders({
       headers["anthropic-version"] = "2023-06-01";
     } else if (providerId === "gemini") headers["x-goog-api-key"] = key;
     else headers.Authorization = `Bearer ${key}`;
+    const timeout = AbortSignal.timeout(options.method === "POST" ? 180000 : 15000);
+    const signal = options.signal ? AbortSignal.any([options.signal, timeout]) : timeout;
     const response = await fetchImpl(`${provider.base}${path}`, {
       ...options,
       headers,
       redirect: "error",
-      signal: AbortSignal.timeout(options.method === "POST" ? 180000 : 15000),
+      signal,
     });
-    const data = await readJson(response);
+    const data = response.ok && onText && isCompletionStream(response)
+      ? await readCompletionStream(response, { signal, onText })
+      : await readJson(response);
     if (!response.ok) {
       const error = errorFrom(providerId, response, data);
       error.message = error.message.replaceAll(key, "[redacted]");
@@ -238,11 +243,13 @@ function createProviders({
     return [...values].sort();
   }
 
-  async function complete({ provider: providerId, model, messages }) {
+  async function complete({ provider: providerId, model, messages, signal, onText }) {
+    signal?.throwIfAborted();
     const provider = providerOf(providerId);
     const selectedModel = String(model || "").trim();
     if (!selectedModel) throw new TypeError("model is required");
     const history = cloneMessages(messages);
+    const streaming = typeof onText === "function" && (providerId === "openai" || providerId === "openrouter");
     let path = provider.complete.replace(
       "{model}",
       encodeURIComponent(selectedModel),
@@ -257,6 +264,7 @@ function createProviders({
       body = {
         model: selectedModel,
         messages: history,
+        ...(streaming ? { stream: true, stream_options: { include_usage: true } } : {}),
         ...(providerId === "openai"
           ? { max_completion_tokens: 2048 }
           : { max_tokens: 1024 }),
@@ -266,7 +274,9 @@ function createProviders({
     const data = await request(providerId, path, {
       method: "POST",
       body: JSON.stringify(body),
-    });
+      signal,
+    }, streaming ? onText : undefined);
+    signal?.throwIfAborted();
     onUsage?.({ provider: providerId, model: selectedModel, ms: Date.now() - started, ...usageOf(providerId, data) });
     const reply = extractReply(providerId, data);
     if (!reply.trim()) throw new Error(`${provider.label} returned no text.`);

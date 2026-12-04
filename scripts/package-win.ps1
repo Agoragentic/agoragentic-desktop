@@ -38,6 +38,15 @@ try {
   if($LASTEXITCODE -ne 0){throw 'Archive verification failed.'}
   Write-Output $evidence
   Set-Content -LiteralPath (Join-Path $buildRoot 'archive-verification.json') -Value $evidence -Encoding utf8
+  $env:AG_RELIABILITY_SMOKE_DIR=Join-Path $buildRoot 'reliability'
+  & node (Join-Path $PSScriptRoot 'smoke-reliability.cjs') (Join-Path $unpacked 'Agoragentic Desktop.exe')
+  if($LASTEXITCODE -ne 0){throw 'The verified archive failed chat, cancellation, storage or backup checks.'}
+  $env:AG_RECOVERY_SMOKE_DIR=Join-Path $buildRoot 'recovery'
+  & node (Join-Path $PSScriptRoot 'smoke-workspace-recovery.cjs') (Join-Path $unpacked 'Agoragentic Desktop.exe')
+  if($LASTEXITCODE -ne 0){throw 'The verified archive failed isolated history recovery checks.'}
+  $env:AG_HISTORY_SMOKE_DIR=Join-Path $buildRoot 'history'
+  & node (Join-Path $PSScriptRoot 'smoke-chat-history.cjs') (Join-Path $unpacked 'Agoragentic Desktop.exe')
+  if($LASTEXITCODE -ne 0){throw 'The verified archive failed earlier-history navigation checks.'}
   & node (Join-Path $PSScriptRoot 'smoke-personal-agent.cjs') (Join-Path $unpacked 'Agoragentic Desktop.exe')
   if($LASTEXITCODE -ne 0){throw 'The verified archive failed its application startup test.'}
   & node (Join-Path $PSScriptRoot 'smoke-usage-reporting.cjs') (Join-Path $unpacked 'Agoragentic Desktop.exe')

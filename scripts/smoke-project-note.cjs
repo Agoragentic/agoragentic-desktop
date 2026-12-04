@@ -1,4 +1,5 @@
 "use strict";
+const { readSmokeWorkspace } = require("./smoke-workspace-storage.cjs");
 const assert=require("node:assert/strict"),fs=require("node:fs"),path=require("node:path"),os=require("node:os");
 const {randomUUID,createHash}=require("node:crypto");
 const {execFileSync}=require("node:child_process");
@@ -17,7 +18,7 @@ fs.writeFileSync(path.join(repo,"README.md"),"# Starling\n\nStarling is an offli
 fs.writeFileSync(path.join(repo,"package.json"),JSON.stringify({name:"starling-survey",version:"1.0.0",description:"An offline bird survey notebook."}));
 execFileSync("git",["init","--quiet",repo],{windowsHide:true});
 const sha=b=>createHash("sha256").update(b).digest("hex");
-const read=()=>JSON.parse(fs.readFileSync(file));
+const read=()=>readSmokeWorkspace(profile);
 const tasks=()=>read().conversations.find(c=>c.id===cid).messages.filter(m=>m.kind==="project-note-task").map(m=>m.projectTask);
 const errors=[],launches=[],timing={};
 let app,page;

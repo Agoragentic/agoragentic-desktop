@@ -1,4 +1,5 @@
 "use strict";
+const { readSmokeWorkspace, updateSmokeWorkspace } = require("./smoke-workspace-storage.cjs");
 const assert=require("node:assert/strict");
 const { _electron:electron }=require("playwright-core");
 const fs=require("node:fs");
@@ -132,7 +133,7 @@ async function run() {
     const prompt=JSON.stringify(requests[0].messages);
     assert.match(prompt,/violet lighthouse/i);assert.match(prompt,/saffron atlas/i);
     assert.match(prompt,/chart\.png/i);
-    const state=JSON.parse(fs.readFileSync(path.join(profile,"workspace.json")));
+    const state=readSmokeWorkspace(profile);
     const msg=state.conversations.find(c=>c.id===chatId).messages.find(m=>m.role==="user");
     assert.equal(msg.attachments.length,2);
     const id=msg.attachments[0].id;
@@ -154,10 +155,9 @@ async function run() {
     let bundledReplyLength=0;
     if (process.argv[2]) {
       await app.close();
-      const stateFile=path.join(profile,"workspace.json");
-      const isolated=JSON.parse(fs.readFileSync(stateFile));
-      isolated.settings={provider:"starter",model:"",endpoint:"http://127.0.0.1:1234/v1"};
-      fs.writeFileSync(stateFile,JSON.stringify(isolated));
+      updateSmokeWorkspace(profile, state => {
+        state.settings = { provider: "starter", model: "", endpoint: "http://127.0.0.1:1234/v1" };
+      });
       ({app,page}=await launch());
       await page.getByRole("button",{name:"Separate room",exact:true}).click();
       await page.getByRole("heading",{name:"Separate room",exact:true}).waitFor();
@@ -169,7 +169,7 @@ async function run() {
       await reply.waitFor({timeout:110000});
       assert.equal(await reply.locator(".turn-label").innerText(),"Elsewhere");
       assert.equal(requests.length,1);
-      const final=JSON.parse(fs.readFileSync(stateFile)).conversations.find(c=>c.id===otherId);
+      const final=readSmokeWorkspace(profile).conversations.find(c=>c.id===otherId);
       assert.equal(final.messages[0].attachments.length,1);
       assert.equal(final.messages[1].kind,"room-agent-reply");
       assert.ok(final.messages[1].content.trim().length>8);

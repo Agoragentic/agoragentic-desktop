@@ -41,12 +41,18 @@ function createAgentBrowser({
   session,
   trustCheck,
   queueApproval,
+  runAuthorized = (_request, work) => work({ markDispatched() {} }),
+  heldApproval = () => null,
+  allowed = () => true,
   withdrawApproval = () => {},
   onChange = () => {},
   record = () => {},
   vault = null,
 }) {
   const contexts = new Map();
+  const mayUseBrowser = (agentId) => {
+    if (agentId && !allowed(agentId)) throw Error("This agent is no longer allowed to use the browser.");
+  };
   function status() {
     const agents = [...contexts.values()]
       .filter((c) => c.win && !c.win.isDestroyed())
@@ -253,8 +259,9 @@ function createAgentBrowser({
       throw Error("Read the page first, then use an element number from it.");
     return el;
   };
-  async function act(c, code, epoch = c.controlEpoch) {
+  async function act(c, code, epoch = c.controlEpoch, beforeDispatch) {
     canAgentAct(c, epoch);
+    beforeDispatch?.();
     const result = await c.win.webContents.executeJavaScriptInIsolatedWorld(
       999,
       [{ code }],
@@ -266,8 +273,16 @@ function createAgentBrowser({
     "document.querySelector('[data-agoragentic-id=\"" +
     String(Number(id)) +
     "\"]')";
-  async function guarded(c, { who, tool, args, describe, run }) {
+  async function guarded(c, { who, tool, args, describe, run, signal }) {
     canAgentAct(c);
+    signal?.throwIfAborted();
+    const approval = { serverId: "builtin:browser", tool, args: { ...args, agentId: who.agentId } };
+    const blocked = () => {
+      const receiptId = heldApproval(approval);
+      return receiptId && { receiptId, effectStatus: "unknown", message: "Check the previous browser approval before repeating this action." };
+    };
+    const beforeTrust = blocked();
+    if (beforeTrust) return beforeTrust;
     const decision = await trustCheck({
       conversationId: who.conversationId,
       agentId: who.agentId,
@@ -276,13 +291,21 @@ function createAgentBrowser({
       tool,
       description: describe,
       args,
+      signal,
     }).catch(() => null);
+    signal?.throwIfAborted();
+    mayUseBrowser(who.agentId);
+    const afterTrust = blocked();
+    if (afterTrust) return afterTrust;
     const key = [args.page, tool, args.button || args.field || ""].join("\n");
     if (decision?.decision === "allow") {
       if (c.held.has(key)) {
         withdrawApproval(c.held.get(key));
         c.held.delete(key);
       }
+      const result = await runAuthorized({ ...approval, serverName: "Browser", agentId: who.agentId,
+        agentName: who.agentName, conversationId: who.conversationId, trustQuote: decision.quote },
+      ({ markDispatched }) => run(() => { signal?.throwIfAborted(); mayUseBrowser(who.agentId); markDispatched(); }));
       record({
         app: "Browser",
         tool,
@@ -290,14 +313,12 @@ function createAgentBrowser({
         result: "ran",
         detail: "allowed by your request: “" + clean(decision.quote, 120) + "”",
       });
-      return run();
+      return result;
     }
     if (c.held.has(key)) withdrawApproval(c.held.get(key));
     const pendingId = queueApproval({
-      serverId: "builtin:browser",
+      ...approval,
       serverName: "Browser",
-      tool,
-      args: { ...args, agentId: who.agentId },
       agentId: who.agentId,
       agentName: who.agentName,
       conversationId: who.conversationId,
@@ -318,11 +339,11 @@ function createAgentBrowser({
         "This step can change something and the permission check held it. An approval card was added to the conversation.",
     };
   }
-  async function click(id, who) {
+  async function click(id, who, signal) {
     const c = ensureFor(who);
     const el = element(c, id);
     const expected = c.lastSnapshot;
-    const run = async () => {
+    const run = async (beforeDispatch) => {
       requireSnapshot(c, expected);
       const epoch = c.controlEpoch;
       const ok = await act(
@@ -331,6 +352,7 @@ function createAgentBrowser({
           target(id) +
           "; if (!e) return false; e.scrollIntoView({block:'center'}); e.click(); return true; })()",
         epoch,
+        beforeDispatch,
       );
       if (!ok) throw Error("That element is gone. Read the page again.");
       await settle(c, 250, 8000, epoch);
@@ -351,10 +373,10 @@ function createAgentBrowser({
         ...(fields ? { form: fields } : {}),
       },
       describe: "Press “" + el.label + "” on " + c.lastSnapshot.url,
-      run,
+      run, signal,
     });
   }
-  async function fill(c, id, text, submit, expected = c.lastSnapshot) {
+  async function fill(c, id, text, submit, expected = c.lastSnapshot, beforeDispatch) {
     requireSnapshot(c, expected);
     const epoch = c.controlEpoch;
     const ok = await act(
@@ -375,6 +397,7 @@ function createAgentBrowser({
           : "") +
         " return true; })()",
       epoch,
+      beforeDispatch,
     );
     if (ok === "no-option")
       throw Error("That dropdown has no option like that.");
@@ -382,7 +405,7 @@ function createAgentBrowser({
     await settle(c, submit ? 400 : 60, 8000, epoch);
     return view(await snapshot(c, epoch));
   }
-  async function type(id, text, submit, who) {
+  async function type(id, text, submit, who, signal) {
     const c = ensureFor(who);
     const el = element(c, id);
     const expected = c.lastSnapshot;
@@ -393,7 +416,7 @@ function createAgentBrowser({
         "That's a password, card or code field. Ask the user to fill it in the Agent browser window themselves.",
       );
     text = String(text ?? "").slice(0, 2000);
-    const run = () => fill(c, id, text, submit, expected);
+    const run = (beforeDispatch) => fill(c, id, text, submit, expected, beforeDispatch);
     if (
       !submit ||
       /search|query|find|^q$/i.test(el.label + " " + (el.type || ""))
@@ -405,16 +428,18 @@ function createAgentBrowser({
       args: { page: c.lastSnapshot.url, field: el.label, text },
       describe:
         "Type into “" + el.label + "” and submit on " + c.lastSnapshot.url,
-      run,
+      run, signal,
     });
   }
-  async function fillLogin(c) {
+  async function fillLogin(c, beforeDispatch, epoch = c.controlEpoch) {
     const url = c.win.webContents.getURL();
     const login = await vault?.loginFor(url);
     if (!login)
       throw Error(
         "There's no saved login for this site. Sign in yourself in the Agent browser window.",
       );
+    if (c.win.webContents.getURL() !== url)
+      throw Error("The sign-in page changed before the saved login could be filled.");
     const filled = await act(
       c,
       "(() => { const vis = (e) => { const r = e.getBoundingClientRect(); return r.width > 1 && r.height > 1; }; const pw = [...document.querySelectorAll('input[type=password]')].find(vis); if (!pw) return 'nopw'; const fields = [...(pw.form || document).querySelectorAll('input')].filter((e) => vis(e) && /^(text|email|tel|)$/.test(e.type) && !/search/i.test(e.name + e.id)); const user = fields.filter((e) => e.compareDocumentPosition(pw) & Node.DOCUMENT_POSITION_FOLLOWING).pop() || fields[0]; const put = (e, v) => { e.setAttribute('data-agoragentic-vault', ''); const set = Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value').set; e.focus(); set.call(e, v); e.dispatchEvent(new Event('input', {bubbles:true})); e.dispatchEvent(new Event('change', {bubbles:true})); }; if (user) put(user, " +
@@ -422,6 +447,8 @@ function createAgentBrowser({
         "); put(pw, " +
         JSON.stringify(login.password) +
         "); return user ? 'both' : 'pw'; })()",
+      epoch,
+      beforeDispatch,
     );
     if (filled === "nopw")
       throw Error(
@@ -475,7 +502,7 @@ function createAgentBrowser({
         host: "desktop-browser",
         trustedReadOnly: false,
         identity: (a) => browserIdentity(who, "browser_click", a),
-        execute: (a) => click(a.id, who),
+        execute: (a, signal) => click(a.id, who, signal),
       },
       {
         wire: "browser_type",
@@ -494,7 +521,7 @@ function createAgentBrowser({
         host: "desktop-browser",
         trustedReadOnly: false,
         identity: (a) => browserIdentity(who, "browser_type", a),
-        execute: (a) => type(a.id, a.text, a.submit === true, who),
+        execute: (a, signal) => type(a.id, a.text, a.submit === true, who, signal),
       },
       {
         wire: "browser_sign_in",
@@ -505,14 +532,15 @@ function createAgentBrowser({
         host: "desktop-browser",
         trustedReadOnly: false,
         identity: (a) => browserIdentity(who, "browser_sign_in", a),
-        execute: async () => {
+        execute: async (_args, signal) => {
           const c = ensureFor(who);
           return guarded(c, {
             who,
             tool: "sign_in",
             args: { page: c.win.webContents.getURL() },
             describe: "Sign in on " + c.win.webContents.getURL(),
-            run: () => fillLogin(c),
+            run: (beforeDispatch) => fillLogin(c, beforeDispatch),
+            signal,
           });
         },
       },
@@ -537,9 +565,16 @@ function createAgentBrowser({
           return view(await snapshot(c));
         },
       },
-    ];
+    ].map(tool => ({ ...tool, execute: (args, signal) => {
+      signal?.throwIfAborted();
+      mayUseBrowser(who.agentId);
+      return tool.execute(args, signal);
+    } }));
   }
-  async function runApproved(tool, args) {
+  async function runApproved(tool, args, who = {}) {
+    if (who.approvalId && (args?.agentId || null) !== (who.agentId || null))
+      throw Error("The approved browser profile changed.");
+    mayUseBrowser(args?.agentId);
     const c = ensure(args?.agentId ? `agent:${args.agentId}` : "default");
     const epoch = c.controlEpoch;
     canAgentAct(c, epoch);
@@ -552,34 +587,34 @@ function createAgentBrowser({
         "The browser has moved on from that page. Ask the agent to try again.",
       );
     const fresh = await snapshot(c, epoch);
-    if (tool === "click") {
-      const el = fresh.elements.find((e) => e.label === args.button);
-      if (!el) throw Error("That button is no longer on the page.");
-      if (
-        args.form &&
-        JSON.stringify(el.form || {}) !== JSON.stringify(args.form)
-      )
-        throw Error("The form changed after you approved it.");
-      await act(
-        c,
-        "(() => { const e = " + target(el.id) + "; e?.click(); })()",
-        epoch,
-      );
-    } else if (tool === "sign_in") {
-      canAgentAct(c, epoch);
-      return (await fillLogin(c)).message;
-    } else if (tool === "submit_form") {
-      const el = fresh.elements.find(
-        (e) => e.kind === "field" && e.label === args.field && !e.sensitive,
-      );
-      if (!el) throw Error("That field is no longer on the page.");
-      c.lastSnapshot = fresh;
-      await fill(c, el.id, String(args.text ?? ""), true);
-      return "Submitted.";
-    } else throw Error("Unknown browser step.");
-    await settle(c, 250, 8000, epoch);
-    const after = await snapshot(c, epoch);
-    return "Done. Now on " + after.title + " (" + after.url + ").";
+    if (fresh.url !== args.page) throw Error("The browser page changed before the approved action.");
+    let dispatched = false;
+    const beforeDispatch = () => { mayUseBrowser(args?.agentId); dispatched = true; };
+    try {
+      if (tool === "click") {
+        const matches = fresh.elements.filter((e) => e.label === args.button);
+        if (matches.length !== 1) throw Error("The approved button is missing or ambiguous on this page.");
+        const [el] = matches;
+        if (JSON.stringify(el.form || {}) !== JSON.stringify(args.form || {}))
+          throw Error("The form changed after you approved it.");
+        const clicked = await act(c, "(() => { const e = " + target(el.id) +
+          "; if (!e) return false; e.click(); return true; })()", epoch, beforeDispatch);
+        if (clicked === false) { dispatched = false; throw Error("That button is no longer on the page."); }
+      } else if (tool === "sign_in") {
+        return (await fillLogin(c, beforeDispatch, epoch)).message;
+      } else if (tool === "submit_form") {
+        const matches = fresh.elements.filter(e => e.kind === "field" && e.label === args.field && !e.sensitive);
+        if (matches.length !== 1) throw Error("The approved field is missing or ambiguous on this page.");
+        await fill(c, matches[0].id, String(args.text ?? ""), true, fresh, beforeDispatch);
+        return "Submitted.";
+      } else throw Error("Unknown browser step.");
+      await settle(c, 250, 8000, epoch);
+      const after = await snapshot(c, epoch);
+      return "Done. Now on " + after.title + " (" + after.url + ").";
+    } catch (error) {
+      if (dispatched) throw Object.assign(Error("The browser action may have happened. Inspect the destination before retrying.", { cause: error }), { effectStatus: "unknown" });
+      throw error;
+    }
   }
   async function rpc(action, payload = {}) {
     if (action === "status") return status();

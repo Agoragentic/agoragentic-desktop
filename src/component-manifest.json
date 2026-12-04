@@ -11,7 +11,7 @@
     {
       "location": ".",
       "name": "agoragentic-desktop",
-      "version": "0.19.10",
+      "version": "0.19.11",
       "integrity": null,
       "license": "Apache-2.0",
       "optional": false,

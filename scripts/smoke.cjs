@@ -1,4 +1,5 @@
 "use strict";
+const { containsWorkspacePlaintext } = require("./smoke-workspace-storage.cjs");
 // Run with node scripts/smoke.cjs [path-to-packaged-exe]. Only the public catalog is contacted.
 const { _electron: electron } = require("playwright-core");
 const path = require("node:path");
@@ -101,11 +102,7 @@ async function open() {
     await cloud.getByLabel("Model", { exact: true }).fill("fixture-model");
     await cloud.getByRole("button", { name: "Use this provider" }).click();
     await p.waitForFunction(async () => (await window.workspace.settings("get"))?.provider === "anthropic");
-    assert.ok(
-      !fs
-        .readFileSync(path.join(profile, "workspace.json"), "utf8")
-        .includes("synthetic-test-key-for-ui"),
-    );
+    assert.equal(containsWorkspacePlaintext(profile, "synthetic-test-key-for-ui"), false);
     await desktop.evaluate(
       ({ dialog }, testPaths) => {
         dialog.showOpenDialog = async () => ({

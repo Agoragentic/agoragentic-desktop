@@ -35,3 +35,13 @@ test("removal during read cancels the result and clears learned history",async()
   await assert.rejects(pending);assert.equal(h.getState().conversations[0].messages.length,0);
   await assert.rejects(h.call("openSource",{url:h.source.url}),/not selected/);
 });
+
+test("caller cancellation of a source question cannot publish its late result",async()=>{
+  const h=harness();await h.select();const before=h.getState();
+  let release;h.delay(new Promise(resolve=>release=resolve));
+  const controller=new AbortController();
+  const pending=h.api.handleMessage("a","What changed?",{signal:controller.signal});
+  controller.abort();release();
+  await assert.rejects(pending,{name:"AbortError"});
+  assert.deepEqual(h.getState(),before);
+});

@@ -348,7 +348,7 @@ function createRoomPlans({
           (plan.sources || []).map((s) => s.key),
         );
         for (const step of plan.steps)
-          if (step.target === "connector") step.approvedAction = structuredClone(step.action);
+          if (step.target === "connector") step.approvedAction = JSON.parse(JSON.stringify(step.action));
         plan.approvedRevision = plan.revision;
         plan.approvedDigest = approvalDigest(plan);
         plan.approvedAt = stamp();

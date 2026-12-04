@@ -27,8 +27,9 @@ test("scheduled sender persists exact assistant receipts and restart does not re
       if (mode === "error") throw Error("synthetic executor failed");
       store.updateState((state) => {
         const conversation = state.conversations[0], at = new Date().toISOString();
-        conversation.messages.push({ role: "user", content: input.text, created: at });
-        conversation.messages.push({ role: "assistant", content: mode === "plain" ? "Observed." : "Outcome recorded.", created: at, ...(receipts.length ? { toolReceipts: receipts } : {}) });
+        const stamp = { scheduleId: input.scheduled, scheduleRunId: input.scheduleRunId };
+        conversation.messages.push({ role: "user", content: input.text, created: at, kind: "scheduled", ...stamp });
+        conversation.messages.push({ role: "assistant", content: mode === "plain" ? "Observed." : "Outcome recorded.", created: at, ...stamp, ...(receipts.length ? { toolReceipts: receipts } : {}) });
       });
       return store.getState().conversations[0];
     };

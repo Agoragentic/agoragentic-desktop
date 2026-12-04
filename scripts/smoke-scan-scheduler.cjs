@@ -1,4 +1,5 @@
 "use strict";
+const { updateSmokeWorkspace } = require("./smoke-workspace-storage.cjs");
 // Real renderer/main IPC and a public page read; isolated workspace on D:.
 const { _electron } = require("playwright-core");
 const assert = require("node:assert/strict");
@@ -39,11 +40,11 @@ async function launch() {
     res.end("data: [DONE]\n\n");
   });
   await new Promise(resolve => modelServer.listen(0, "127.0.0.1", resolve));
-  const initial = JSON.parse(fs.readFileSync(path.join(profile, "workspace.json"), "utf8"));
-  initial.agentRuntime = "pi";
-  initial.settings = { provider: "server", model: "fixture", endpoint: `http://127.0.0.1:${modelServer.address().port}/v1` };
-  initial.personalAgents.agents[0].tools.push("workspace.snapshot");
-  fs.writeFileSync(path.join(profile, "workspace.json"), JSON.stringify(initial));
+  updateSmokeWorkspace(profile, initial => {
+    initial.agentRuntime = "pi";
+    initial.settings = { provider: "server", model: "fixture", endpoint: `http://127.0.0.1:${modelServer.address().port}/v1` };
+    initial.personalAgents.agents[0].tools.push("workspace.snapshot");
+  });
   await launch();
   const result = await page.evaluate(() => window.workspace.chat("send", { id: "scan-chat", text: "Monitor science news 24/7 and alert me" }));
   assert.equal(result.messages.at(-1).kind, "scan-offer");
@@ -95,10 +96,10 @@ async function launch() {
   await desktop.close(); desktop = null;
   // Seed a full retained window only after model/tool tests; the Pi input-size
   // bound is independent of the chat's 200-message scan retention policy.
-  const retainedProfile = JSON.parse(fs.readFileSync(path.join(profile, "workspace.json"), "utf8"));
-  const retainedChat = retainedProfile.conversations.find(chat => chat.id === "scan-chat");
-  retainedChat.messages = [...Array.from({ length: 200 - retainedChat.messages.length }, (_, i) => ({ role: "assistant", created: new Date(1700000000000 + i * 1000).toISOString(), content: "Retained fixture message " + i })), ...retainedChat.messages];
-  fs.writeFileSync(path.join(profile, "workspace.json"), JSON.stringify(retainedProfile));
+  updateSmokeWorkspace(profile, retainedProfile => {
+    const retainedChat = retainedProfile.conversations.find(chat => chat.id === "scan-chat");
+    retainedChat.messages = [...Array.from({ length: 200 - retainedChat.messages.length }, (_, i) => ({ role: "assistant", created: new Date(1700000000000 + i * 1000).toISOString(), content: "Retained fixture message " + i })), ...retainedChat.messages];
+  });
   await launch();
   const restored = await page.evaluate(() => window.workspace.scans("list"));
   assert.equal(restored.scans[0].id, scan.id);

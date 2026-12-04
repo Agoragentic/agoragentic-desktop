@@ -2,6 +2,40 @@
 const fs=require("node:fs"),path=require("node:path"),os=require("node:os"),crypto=require("node:crypto"),child=require("node:child_process");
 const asar=require("@electron/asar");
 const hash=b=>crypto.createHash("sha256").update(b).digest("hex");
+// Check resolution inside the archive itself, never against the build machine's
+// node_modules. A valid direct dependency can still have an omitted required child.
+function verifyDependencyClosure(file) {
+  const seen=new Set();
+  function manifest(relative) {
+    const native=relative.split("/").join(path.sep);
+    try { asar.statFile(file,native); } catch { return null; }
+    return JSON.parse(asar.extractFile(file,native).toString("utf8"));
+  }
+  function resolve(from,name) {
+    if(!/^(?:@[a-z0-9_.-]+\/)?[a-z0-9_.-]+$/i.test(name))throw Error("Unsupported dependency name: "+name);
+    let directory=from;
+    for(;;){
+      if(path.posix.basename(directory)!=="node_modules"){
+        const candidate=path.posix.join(directory,"node_modules",name,"package.json"),pkg=manifest(candidate);
+        if(pkg)return {file:candidate,pkg};
+      }
+      if(!directory||directory===".")return null;
+      const parent=path.posix.dirname(directory);directory=parent==="."?"":parent;
+    }
+  }
+  function visit(relative,pkg) {
+    if(seen.has(relative))return;seen.add(relative);
+    const optional=pkg.optionalDependencies||{}, required={...pkg.dependencies};
+    for(const name of Object.keys(pkg.peerDependencies||{}))if(!pkg.peerDependenciesMeta?.[name]?.optional)required[name]=pkg.peerDependencies[name];
+    for(const name of new Set([...Object.keys(required),...Object.keys(optional)])){
+      const target=resolve(path.posix.dirname(relative),name);
+      if(!target){if(Object.hasOwn(optional,name))continue;throw Error(`Missing packaged dependency ${name} required by ${relative}`);}
+      visit(target.file,target.pkg);
+    }
+  }
+  const root=manifest("package.json");if(!root)throw Error("Missing packaged package.json");
+  visit("package.json",root);return seen.size-1;
+}
 function checkProgram(relative, bytes) {
   if (/^src\/.*\.cjs$/.test(relative)) {
     const code = bytes.toString("utf8");
@@ -100,13 +134,18 @@ function verifyPackage(appDir,source,{signed=false}={}) {
       if(!asar.statFile(file,relative))throw Error("Missing packaged source: "+relative);
     }
   }
-  const expectedVersion=JSON.parse(fs.readFileSync(path.join(source,"package.json"))).version;
-  if(JSON.parse(asar.extractFile(file,"package.json")).version!==expectedVersion)throw Error("Wrong packaged version");
+  const sourcePackage=JSON.parse(fs.readFileSync(path.join(source,"package.json"))),packagedPackage=JSON.parse(asar.extractFile(file,"package.json"));
+  const expectedVersion=sourcePackage.version;
+  if(packagedPackage.version!==expectedVersion)throw Error("Wrong packaged version");
+  for(const field of ["dependencies","optionalDependencies","peerDependencies","peerDependenciesMeta"]){
+    if(!require("node:util").isDeepStrictEqual(packagedPackage[field]||{},sourcePackage[field]||{}))throw Error("Packaged dependency declarations differ from source: "+field);
+  }
   const components=JSON.parse(asar.extractFile(file,path.join("src","component-manifest.json")));
   for(const dependency of components.directDependencies){
     const installed=JSON.parse(asar.extractFile(file,path.join("node_modules",dependency.name,"package.json")));
     if(installed.version!==dependency.version)throw Error("Packaged dependency differs from locked compatibility version: "+dependency.name);
   }
+  const dependencyPackages=verifyDependencyClosure(file);
   for(const [dir,executable] of runtimeFiles(mac)){
     const packaged=fs.readFileSync(path.join(resources,dir,executable));
       if(mac&&signed&&executable!=="LICENSE"){
@@ -121,11 +160,11 @@ function verifyPackage(appDir,source,{signed=false}={}) {
     const packaged=path.join(mac ? resources : appDir,"licenses","fonts",name), staged=path.join(source,"ui",name);
     if(!fs.existsSync(packaged) || !fs.readFileSync(packaged).equals(fs.readFileSync(staged)))throw Error("Font license differs from source: "+name);
   }
-  return {files,sourceFiles,version:expectedVersion,platform:mac?"darwin":"win32",asarSha256:hash(archive)};
+  return {files,sourceFiles,dependencyPackages,version:expectedVersion,platform:mac?"darwin":"win32",asarSha256:hash(archive)};
 }
 // node scripts/verify-package.cjs <win-unpacked | Name.app/Contents> [source] [--signed]
 if(require.main===module){
   const args=process.argv.slice(2).filter(a=>a!=="--signed");
   console.log(JSON.stringify(verifyPackage(path.resolve(args[0]),path.resolve(args[1]||"."),{signed:process.argv.includes("--signed")})));
 }
-module.exports={verifyPackage,checkProgram,runtimeFiles};
+module.exports={verifyPackage,verifyDependencyClosure,checkProgram,runtimeFiles};

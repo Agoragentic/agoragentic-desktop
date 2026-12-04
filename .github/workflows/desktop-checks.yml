@@ -1,0 +1,31 @@
+name: Desktop pull request checks
+on:
+  pull_request:
+    branches: [main]
+  workflow_dispatch:
+permissions:
+  contents: read
+concurrency:
+  group: desktop-checks-${{ github.event.pull_request.number || github.ref }}
+  cancel-in-progress: true
+jobs:
+  behavior:
+    name: Behavior (${{ matrix.os }})
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-24.04, windows-2022, macos-15]
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 12
+    steps:
+      - uses: actions/checkout@v4
+        with: { persist-credentials: false }
+      - uses: actions/setup-node@v4
+        with: { node-version: 24, cache: npm }
+      - run: npm ci --ignore-scripts
+      - name: Test privacy, recovery and approval boundaries
+        run: node --test tests/release-oauth.test.cjs tests/workspace-recovery.test.cjs tests/workspace-backups.test.cjs tests/reply-stream.test.cjs tests/chat-reliability.test.cjs tests/personal-agents.test.cjs tests/inference-stream.test.cjs tests/work-overview.test.cjs tests/work-overview-ui.test.cjs tests/smoke-workspace-storage.test.cjs tests/workspace-transactions.test.cjs tests/profile-local.test.cjs tests/profile-auto-learning.test.cjs tests/chat.test.cjs tests/chat-schedules.test.cjs tests/chat-managed-resources.test.cjs tests/scheduled-specialist-reliability.test.cjs tests/github-repo-watch.test.cjs tests/conversation-work-sources.test.cjs tests/trust-check.test.cjs tests/prime-turn-progress.test.cjs tests/scheduled-chat.test.cjs tests/mcp-connectors.test.cjs tests/mcp-approvals-ui.test.cjs tests/agent-browser.test.cjs tests/agent-commerce.test.cjs tests/spend-assurance.test.cjs tests/x402-pay.test.cjs tests/x402-budget.test.cjs tests/providers.test.cjs tests/subscription-runtimes.test.cjs tests/room-plans.test.cjs tests/room-agents.test.cjs
+      - name: Check main process and UI syntax
+        run: node scripts/check-source-syntax.cjs
+      - name: Check proactive privacy and package dependency closure
+        run: node --test tests/proactive.test.cjs tests/package-license.test.cjs

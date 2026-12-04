@@ -1,4 +1,5 @@
 "use strict";
+const { readSmokeWorkspace } = require("./smoke-workspace-storage.cjs");
 
 const { _electron: electron } = require("playwright-core");
 const path = require("node:path");
@@ -134,8 +135,7 @@ async function main() {
       .first()
       .waitFor({ timeout: 30000 });
 
-    const workspacePath = path.join(profile, "workspace.json");
-    const saved = JSON.parse(fs.readFileSync(workspacePath, "utf8"));
+    const saved = readSmokeWorkspace(profile);
     const conversation = saved.conversations.find((item) =>
       item.messages.some(
         (message) => message.content === "Reply with the word OK.",

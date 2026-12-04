@@ -11,4 +11,5 @@ if (!/^[A-Z0-9]{10}$/.test(team)) throw Error("Set DESKTOP_APPLE_TEAM before pac
 if (pkg.agoragentic.updateFeed !== "https://agoragentic.com/desktop/releases" || pkg.agoragentic.releaseRepo !== "Agoragentic/agoragentic-desktop") throw Error("Unexpected website release destination.");
 pkg.agoragentic.updatePublisher = publisher;
 pkg.agoragentic.updateTeamId = team;
+require("../src/release-oauth.cjs").applyPublisherOAuth(pkg,process.env);
 fs.writeFileSync(file, JSON.stringify(pkg, null, 2) + "\n");

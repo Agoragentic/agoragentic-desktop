@@ -87,10 +87,11 @@ function createTrustCheck({ getState, updateState, checker, now = () => Date.now
   const read = () => getState().trust || {};
   function ownerMessages(conversationId) {
     const chat = (getState().conversations || []).find((c) => c.id === conversationId);
-    const since = now() - WINDOW_MS;
+    const current = now(), since = current - WINDOW_MS;
+    const recent = value => typeof value === "string" && Date.parse(value) >= since && Date.parse(value) <= current;
     return (chat?.messages || [])
-      .filter((m) => m.role === "user" && !m.source && !m.tool && !m.kind && typeof m.content === "string" && (!m.created || Date.parse(m.created) >= since))
-      .concat(chat?.inFlight && !chat.inFlight.scheduled && typeof chat.inFlight.text === "string" ? [{ role: "user", content: chat.inFlight.text, created: chat.inFlight.at }] : [])
+      .filter((m) => m.role === "user" && !m.source && !m.tool && !m.kind && !m.restoredRecord && !m.privateWork && typeof m.content === "string" && recent(m.created))
+      .concat(chat?.inFlight && !chat.inFlight.scheduled && recent(chat.inFlight.at) && typeof chat.inFlight.text === "string" ? [{ role: "user", content: chat.inFlight.text, created: chat.inFlight.at }] : [])
       .slice(-MAX_OWNER_MESSAGES)
       .map((m) => ({ at: m.created || null, text: m.content.slice(0, 2000) }));
   }

@@ -92,6 +92,28 @@ test("HTTP 200 without settlement is unknown and retained, never paid", async ()
   assert.equal(h.state().wallet.paymentReservations?.length || 0, 0);
 });
 
+test("a cancelled agent wallet request cannot start signing after an uncooperative quote ends", async () => {
+  const fixture = loopback();
+  let entered, release, signerCalls = 0;
+  const started = new Promise(resolve => { entered = resolve; });
+  const delay = new Promise(resolve => { release = resolve; });
+  const h = harness({
+    signTypedData: async () => { signerCalls++; assert.fail("Cancelled request reached signing"); },
+    loop: { ...fixture, fetchImpl: async (...args) => { entered(args[1].signal); await delay; return fixture.fetchImpl(...args); } },
+  });
+  const controller = new AbortController();
+  const pending = h.x.tools({})[0].execute({ url: URL }, controller.signal);
+  const transportSignal = await started;
+  controller.abort();
+  assert.equal(transportSignal.aborted, true);
+  release();
+  await assert.rejects(pending, { name: "AbortError" });
+  assert.equal(signerCalls, 0);
+  assert.equal(h.state().wallet.paymentReservations?.length || 0, 0);
+  assert.equal(fixture.calls.length, 1);
+  assert.equal(fixture.calls[0].signal.aborted, true);
+});
+
 test("explicit wallet refusal releases the pre-submit reservation", async () => {
   const h = harness({ signTypedData: async () => { const e = Error("User rejected request"); e.code = 4001; throw e; } });
   await assert.rejects(h.x.pay({ url: URL }), /User rejected/);
@@ -179,4 +201,193 @@ test("explicit global and agent caps above the SDK default permit only the check
   const h=harness({budget:a=>budget(a,3,2),limits:{perPaymentUsd:2,monthlyUsd:3},loop:loopback({amount:'2000000'})});
   const r=await h.x.pay({url:URL,who:{agentId:'worker'}});assert.equal(r.outcome,'paid');assert.equal(r.paid,2);
   const next=await h.x.pay({url:URL+'?second',who:{agentId:'worker'}});assert.match(next.refused,/monthly/);assert.equal(h.state().wallet.payments.length,1);
+});
+
+function postApprovalHarness({ loop = loopback(), allowed = () => true, now = Date.now, trust = "allow" } = {}) {
+  const { createMcpConnectors } = require("../src/mcp-connectors.cjs");
+  const account = privateKeyToAccount(generatePrivateKey());
+  const who = { agentId: "worker", agentName: "Worker", conversationId: "c" };
+  let state = { conversations: [{ id: "c", messages: [] }], wallet: { agentBudgets: { worker: budget(account.address) } } };
+  let signs = 0;
+  const io = { getState: () => structuredClone(state), updateState: fn => {
+    const next = structuredClone(state); const result = fn(next); state = next; return result;
+  } };
+  loop.setPayer?.(account.address);
+  function open() {
+    let x;
+    const mcp = createMcpConnectors({ ...io, now, builtins: { "builtin:x402": (tool, args, identity) => x.runApproved(tool, args, identity) } });
+    x = createX402({ ...io, now, allowed, fetchImpl: loop.fetchImpl, queueApproval: mcp.queue,
+      trustCheck: async () => ({ decision: trust }),
+      wallet: { signer: () => ({ address: account.address, signTypedData: async args => { signs++; return account.signTypedData(args); } }) } });
+    const tool = x.tools(who)[0];
+    return { x, mcp, request: (body = '{"title":"Fixture"}') => tool.execute({ url: URL, method: "POST", body }),
+      requestGet: () => tool.execute({ url: URL, method: "GET" }) };
+  }
+  return { open, loop, signs: () => signs, ...io };
+}
+
+test("POST requires explicit request consent and separate exact charge consent without re-probing", async () => {
+  const h = postApprovalHarness();
+  const { mcp, request } = h.open();
+  const first = await request();
+  assert.equal(h.loop.calls.length, 0);
+  const row = (await mcp.rpc("snapshot", { conversationId: "c" })).pending[0];
+  assert.equal(row.id, first.pendingId);
+  assert.equal(row.tool, "request");
+  await mcp.rpc("approve", { pendingId: row.id });
+  assert.equal(h.loop.calls.length, 1);
+  assert.equal(h.loop.calls[0].method, "POST");
+  assert.equal(h.loop.calls[0].body, '{"title":"Fixture"}');
+  assert.equal(h.signs(), 0);
+  const charge = (await mcp.rpc("snapshot", { conversationId: "c" })).pending[0];
+  assert.equal(charge.tool, "pay");
+  assert.equal(charge.args.amountUsd, 0.01);
+  assert.equal((await request()).pendingId, charge.id);
+  assert.equal(h.loop.calls.length, 1);
+  const paid = await mcp.rpc("approve", { pendingId: charge.id });
+  assert.equal(paid.status, "completed");
+  assert.match(paid.output, /Paid/);
+  assert.equal(h.signs(), 1);
+  assert.equal(h.loop.calls.length, 2);
+  assert.equal(h.loop.calls[1].method, "POST");
+  assert.equal(h.loop.calls[1].body, h.loop.calls[0].body);
+  assert.ok(h.loop.calls[1].headers["PAYMENT-SIGNATURE"]);
+});
+
+test("GET approval preserves ambiguous settlement and paid delivery in both journals", async () => {
+  for (const loop of [loopback({ settle: false }), loopback({ deliveryError: Error("Synthetic socket closed after payment dispatch") })]) {
+    const h = postApprovalHarness({ loop, trust: "ask" });
+    const { mcp, requestGet } = h.open();
+    const card = await requestGet();
+    assert.equal(card.needsApproval, true);
+    const result = await mcp.rpc("approve", { pendingId: card.pendingId });
+    assert.equal(result.status, "unknown");
+    const snapshot = await mcp.rpc("snapshot", { conversationId: "c" });
+    assert.equal(snapshot.receipts.find(row => row.id === card.pendingId).status, "unknown");
+    assert.equal(h.getState().conversations[0].messages.at(-1).mcpCall.status, "unknown");
+    const wallet = h.getState().wallet;
+    assert.equal([...(wallet.payments || []), ...(wallet.paymentReservations || [])].at(-1).status, "unknown");
+    assert.equal(h.signs(), 1);
+    await assert.rejects(mcp.rpc("approve", { pendingId: card.pendingId }), /already handled/);
+    assert.equal(loop.calls.length, 3);
+  }
+});
+
+test("a malformed payment challenge preserves the sent POST as uncertain", async () => {
+  let requests = 0;
+  const h = postApprovalHarness({ loop: { fetchImpl: async () => {
+    requests++;
+    return response(402, "{malformed", { "payment-required": "invalid challenge" });
+  } } });
+  const { mcp, request } = h.open();
+  const card = await request();
+  const result = await mcp.rpc("approve", { pendingId: card.pendingId });
+  assert.equal(result.status, "unknown");
+  assert.match(result.error, /POST was sent/);
+  assert.equal((await request()).effectStatus, "unknown");
+  assert.equal(requests, 1);
+  assert.equal(h.signs(), 0);
+});
+
+test("denial and grant revocation stop the approved POST before dispatch", async () => {
+  let allowed = true;
+  const h = postApprovalHarness({ allowed: () => allowed });
+  const { mcp, request } = h.open();
+  const card = await request();
+  await mcp.rpc("deny", { pendingId: card.pendingId });
+  assert.equal(h.loop.calls.length, 0);
+  const again = await request();
+  allowed = false;
+  const result = await mcp.rpc("approve", { pendingId: again.pendingId });
+  assert.equal(result.status, "failed");
+  assert.equal(h.loop.calls.length, 0);
+  assert.equal(h.signs(), 0);
+});
+
+test("an ambiguous first POST survives restart and blocks another dispatch", async () => {
+  const calls = [];
+  const h = postApprovalHarness({ loop: { calls, fetchImpl: async (_url, init) => {
+    calls.push(init);
+    throw Error("Connection ended before a response arrived");
+  } } });
+  const { mcp, request } = h.open();
+  const card = await request();
+  assert.equal(calls.length, 0);
+  assert.equal((await mcp.rpc("approve", { pendingId: card.pendingId })).status, "unknown");
+  const resumed = h.open();
+  assert.equal((await resumed.request()).effectStatus, "unknown");
+  await assert.rejects(resumed.mcp.rpc("approve", { pendingId: card.pendingId }), /already handled/);
+  assert.equal(calls.length, 1);
+  assert.equal(h.signs(), 0);
+});
+
+
+test("an approved POST with a plain 200 response runs once and never creates a charge", async () => {
+  const calls = [];
+  const h = postApprovalHarness({ loop: { calls, fetchImpl: async (url, init) => {
+    calls.push({ url, init });
+    return response(200, "Saved");
+  } } });
+  const { mcp, request } = h.open();
+  const card = await request();
+  assert.equal(calls.length, 0);
+  const result = await mcp.rpc("approve", { pendingId: card.pendingId, args: { url: "http://changed.invalid" } });
+  assert.equal(result.status, "completed");
+  assert.match(result.output, /HTTP 200.*No charge/);
+  assert.deepEqual(calls.map(c => [c.url, c.init.method]), [[URL, "POST"]]);
+  assert.equal((await mcp.rpc("snapshot", { conversationId: "c" })).pending.length, 0);
+  assert.equal(h.signs(), 0);
+});
+
+test("a POST charge is blocked after a restart if its first request's outcome was unknown", async () => {
+  const h = postApprovalHarness();
+  const { mcp, request, x } = h.open();
+  const card = await request();
+  await mcp.rpc("approve", { pendingId: card.pendingId });
+  const charge = h.getState().mcpConnectors.pending.find(row => row.tool === "pay");
+  assert.equal(charge.args.requestApprovalId, card.pendingId);
+  h.updateState(s => { s.mcpConnectors.pending.find(row => row.id === card.pendingId).status = "running"; });
+  await assert.rejects(x.runApproved("pay", charge.args, charge), /no matching completed request receipt/);
+  const resumed = h.open();
+  assert.equal((await resumed.mcp.rpc("snapshot", { conversationId: "c" })).pending.length, 0);
+  assert.equal((await resumed.request()).effectStatus, "unknown");
+  assert.equal(h.loop.calls.length, 1);
+  assert.equal(h.signs(), 0);
+});
+
+test("ambiguous paid POST delivery is retained without an unsigned replay", async () => {
+  const h = postApprovalHarness({ loop: loopback({ deliveryError: Error("Connection ended after sending") }) });
+  const { mcp, request } = h.open();
+  const card = await request();
+  await mcp.rpc("approve", { pendingId: card.pendingId });
+  const charge = (await mcp.rpc("snapshot", { conversationId: "c" })).pending[0];
+  assert.equal((await mcp.rpc("approve", { pendingId: charge.id })).status, "unknown");
+  assert.equal(h.getState().wallet.paymentReservations[0].status, "unknown");
+  assert.equal(h.loop.calls.length, 2);
+  assert.equal(h.signs(), 1);
+  assert.equal((await h.open().request()).effectStatus, "unknown");
+  assert.equal(h.loop.calls.length, 2);
+});
+
+test("legacy POST charge approvals cannot send a request or sign", async () => {
+  const h = postApprovalHarness();
+  const { x } = h.open();
+  await assert.rejects(x.runApproved("pay", { url: URL, method: "POST", body: "fixture" }), /no initial request receipt/);
+  assert.equal(h.loop.calls.length, 0);
+  assert.equal(h.signs(), 0);
+});
+
+test("an expired waiting POST is replaced only with a fresh approval card", async () => {
+  let time = Date.parse("2026-12-01T00:00:00Z");
+  const h = postApprovalHarness({ now: () => time });
+  const { mcp, request } = h.open();
+  const old = await request();
+  time += 24 * 3600000;
+  const fresh = await request();
+  assert.notEqual(fresh.pendingId, old.pendingId);
+  const snap = await mcp.rpc("snapshot", { conversationId: "c" });
+  assert.deepEqual(snap.pending.map(row => row.id), [fresh.pendingId]);
+  assert.equal(snap.receipts.find(row => row.id === old.pendingId).status, "expired");
+  assert.equal(h.loop.calls.length, 0);
+  assert.equal(h.signs(), 0);
 });

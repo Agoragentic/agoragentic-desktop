@@ -51,14 +51,16 @@ function createGithubRepoWatch({getState,updateState,source,openExternal,notify=
   function guardAccount(actual, expected) {
     if (!actual?.id || String(actual.id)!==String(expected?.id)) throw Error("The linked GitHub account changed. Sign in and select the repository again.");
   }
-  async function perform(id, fn) {
+  async function perform(id, fn, callerSignal) {
     if(closed) throw Error("Desktop is closing.");
     if(busy.has(id)) throw Error("This repository check is already in progress.");
     const controller=new AbortController(); busy.set(id,controller);
-    try {return await fn(controller.signal);} finally {busy.delete(id);}
+    const signal=callerSignal?AbortSignal.any([controller.signal,callerSignal]):controller.signal;
+    try {signal.throwIfAborted();return await fn(signal);} finally {busy.delete(id);}
   }
   async function inspect(account,repo,signal) {
     guardAccount((await source.status()).account,account);
+    signal.throwIfAborted();
     const [owner,name]=repo.fullName.split("/");
     const data=await source.inspect({id:repo.id,owner,name,expectedAccount:account,signal});
     signal.throwIfAborted();
@@ -92,7 +94,7 @@ function createGithubRepoWatch({getState,updateState,source,openExternal,notify=
     return updateState(s=>{
       const chat=getChat(s,id), current=chat.githubRepo;
       if(!current)throw Error("Choose a GitHub repository in this conversation first.");
-      if(text)chat.messages.push({role:"user",content:text});
+      if(text)chat.messages.push({role:"user",content:text,created:time()});
       if(Boolean(current.watch?.enabled)!==enabled) {
         current.watch={id:randomUUID(),enabled,lastCheckedAt:current.lastCheckedAt,nextCheckAt:enabled?now()+INTERVAL:null,lastError:null,failures:0};
       }
@@ -101,7 +103,7 @@ function createGithubRepoWatch({getState,updateState,source,openExternal,notify=
       return chat;
     });
   }
-  async function check(id,{background=false,text=null,combined=false}={}) {
+  async function check(id,{background=false,text=null,combined=false,signal:callerSignal}={}) {
     const current=getChat(getState(),id).githubRepo;
     if(!current || (background && !current.watch?.enabled))return;
     const valid=(next)=>next?.selectionId===current.selectionId && (!background || (next.watch?.enabled && next.watch.id===current.watch.id));
@@ -131,7 +133,7 @@ function createGithubRepoWatch({getState,updateState,source,openExternal,notify=
         checked=true;
         const changed=next.signature!==result.signature;
         const recovery=Boolean(next.watch?.lastError);
-        if(text)chat.messages.push({role:"user",content:text});
+        if(text)chat.messages.push({role:"user",content:text,created:time()});
         if(combined) {
           const previous=new Map((next.rows||[]).map(row=>[row.key,row]));
           const added=result.rows.filter(row=>previous.get(row.key)?.line!==row.line);
@@ -152,7 +154,7 @@ function createGithubRepoWatch({getState,updateState,source,openExternal,notify=
         if(checkSources)await checkSources(id,{watchId:current.watch.id,signal});
       }
       return combined?repoDelta:chat;
-    });
+    },callerSignal);
   }
   async function tick(startup=false) {
     if(closed||ticking)return;
@@ -174,10 +176,11 @@ function createGithubRepoWatch({getState,updateState,source,openExternal,notify=
     timer.unref?.();
   }
   function close(){closed=true;clearInterval(timer);for(const c of busy.values())c.abort();}
-  async function handleMessage(id,text){
+  async function handleMessage(id,text,{signal}={}){
+    signal?.throwIfAborted();
     if(stopText.test(text))return setWatch(id,false,text);
     if(watchText.test(text))return setWatch(id,true,text);
-    if(refreshText.test(text))return check(id,{text});
+    if(refreshText.test(text))return check(id,{text,signal});
     return null;
   }
   async function rpc(action,p={}) {
@@ -209,6 +212,6 @@ function createGithubRepoWatch({getState,updateState,source,openExternal,notify=
     }
     throw Error("Unknown GitHub repository action.");
   }
-  return {rpc,handleMessage,refreshForSources:id=>check(id,{combined:true}),start,close,tick,hasActive:()=>getState().conversations.some(c=>c.githubRepo?.watch?.enabled)};
+  return {rpc,handleMessage,refreshForSources:(id,options)=>check(id,{...options,combined:true}),start,close,tick,hasActive:()=>getState().conversations.some(c=>c.githubRepo?.watch?.enabled)};
 }
 module.exports={createGithubRepoWatch,repoLink,INTERVAL};

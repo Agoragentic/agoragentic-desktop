@@ -238,7 +238,7 @@ function createRoomSkills({getState,updateState,roomTurns,notify=()=>{},listSour
       if(enabled!==row.sourceTrigger.enabled)row.sourceTrigger={enabled,fingerprint:null};
     }
     if(action==="peerAutomation" || action==="peer") row.peerEnabled=input.enabled===true;
-    row.revision++;row.updatedAt=stamp();return structuredClone(row);
+    row.revision++;row.updatedAt=stamp();return JSON.parse(JSON.stringify(row));
   }
   async function rpc(action,input={}) {
     const state=getState(),inRoom=row=>!input.conversationId || row.conversationId===input.conversationId;

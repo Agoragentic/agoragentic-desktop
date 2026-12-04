@@ -26,13 +26,22 @@ function versionOf(text) { const m = String(text || "").match(/(\d+)\.(\d+)\.(\d
 function atLeast(v, min) { const a = versionOf(v), b = versionOf(min); if (!a || !b) return false; for (let i = 0; i < 3; i++) if (a[i] !== b[i]) return a[i] > b[i]; return true; }
 
 // Windows npm shims are .cmd files, which need a shell; arguments here are fixed or validated, and prompts go on stdin.
-function run(exe, args, { input, timeoutMs = 20000, cwd, onLine } = {}) {
-  return new Promise((resolve) => {
+function run(exe, args, { input, timeoutMs = 20000, cwd, onLine, signal } = {}) {
+  return new Promise((resolve, reject) => {
+    signal?.throwIfAborted();
     const shell = /\.(cmd|bat)$/i.test(exe);
     const child = spawn(shell ? '"' + exe + '"' : exe, args, { cwd, shell, windowsHide: true, env: { ...process.env, NO_COLOR: "1" } });
     let out = "", err = "", done = false, buf = "";
-    const finish = (code) => { if (done) return; done = true; clearTimeout(timer); resolve({ code, out, err }); };
+    const finish = (code) => {
+      if (done) return;
+      done = true;
+      clearTimeout(timer);
+      signal?.removeEventListener("abort", abort);
+      if (signal?.aborted) reject(signal.reason);
+      else resolve({ code, out, err });
+    };
     const timer = setTimeout(() => { try { child.kill(); } catch {} finish(-1); }, timeoutMs);
+    const abort = () => { try { child.kill(); } catch {} };
     child.stdout.on("data", (d) => {
       out += d; if (out.length > 4e6) out = out.slice(-2e6);
       if (onLine) { buf += d; let i; while ((i = buf.indexOf("\n")) >= 0) { const line = buf.slice(0, i); buf = buf.slice(i + 1); try { if (onLine(line, child) === true) { try { child.kill(); } catch {} finish(0); } } catch {} } }
@@ -40,6 +49,9 @@ function run(exe, args, { input, timeoutMs = 20000, cwd, onLine } = {}) {
     child.stderr.on("data", (d) => { err += d; if (err.length > 2e5) err = err.slice(-1e5); });
     child.on("error", () => finish(-1));
     child.on("close", (code) => finish(code));
+    child.stdin.on("error", () => {});
+    signal?.addEventListener("abort", abort, { once: true });
+    if (signal?.aborted) { abort(); return; }
     if (input !== undefined) { child.stdin.write(input); }
     if (!onLine || input !== undefined) child.stdin.end?.();
   });
@@ -197,8 +209,10 @@ function createSubscriptionRuntimes({ now = () => Date.now(), runImpl = run, can
   }
 
   // One answer from a subscription model. Messages are flattened into one prompt (system, then the conversation).
-  async function complete({ runtime, model, effort, messages, timeoutMs = 240000 }) {
+  async function complete({ runtime, model, effort, messages, timeoutMs = 240000, signal }) {
+    signal?.throwIfAborted();
     const list = await discover();
+    signal?.throwIfAborted();
     const r = list.find((x) => x.id === runtime);
     if (!r || r.status !== "ready") throw Error((r?.label || runtime) + " isn't ready: " + (r?.message || "not found"));
     if (!MODEL_ID.test(model || "")) throw Error("Choose a model for " + r.label + ".");
@@ -209,19 +223,21 @@ function createSubscriptionRuntimes({ now = () => Date.now(), runImpl = run, can
       if (runtime === "codex") {
         const args = ["exec", "--json", "--skip-git-repo-check", "-s", "read-only", "-m", model, ...(effort ? ["-c", "model_reasoning_effort=" + effort] : []), "-"];
         let text = "", usage = null, error = "";
-        const res = await run(r.path, args, { input: prompt, timeoutMs, cwd, onLine: (line) => {
+        const res = await runImpl(r.path, args, { input: prompt, timeoutMs, cwd, signal, onLine: (line) => {
           const j = JSON.parse(line);
           if (j.type === "item.completed" && j.item?.type === "agent_message") text = j.item.text || text;
           if (j.type === "turn.completed") { usage = j.usage || null; return true; }
           if (j.type === "turn.failed" || j.type === "error") { error = j.error?.message || j.message || "Codex failed."; return true; }
           return false;
         } });
+        signal?.throwIfAborted();
         if (error) throw Error(error);
         if (!text) throw Error(res.code === -1 ? "Codex timed out." : "Codex returned no answer.");
         return { text, usage, model, runtime };
       }
       const args = ["-p", "--output-format", "json", "--model", model, ...(effort ? ["--effort", effort] : []), "--no-session-persistence", "--strict-mcp-config", "--mcp-config", '"{\\"mcpServers\\":{}}"', "--tools", '""'];
-      const res = await run(r.path, args, { input: prompt, timeoutMs, cwd });
+      const res = await runImpl(r.path, args, { input: prompt, timeoutMs, cwd, signal });
+      signal?.throwIfAborted();
       let j = null; try { j = JSON.parse(String(res.out).trim().split("\n").pop()); } catch {}
       if (!j || j.is_error || typeof j.result !== "string") throw Error(j?.result || "Claude Code returned no answer.");
       return { text: j.result, usage: j.usage || null, model, runtime };

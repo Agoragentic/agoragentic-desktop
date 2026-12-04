@@ -1,4 +1,5 @@
 "use strict";
+const { readSmokeWorkspace } = require("./smoke-workspace-storage.cjs");
 const { _electron } = require("playwright-core");
 const http = require("node:http");
 const fs = require("node:fs");
@@ -36,7 +37,7 @@ const logPath = path.join(data, "profile-learning.json");
     const revision = await page.evaluate(() => window.workspace.userProfile("snapshot").then(s => window.workspace.userProfile("configure", { consent: false, expectedRevision: s.revision, sources: [] }))); assert.equal(revision.consent, false);
     const second = await page.evaluate(async () => { const c = await window.workspace.chat("new"); return window.workspace.chat("send", { id: c.id, text: "What do I work on now?" }); }); assert.equal(second.messages.at(-1).content, "PROFILE_CONTEXT_ABSENT");
     const room = await page.evaluate(() => window.workspace.roomLibrary("createRoom", { name: "Profile isolation" })); const roomChat = await page.evaluate(async id => window.workspace.chat("send", { id, text: "What do I work on in this room?" }), room.conversationIds[0]); assert.equal(roomChat.messages.at(-1).content, "PROFILE_CONTEXT_ABSENT");
-    const savedState = JSON.parse(fs.readFileSync(path.join(data, "workspace.json"), "utf8")); assert.equal(savedState.userProfile.consent, false); assert.ok(savedState.connections.records.some(r => r.id === "fixture-local"));
+    const savedState = readSmokeWorkspace(data); assert.equal(savedState.userProfile.consent, false); assert.ok(savedState.connections.records.some(r => r.id === "fixture-local"));
     fs.writeFileSync(logPath, JSON.stringify({ ok: true, data, source: sourcePath, endpoint, modelRequests: modelBodies.length, rendererErrors, sourceRef: ref, attribution: "seen_with_consent_absent_after_consent_off_room_absent" }, null, 2)); console.log(JSON.stringify({ ok: true, data, logPath }, null, 2));
   } finally { await app.close(); server.close(); }
 })().catch(error => { fs.writeFileSync(logPath, JSON.stringify({ ok: false, data, source: sourcePath, error: String(error.stack || error) }, null, 2)); console.error(error); console.error(`Profile smoke log: ${logPath}`); process.exitCode = 1; });

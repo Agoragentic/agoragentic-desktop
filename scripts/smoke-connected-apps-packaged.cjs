@@ -1,4 +1,5 @@
 "use strict";
+const { containsWorkspacePlaintext, readSmokeWorkspace } = require("./smoke-workspace-storage.cjs");
 const { _electron } = require("playwright-core"),
   fs = require("node:fs"),
   path = require("node:path"),
@@ -155,12 +156,8 @@ const root = path.resolve(__dirname, ".."),
     if (!((await card.getByRole("button", { name: "Manage Slack" }).getAttribute("aria-expanded")) === "true")) await card.getByRole("button", { name: "Manage Slack" }).click();
     await card.getByRole("button", { name: "Disconnect", exact: true }).click();
     await card.getByRole("button", { name: "Connect", exact: true }).waitFor();
-    const storeText = fs.readFileSync(
-      path.join(profile, "workspace.json"),
-      "utf8",
-    );
-    assert.ok(!storeText.includes("fixture-private-project-key"));
-    const state = JSON.parse(storeText);
+    assert.equal(containsWorkspacePlaintext(profile, "fixture-private-project-key"), false);
+    const state = readSmokeWorkspace(profile);
     assert.equal(
       state.connections.records[0].data.channels[0].name,
       "release-room",

@@ -1,4 +1,5 @@
 "use strict";
+const { readSmokeWorkspace, updateSmokeWorkspace } = require("./smoke-workspace-storage.cjs");
 
 // Disposable end-to-end smoke for the Prime goal path. Run with:
 //   node scripts/smoke-prime-goals.cjs --source
@@ -167,9 +168,9 @@ async function main() {
     const scheduled=(await page.evaluate(()=>window.workspace.primeGoals("routine",{action:"snapshot"}))).find(r=>r.goalId===goal.id);
     assert.equal(scheduled.cadence,"daily");assert.equal(scheduled.enabled,true);
     await desktop.close();
-    const savedPath=path.join(profile,"workspace.json"),saved=JSON.parse(fs.readFileSync(savedPath,"utf8"));
-    saved.goalRoutines.find(r=>r.id===scheduled.id).nextRunAt=Date.now()-60000;
-    fs.writeFileSync(savedPath,JSON.stringify(saved));
+    updateSmokeWorkspace(profile, state => {
+      state.goalRoutines.find(r => r.id === scheduled.id).nextRunAt = Date.now() - 60000;
+    });
     holdModel=true;
     desktop=await electron.launch({executablePath,args:source?[root]:[],env,timeout:60000});
     page=await desktop.firstWindow();
@@ -180,7 +181,7 @@ async function main() {
     }
     assert.equal(activeRun?.status,"running");
     await desktop.close();holdModel=false;
-    const interrupted=JSON.parse(fs.readFileSync(savedPath,"utf8")).goalRoutines.find(r=>r.id===scheduled.id);
+    const interrupted=readSmokeWorkspace(profile).goalRoutines.find(r=>r.id===scheduled.id);
     assert.equal(interrupted.history[0].status,"interrupted");assert.ok(Number.isFinite(interrupted.retrySlot));
     desktop=await electron.launch({executablePath,args:source?[root]:[],env,timeout:60000});
     page=await desktop.firstWindow();page.setDefaultTimeout(30000);

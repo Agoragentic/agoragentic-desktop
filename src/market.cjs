@@ -37,8 +37,9 @@ function createMarket({ getToken, fetchImpl = fetch } = {}) {
     method,
     path,
     body,
-    { auth = true, idempotencyKey } = {},
+    { auth = true, idempotencyKey, signal, beforeDispatch } = {},
   ) {
+    signal?.throwIfAborted();
     const headers = { Accept: "application/json" };
     if (body !== undefined) {
       headers["Content-Type"] = "application/json";
@@ -52,9 +53,12 @@ function createMarket({ getToken, fetchImpl = fetch } = {}) {
         );
       headers.Authorization = `Bearer ${token}`;
     }
+    signal?.throwIfAborted();
+    const timeout = AbortSignal.timeout(path === "/api/execute" ? 180000 : 20000);
+    beforeDispatch?.();
     const response = await fetchImpl(`${MARKETPLACE_ORIGIN}${path}`, {
       method,
-      signal: AbortSignal.timeout(path === "/api/execute" ? 180000 : 20000),
+      signal: signal ? AbortSignal.any([signal, timeout]) : timeout,
       headers,
       redirect: "error",
       body: body === undefined ? undefined : JSON.stringify(body),
@@ -80,9 +84,10 @@ function createMarket({ getToken, fetchImpl = fetch } = {}) {
     return data;
   }
 
-  async function checkMarketOpen() {
+  async function checkMarketOpen(signal) {
     const catalog = await request("GET", "/api/listings?limit=1", undefined, {
       auth: false,
+      signal,
     });
     if (!Array.isArray(catalog.capabilities))
       throw new Error("Marketplace availability could not be verified.");
@@ -126,7 +131,8 @@ function createMarket({ getToken, fetchImpl = fetch } = {}) {
     return { input, locked };
   }
 
-  return async function market(action, payload = {}) {
+  return async function market(action, payload = {}, { signal, beforeDispatch } = {}) {
+    signal?.throwIfAborted();
     const input = payload == null ? {} : payload;
     switch (action) {
       case "discover":
@@ -151,6 +157,7 @@ function createMarket({ getToken, fetchImpl = fetch } = {}) {
         if (value.task) params.set("search", String(value.task));
         return request("GET", `/api/listings?${params}`, undefined, {
           auth: false,
+          signal,
         });
       }
       case "quote": {
@@ -159,7 +166,7 @@ function createMarket({ getToken, fetchImpl = fetch } = {}) {
           throw new TypeError("capability_id is required");
         const key = `quote:${value.idempotency_key || jsonFingerprint(value)}`;
         return dedupe(key, async () => {
-          await checkMarketOpen();
+          await checkMarketOpen(signal);
           const result = await request(
             "POST",
             "/api/commerce/quotes",
@@ -168,7 +175,7 @@ function createMarket({ getToken, fetchImpl = fetch } = {}) {
               units: value.units == null ? 1 : value.units,
               input: value.input || {},
             },
-            { idempotencyKey: value.idempotency_key },
+            { idempotencyKey: value.idempotency_key, signal },
           );
           const quote = result.quote || result;
           const quoteId = String(quote.quote_id || "").trim();
@@ -211,7 +218,7 @@ function createMarket({ getToken, fetchImpl = fetch } = {}) {
           "POST",
           "/api/commerce/procurement/check",
           body,
-          { idempotencyKey: value.idempotency_key },
+          { idempotencyKey: value.idempotency_key, signal },
         );
         const decision = result.procurement_check?.decision || result.decision;
         const status = decision?.status;
@@ -244,21 +251,14 @@ function createMarket({ getToken, fetchImpl = fetch } = {}) {
           terminal: false,
           unknown: false,
         };
-        if (state.terminal || state.unknown)
-          throw new Error(
-            state.unknown
-              ? "execution outcome is unknown; reconcile status before retrying"
-              : "quote execution is already complete",
-          );
+        if (state.unknown)
+          throw Object.assign(Error("execution outcome is unknown; reconcile status before retrying"), { effectStatus: "unknown" });
+        if (state.terminal) throw Error("quote execution is already complete");
         const idempotencyKey = `market-execute-${quoteId}`;
         const key = `execute:${quoteId}`;
         return dedupe(key, async () => {
-          await checkMarketOpen();
-          executionState.set(quoteId, {
-            ...state,
-            attempted: true,
-            idempotencyKey,
-          });
+          await checkMarketOpen(signal);
+          let dispatched = false;
           try {
             const result = await request(
               "POST",
@@ -272,7 +272,11 @@ function createMarket({ getToken, fetchImpl = fetch } = {}) {
                   locked.quote.capability.id,
                 input: cloneJson(locked.input),
               },
-              { idempotencyKey },
+              { idempotencyKey, signal, beforeDispatch: () => {
+                beforeDispatch?.();
+                executionState.set(quoteId, { ...state, attempted: true, idempotencyKey });
+                dispatched = true;
+              } },
             );
             const pending =
               result.status === "pending_approval" ||
@@ -285,16 +289,14 @@ function createMarket({ getToken, fetchImpl = fetch } = {}) {
             });
             return result;
           } catch (error) {
+            if (!dispatched) throw error;
             executionState.set(quoteId, {
               ...state,
               attempted: true,
               idempotencyKey,
               unknown: true,
             });
-            throw new Error(
-              "Execution could not be confirmed. Review the account’s execution history before requesting another quote. " +
-                error.message,
-            );
+            throw Object.assign(Error("Execution could not be confirmed. Review the account’s execution history before requesting another quote.", { cause: error }), { effectStatus: "unknown" });
           }
         });
       }

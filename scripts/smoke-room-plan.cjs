@@ -1,4 +1,5 @@
 "use strict";
+const { hasSmokeWorkspace, updateSmokeWorkspace } = require("./smoke-workspace-storage.cjs");
 const { _electron: electron } = require("playwright-core");
 const fs = require("node:fs");
 const path = require("node:path");
@@ -381,13 +382,8 @@ async function main() {
       JSON.stringify({ ok: true, report: path.join(runDir, "room-plan.json"), status: completed.status }),
     );
   } finally {
-    await app?.close().catch(() => {});
-    const statePath = path.join(profile, "workspace.json");
-    if (fs.existsSync(statePath)) {
-      const state = JSON.parse(fs.readFileSync(statePath, "utf8"));
-      state.tailnetPairings = [];
-      fs.writeFileSync(statePath, JSON.stringify(state));
-    }
+    await app?.close();
+    if (hasSmokeWorkspace(profile)) updateSmokeWorkspace(profile, state => { state.tailnetPairings = []; });
   }
 }
 main().catch((error) => {

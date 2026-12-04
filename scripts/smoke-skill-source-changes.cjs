@@ -1,4 +1,5 @@
 "use strict";
+const { containsWorkspacePlaintext } = require("./smoke-workspace-storage.cjs");
 const {_electron}=require("playwright-core");
 const assert=require("node:assert/strict");
 const fs=require("node:fs"),path=require("node:path"),http=require("node:http");
@@ -191,7 +192,7 @@ async function main(){
     }
     const persisted=await page.evaluate(()=>window.workspace.tailnet("snapshot"));
     assert.equal(persisted.links.find(link=>link.roomId===roomId).allowAutomatic,true);
-    assert.ok(!fs.readFileSync(path.join(profile,"workspace.json"),"utf8").includes(peerToken));
+    assert.equal(containsWorkspacePlaintext(profile, peerToken), false);
   }
   const report=path.join(profileRoot,"source-change-runs.json");
   fs.writeFileSync(report,JSON.stringify({ok:true,exe,providerTransport:"isolated HTTP fixtures",model:"deterministic loopback",providers:Object.keys(versions),completedRuns:n,backgroundPoll:true,firstDraftRetried:true,methodAndThreeProviderExcerptsReachedModel:true,

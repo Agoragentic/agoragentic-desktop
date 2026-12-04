@@ -88,7 +88,7 @@ function createConversationWorkSources({getState,updateState,adapters,complete,o
     try {
       let repoUpdate=null;
       if(!watchId && mode==="refresh" && refreshRepo){
-        try {repoUpdate=await refreshRepo(id);}
+        try {repoUpdate=await refreshRepo(id,{signal:stop});}
         catch {repoUpdate={content:"Could not verify GitHub in this check.",sources:[]};}
         guard();
       }
@@ -184,7 +184,8 @@ function createConversationWorkSources({getState,updateState,adapters,complete,o
     }
     throw Error("Unknown work source action.");
   }
-  async function handleMessage(id,text) {
+  async function handleMessage(id,text,{signal}={}) {
+    signal?.throwIfAborted();
     if(!snapshot(id).selected.length){
       if(!drafting.test(text))return null;
       return updateState(s=>{
@@ -196,7 +197,7 @@ function createConversationWorkSources({getState,updateState,adapters,complete,o
         return c;
       });
     }
-    return scan(id,{text,mode:drafting.test(text)?"draft":changed.test(text)?"refresh":"question"});
+    return scan(id,{text,signal,mode:drafting.test(text)?"draft":changed.test(text)?"refresh":"question"});
   }
   return {rpc,handleMessage,refresh:scan,close:()=>{for(const c of scans.values())c.abort();}};
 }

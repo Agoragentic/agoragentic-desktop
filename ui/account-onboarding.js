@@ -17,8 +17,8 @@ const PROVIDERS = [
     id: "google",
     label: "Google",
     method: "Desktop OAuth + PKCE",
-    scopes: "Profile, Gmail read-only, Drive metadata read-only",
-    help: "Import a Google Desktop client JSON once; secrets remain in the host vault.",
+    scopes: "Profile, Gmail read and send, Drive metadata and Calendar read-only",
+    help: "Sending email still requires approval in Desktop. Advanced setup accepts your own Google Desktop OAuth client.",
   },
 ];
 const make = (tag, className, text) => {
@@ -43,7 +43,7 @@ export async function mountAccountOnboarding(root, app, { onConnected } = {}) {
     make(
       "p",
       "muted",
-      "Optional account connections power read-only imports and agent tools. Credentials are never shipped with the app, and browser approval is always explicit.",
+      "Optional accounts power imports and agent tools. Your account tokens stay in this computer's encrypted vault. Browser authorization is explicit.",
     ),
   );
   const cards = make("div", "account-cards");
@@ -70,7 +70,9 @@ export async function mountAccountOnboarding(root, app, { onConnected } = {}) {
         ? `Waiting for browser approval${snapshot.userCode ? ` · code ${snapshot.userCode}` : ""}`
         : snapshot.error || snapshot.status || "Not connected";
     item.status.className = `status account-status ${connected ? "success" : pending ? "pending" : ""}`;
-    item.connect.disabled = pending;
+    const unavailable = provider.id === "google" && !snapshot.configured;
+    item.connect.disabled = pending || unavailable;
+    if (unavailable) item.status.textContent = "Google sign-in is unavailable in this build: publisher setup is not configured. Advanced users can supply a Google Desktop OAuth client below.";
     item.disconnect.hidden = !connected && !pending;
     item.cancel.hidden = !pending;
     item.connect.textContent = connected

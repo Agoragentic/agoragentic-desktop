@@ -2,6 +2,7 @@
 // and providers) and Computers (this PC, runtimes, Tailscale) used to be pages of their own.
 // Sections: Account, Desktop, Approvals, Usage, API keys, Computers, Models, Voice, Language, Privacy & data, About.
 import { mountVoiceSettings } from "./voice-live.js";
+import { mountWorkspaceBackups } from "./workspace-backups.js";
 import { motionLevel } from "./avatar-motion.js";
 import { mountModelLanes } from "./model-lanes.js";
 import { mountWorkRouting } from "./work-routing.js";
@@ -547,6 +548,7 @@ export async function mountSettingsPage(root, settings, { app, navigate, notify,
   // Privacy & data — data folder and diagnostics.
   {
     const s = sections.privacy;
+    mountWorkspaceBackups(s,{app});
     await mountUsageReporting(s, app);
     const card = el("div", "settings-card");
     const folder = el("div", "settings-kv");

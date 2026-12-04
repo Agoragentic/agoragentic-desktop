@@ -1,4 +1,5 @@
 "use strict";
+const { containsWorkspacePlaintext } = require("./smoke-workspace-storage.cjs");
 const { _electron } = require("playwright-core");
 const assert = require("node:assert/strict"),
   fs = require("node:fs"),
@@ -182,9 +183,7 @@ async function send(page, id = "chat") {
     assert.equal(first.messages.at(-1).content, "synthetic loopback reply");
     assert.equal(hits.at(-1).auth, "Bearer key-one");
     assert.equal(hits.at(-1).body.model, "smoke-model-1");
-    const raw = fs.readFileSync(path.join(profile, "workspace.json"), "utf8");
-    assert.doesNotMatch(raw, /key-one/);
-    assert.doesNotMatch(raw, /key-two/);
+    assert.equal(containsWorkspacePlaintext(profile, "key-one", "key-two"), false);
     await desktop.close();
     desktop = await launch();
     const page2 = await desktop.firstWindow();
@@ -200,11 +199,7 @@ async function send(page, id = "chat") {
       hits.filter((h) => h.port === p1).at(-1).auth,
       "Bearer key-one",
     );
-    const persisted = fs.readFileSync(
-      path.join(profile, "workspace.json"),
-      "utf8",
-    );
-    assert.doesNotMatch(persisted, /key-one|key-two/);
+    assert.equal(containsWorkspacePlaintext(profile, "key-one", "key-two"), false);
     const receipt = {
       ok: true,
       exe,

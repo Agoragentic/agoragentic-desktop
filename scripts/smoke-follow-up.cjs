@@ -1,4 +1,5 @@
 "use strict";
+const { readSmokeWorkspace } = require("./smoke-workspace-storage.cjs");
 const { _electron }=require("playwright-core");
 const assert=require("node:assert/strict");
 const fs=require("node:fs"),path=require("node:path");
@@ -89,7 +90,7 @@ async function main(){
     if(Date.now()>end)throw Error("The second Gmail dispatch never reached the transport.");
     await new Promise(r=>setTimeout(r,100));
   }
-  const inFlight=JSON.parse(fs.readFileSync(path.join(profile,"workspace.json"),"utf8")).conversations.find(c=>c.id===chatId);
+  const inFlight=readSmokeWorkspace(profile).conversations.find(c=>c.id===chatId);
   assert.equal(inFlight.actionReceipts.at(-1).status,"sending");assert.equal((await writes()).length,3);
   await desktop.close();await open();await fixtureTransport();page=await selectChat();
   await page.getByText("Receipt · Confirmed by provider · Notion",{exact:true}).waitFor();
