@@ -8,14 +8,25 @@ const short = (a) => (a ? a.slice(0, 6) + "…" + a.slice(-4) : "");
 export async function mountWallet(host, app) {
   const status = el("p", "status"); status.setAttribute("role", "status");
   let renderVersion = 0;
+  let pairingAttempt = 0;
+  let pairingPhase = "idle";
+  let pairingVisible = false;
+  let pairingLink = null;
+  let pairingMessage = null;
+  let statusMessage = null;
+  const setStatus = (message) => { statusMessage = message || ""; status.textContent = statusMessage; };
   async function render() {
     const version = ++renderVersion;
     const [funding, pay] = await Promise.all([app.walletFunding("snapshot"), app.payments("payments")]);
     if (version !== renderVersion) return;
     const w = funding.wallet;
+    if (w.connected) { pairingPhase = "idle"; pairingVisible = false; pairingLink = null; pairingMessage = null; }
+    else if (w.error && !w.pairing && pairingPhase === "awaiting") { pairingPhase = "idle"; pairingVisible = false; pairingLink = null; pairingMessage = null; }
+    else if (w.error && !w.pairing && pairingPhase === "idle") { pairingVisible = false; pairingLink = null; pairingMessage = null; }
+    const pairing = w.pairing || pairingVisible;
     host.replaceChildren(el("h2", "", "Wallet & agent funding"));
     host.append(el("p", "muted", "Connect your wallet, add USDC, then set a budget for each agent. Funds stay in your wallet. Connecting and setting a budget do not let an agent spend: its payment tool must be enabled, and each payment still needs authorization in your wallet."));
-    if (w.error) host.append(el("p", "status", w.error));
+    if (w.error && pairingPhase === "idle") host.append(el("p", "status", w.error));
 
     // 1. Connect
     const conn = el("div", "settings-card");
@@ -25,25 +36,75 @@ export async function mountWallet(host, app) {
       conn.append(row, btn("Disconnect", "btn", async () => { await app.wallet("disconnect"); render(); }));
     } else {
       const qrBox = el("div", "wallet-qr");
-      const go = btn(w.pairing ? "Waiting for your wallet…" : "Connect wallet", "btn primary", async () => {
-        go.disabled = true;
+      const cancel = btn("Cancel connection", "btn ghost small", async () => {
+        pairingAttempt += 1;
+        pairingPhase = "idle";
+        pairingVisible = false;
+        pairingLink = null;
+        pairingMessage = null;
+        statusMessage = null;
+        try { await app.wallet("disconnect"); } catch (e) { setStatus(e.message || String(e)); }
+        await render();
+      });
+      const go = btn(pairing ? "Waiting for your wallet…" : "Connect wallet", "btn primary", async () => {
+        const attempt = ++pairingAttempt;
+        pairingPhase = "starting";
+        pairingVisible = true;
+        pairingLink = null;
+        statusMessage = null;
+        pairingMessage = "Pairing is pending. Cancel connection before changing WalletConnect project settings.";
+        for (const control of conn.querySelectorAll("details input, details button")) control.disabled = true;
+        try { await render(); } catch (e) {
+          if (attempt === pairingAttempt) {
+            pairingPhase = "idle"; pairingVisible = false; pairingLink = null; pairingMessage = null;
+            setStatus(e.message || String(e));
+            try { await render(); } catch {}
+          }
+          return;
+        }
+        if (attempt !== pairingAttempt || !pairingVisible) return;
         try {
           const { uri, qrSvg } = await app.wallet("connect");
-          qrBox.replaceChildren();
-          const svg = qrSvg && new DOMParser().parseFromString(qrSvg, "image/svg+xml").documentElement;
-          if (svg?.tagName === "svg") { svg.setAttribute("role", "img"); svg.setAttribute("aria-label", "Scan with your wallet app"); qrBox.append(document.importNode(svg, true)); }
-          const copy = btn("Copy link", "btn ghost small", async () => { await navigator.clipboard.writeText(uri); status.textContent = "Link copied: paste it into your wallet app."; });
-          qrBox.append(el("p", "muted", "Scan with your wallet app, or copy it into a desktop wallet. Approve the connection there."), copy);
-        } catch (e) { status.textContent = e.message; go.disabled = false; }
+          if (attempt !== pairingAttempt || !pairingVisible) return;
+          pairingPhase = "awaiting";
+          pairingLink = { uri, qrSvg };
+          pairingMessage = null;
+          await render();
+        } catch (e) {
+          if (attempt !== pairingAttempt) return;
+          pairingPhase = "idle";
+          pairingVisible = false;
+          pairingLink = null;
+          pairingMessage = null;
+          setStatus(e.message || String(e));
+          await render();
+        }
       });
-      go.disabled = w.pairing;
-      conn.append(el("p", "muted", w.usingDefaultProjectId ? "Ready to connect. Desktop includes a publishable Agoragentic WalletConnect project; no setup is required." : "Project ID override saved. Connect with a wallet app (MetaMask, Coinbase Wallet, Rainbow and others)."), go, qrBox, btn("Cancel connection", "btn ghost small", async () => { await app.wallet("disconnect"); await render(); }));
+      function renderQr() {
+        qrBox.replaceChildren();
+        if (!pairingLink) return;
+        const svg = pairingLink.qrSvg && new DOMParser().parseFromString(pairingLink.qrSvg, "image/svg+xml").documentElement;
+        if (svg?.tagName === "svg") { svg.setAttribute("role", "img"); svg.setAttribute("aria-label", "Scan with your wallet app"); qrBox.append(document.importNode(svg, true)); }
+        const uri = pairingLink.uri;
+        const copy = btn("Copy link", "btn ghost small", async () => {
+          if (!uri) { setStatus("Pairing link expired. Start a new connection."); await render(); return; }
+          await navigator.clipboard.writeText(uri); pairingMessage = null; setStatus("Link copied: paste it into your wallet app."); await render();
+        });
+        qrBox.append(el("p", "muted", "Scan with your wallet app, or copy it into a desktop wallet. Approve the connection there."), copy);
+      }
+      go.disabled = pairing;
+      conn.append(el("p", "muted", w.usingDefaultProjectId ? "Ready to connect. Desktop includes a publishable Agoragentic WalletConnect project; no setup is required." : "Project ID override saved. Connect with a wallet app (MetaMask, Coinbase Wallet, Rainbow and others)."), go, qrBox);
+      renderQr();
+      if (pairing) conn.append(cancel);
       const advanced = document.createElement("details");
       const summary = el("summary", "muted", "Advanced: use another WalletConnect project");
       const override = el("input"); override.placeholder = "32-character project ID"; override.setAttribute("aria-label", "WalletConnect project ID override"); override.autocomplete = "off";
-      const save = btn(w.usingDefaultProjectId ? "Save override" : "Replace override", "btn ghost small", async () => { try { await app.wallet("setProjectId", { projectId: override.value }); await render(); } catch (e) { status.textContent = e.message; } });
-      const clear = btn("Use Agoragentic default", "btn ghost small", async () => { await app.wallet("setProjectId", { projectId: "" }); await render(); });
-      advanced.append(summary, el("p", "muted", "Only use a project you control. The ID is publishable; wallet session keys remain OS-encrypted."), override, save, clear);
+      const save = btn(w.usingDefaultProjectId ? "Save override" : "Replace override", "btn ghost small", async () => { if (pairingVisible || pairingPhase !== "idle") return; try { await app.wallet("setProjectId", { projectId: override.value }); await render(); } catch (e) { setStatus(e.message); } });
+      const clear = btn("Use Agoragentic default", "btn ghost small", async () => { if (pairingVisible || pairingPhase !== "idle") return; await app.wallet("setProjectId", { projectId: "" }); await render(); });
+      override.disabled = pairing; save.disabled = pairing; clear.disabled = pairing;
+      advanced.append(summary, el("p", "muted", "Only use a project you control. The ID is publishable; wallet session keys remain OS-encrypted."));
+      if (pairing) advanced.append(el("p", "status", "Cancel the pending connection before changing WalletConnect project settings."));
+      advanced.append(override, save, clear);
       conn.append(advanced);
     }
     host.append(conn);
@@ -61,9 +122,9 @@ export async function mountWallet(host, app) {
           qr.replaceChildren(el("strong", "", r.asset + " on " + r.network), el("code", "wallet-address", r.address));
           const svg = new DOMParser().parseFromString(r.qrSvg, "image/svg+xml").documentElement;
           if (svg.tagName === "svg") { svg.setAttribute("role", "img"); svg.setAttribute("aria-label", "Receive USDC on " + r.network); qr.append(document.importNode(svg, true)); }
-          qr.append(btn("Copy receiving address", "btn", async () => { await navigator.clipboard.writeText(r.address); status.textContent = "Address copied. Select " + r.network + " and native USDC in the sending wallet."; }), el("p", "muted", r.notice));
+          qr.append(btn("Copy receiving address", "btn", async () => { await navigator.clipboard.writeText(r.address); setStatus("Address copied. Select " + r.network + " and native USDC in the sending wallet."); }), el("p", "muted", r.notice));
           qr.append(el("p", "muted", "USDC token contract (not the receiving address): " + r.token));
-        } catch (e) { status.textContent = e.message; }
+        } catch (e) { setStatus(e.message); }
         finally { receive.disabled = false; }
       });
       const refresh = btn("Refresh balance", "btn", async () => {
@@ -89,8 +150,8 @@ export async function mountWallet(host, app) {
         const p = el("label", "field", "Per payment (USDC)"); p.append(per);
         const m = el("label", "field", "Per UTC month (USDC)"); m.append(month);
         row.append(p, m, btn("Save " + agent.name + " budget", "btn", async () => {
-          try { await app.walletFunding("setAgentBudget", { agentId: agent.id, perPaymentUsd: per.value.trim(), monthlyUsd: month.value.trim() }); status.textContent = "Budget saved. No funds moved and no tool permission changed. A record is in the agent’s chat if it has one."; await render(); }
-          catch (e) { status.textContent = e.message; }
+          try { await app.walletFunding("setAgentBudget", { agentId: agent.id, perPaymentUsd: per.value.trim(), monthlyUsd: month.value.trim() }); setStatus("Budget saved. No funds moved and no tool permission changed. A record is in the agent’s chat if it has one."); await render(); }
+          catch (e) { setStatus(e.message); }
         }));
         card.append(row); budgets.append(card);
       }
@@ -104,7 +165,7 @@ export async function mountWallet(host, app) {
     const month = el("input"); month.type = "number"; month.min = "0"; month.step = "0.000001"; month.value = pay.limits.monthlyUsd; month.setAttribute("aria-label", "Most per month, in USDC");
     const lr = el("div", "wallet-limits");
     const f1 = el("label", "field", "Most per payment (USDC)"); f1.append(per); const f2 = el("label", "field", "Most per UTC month (USDC)"); f2.append(month);
-    lr.append(f1, f2, btn("Save limits", "btn", async () => { try { await app.payments("setLimits", { perPaymentUsd: Number(per.value), monthlyUsd: Number(month.value) }); status.textContent = "Limits saved."; render(); } catch (e) { status.textContent = e.message; } }));
+    lr.append(f1, f2, btn("Save limits", "btn", async () => { try { await app.payments("setLimits", { perPaymentUsd: Number(per.value), monthlyUsd: Number(month.value) }); setStatus("Limits saved."); await render(); } catch (e) { setStatus(e.message); } }));
     lim.append(lr, el("p", "muted", "To let an agent pay, turn on \"Pay for web requests from your connected wallet\" in its settings on the Agents page."));
     host.append(lim);
 
@@ -121,8 +182,8 @@ export async function mountWallet(host, app) {
           const quotedUrl = q.url;
           out.replaceChildren(el("p", "", "It costs " + usd(q.amountUsd) + " USDC on " + q.networkName + "."), el("p", "wallet-address", "From: " + (q.address || "No wallet connected")), el("p", "wallet-address", "To: " + q.payTo), el("p", "wallet-address", quotedUrl), btn("Pay " + usd(q.amountUsd), "btn primary", async () => {
             out.append(el("p", "muted", "Approve the payment in your wallet app…"));
-            try { const r = await app.payments("payNow", { url: quotedUrl, payTo: q.payTo, network: q.network, amountUsd: q.amountUsd, address: q.address }); status.textContent = r.refused || r.message || (r.paid > 0 ? "Provider reported payment: " + usd(r.paid) : "Payment outcome is not confirmed. Check the receipt before retrying."); await render(); }
-            catch (e) { status.textContent = e.message + " Check the payment receipt before retrying."; await render(); }
+            try { const r = await app.payments("payNow", { url: quotedUrl, payTo: q.payTo, network: q.network, amountUsd: q.amountUsd, address: q.address }); setStatus(r.refused || r.message || (r.paid > 0 ? "Provider reported payment: " + usd(r.paid) : "Payment outcome is not confirmed. Check the receipt before retrying.")); await render(); }
+            catch (e) { setStatus(e.message + " Check the payment receipt before retrying."); await render(); }
           }));
         } catch (e) { out.replaceChildren(el("p", "status", e.message)); }
       }), out);
@@ -143,6 +204,7 @@ export async function mountWallet(host, app) {
       row.append(detail);
       list.append(row);
     }
+    status.textContent = pairingMessage || statusMessage || "";
     host.append(list, status);
   }
   app.onWallet?.(() => { if (host.isConnected) render(); });

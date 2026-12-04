@@ -6,6 +6,26 @@ import { mountUsageReporting } from "./usage-reporting.js";
 
 const gib = bytes => (bytes / 1073741824).toFixed(1) + " GiB";
 
+function resourceRecovery(message) {
+  if (/RAM headroom is below/i.test(message)) return {
+    title: "Could not confirm enough free RAM",
+    help: "Desktop could not confirm enough free RAM to test this model. If other apps are using memory, close one you are not using, then retry."
+  };
+  if (/selected GPU headroom is below/i.test(message)) return {
+    title: "Could not confirm enough free GPU memory",
+    help: "Another app may be using GPU memory, or its current usage could not be checked. Pause other GPU work when convenient, then retry the model test."
+  };
+  if (/fresh (?:RAM|GPU|unified-memory GPU|selected-resource pressure|resource) evidence|resource plan snapshot timed out/i.test(message)) return {
+    title: "Could not check available memory",
+    help: "Desktop could not get a current memory reading. Retry the model test to check again."
+  };
+  if (/resource pressure has not completed its recovery dwell/i.test(message)) return {
+    title: "Waiting for memory to recover",
+    help: "Available memory is still settling after other work. Wait a moment, then retry the model test."
+  };
+  return null;
+}
+
 export function mountSetup(container, app) {
   const page = document.createElement("div");
   page.className = "setup-page";
@@ -16,6 +36,11 @@ export function mountSetup(container, app) {
       <button class="btn primary setup-primary" data-action="quick" disabled>Quick setup</button>
       <p class="muted">After the reply test, this becomes your default local model. It also handles harder work when you use a smaller default model. You can change this in Settings → Models.</p>
       <progress hidden aria-label="Model transfer"></progress><p class="setup-progress" role="status" aria-live="polite"></p><button class="btn" data-action="cancel" hidden>Cancel transfer</button>
+      <section class="setup-recovery" hidden aria-label="Model setup recovery">
+        <h3></h3><p class="setup-recovery-help"></p><p class="setup-recovery-saved muted"></p>
+        <div class="setup-actions"><button class="btn primary" data-action="retry-test">Retry model test</button><button class="btn" data-action="recovery-starter">Try included starter</button><button class="btn" data-action="recovery-recommended">Back to recommended model</button><button class="btn" data-action="recovery-inference">Use Codex, Claude or an API</button></div>
+        <details><summary>Technical details</summary><p class="setup-recovery-detail muted" data-no-translate></p></details>
+      </section>
     </section>
     <details class="setup-inference"><summary>Use existing Codex, Claude or an API</summary><div></div></details>
     <details class="setup-customize"><summary>Customize</summary><fieldset>
@@ -31,13 +56,17 @@ export function mountSetup(container, app) {
   const action = name => one('[data-action="'+name+'"]');
   const primary = action("quick"), cancel=action("cancel"), meter=one("progress");
   const progress=one(".setup-progress"), custom=one("fieldset");
+  const recovery=one(".setup-recovery");
   let recommendation, loading=true, busy=false, operation="", poll, detectionFailed=false;
+  let verificationRequest=null, retryRequest=null;
   if(app.onExit){
     const exit=document.createElement("button");exit.className="btn";exit.textContent="Back to workspace";
     exit.onclick=()=>{if(!busy)app.onExit()};page.append(exit);
   }
   function controls(){
     primary.disabled=busy||loading;custom.disabled=busy||loading;
+    primary.hidden=!recovery.hidden;
+    recovery.querySelectorAll("button").forEach(button=>button.disabled=busy||loading);
     page.querySelectorAll("details").forEach(details=>details.inert=busy);
   }
   async function detect(refresh=false){
@@ -71,6 +100,7 @@ export function mountSetup(container, app) {
     finally {clearInterval(poll);operation="";cancel.hidden=true;meter.hidden=true;}
   }
   async function finish(provider, fields={}){
+    verificationRequest={provider,fields:{...fields}};
     progress.textContent="Loading the model and testing a real reply…";
     const proof=await app.setup("verify",{provider,...fields});
     progress.textContent="Verified on "+(proof.device||proof.backend||provider)+". Opening Conversations…";
@@ -79,10 +109,36 @@ export function mountSetup(container, app) {
   }
   async function run(fn){
     if(busy||loading)return;
+    verificationRequest=null;retryRequest=null;recovery.hidden=true;
     busy=true;controls();progress.textContent="";
-    try{await fn();}catch(error){progress.textContent=error.message;primary.textContent="Retry quick setup";}
+    try{await fn();}catch(error){
+      const message=String(error?.message || error);
+      const guidance=verificationRequest && ["starter","library"].includes(verificationRequest.provider) && resourceRecovery(message);
+      if(guidance){
+        retryRequest=verificationRequest;
+        recovery.querySelector("h3").textContent=guidance.title;
+        one(".setup-recovery-help").textContent=guidance.help;
+        one(".setup-recovery-saved").textContent=verificationRequest.provider==="library"
+          ? "Your model file is saved. Retrying this test does not download it again."
+          : "The included starter is already on this computer. Retrying does not download a model.";
+        one(".setup-recovery-detail").textContent=message;
+        action("recovery-starter").hidden=verificationRequest.provider==="starter";
+        action("recovery-recommended").hidden=!recommendation || (verificationRequest.provider==="library" && verificationRequest.fields.id===recommendation.id);
+        recovery.hidden=false;progress.textContent="The model test did not finish. Choose a next step below.";
+      }else{progress.textContent=message;primary.textContent="Retry quick setup";}
+    }
     finally{busy=false;controls();}
   }
+  action("retry-test").onclick=()=>{
+    const request=retryRequest;
+    if(request)void run(()=>finish(request.provider,request.fields));
+  };
+  action("recovery-starter").onclick=()=>run(()=>finish("starter"));
+  action("recovery-recommended").onclick=()=>{retryRequest=null;recovery.hidden=true;progress.textContent="";controls();primary.focus();};
+  action("recovery-inference").onclick=()=>{
+    const details=one(".setup-inference");details.open=true;
+    details.querySelector("summary").focus();details.scrollIntoView({block:"nearest"});
+  };
   action("quick").onclick=()=>run(async()=>{
     if(detectionFailed)return detect();
     if(!recommendation)return finish("starter");

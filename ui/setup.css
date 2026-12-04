@@ -12,6 +12,11 @@
 .setup-quick progress { width:100%; margin-top:14px; accent-color:#e8613a; }
 .setup-quick [hidden] { display:none; }
 .setup-progress:not(:empty) { margin-top:12px; }
+.setup-recovery { margin-top:18px; padding-top:18px; border-top:1px solid var(--line); }
+.setup-recovery h3 { margin:0 0 8px; font-size:17px; line-height:1.35; }
+.setup-recovery .setup-actions { margin:14px 0 10px; }
+.setup-recovery summary { color:var(--muted); cursor:pointer; font-size:13px; }
+.setup-recovery-detail { font-size:12px; overflow-wrap:anywhere; }
 .setup-customize { margin:12px 0; }
 .setup-customize > summary { font-size:15px; }
 .setup-customize summary { color:var(--muted); cursor:pointer; padding:12px 0; font-weight:550; }

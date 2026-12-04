@@ -29,3 +29,43 @@ jobs:
         run: node scripts/check-source-syntax.cjs
       - name: Check proactive privacy and package dependency closure
         run: node --test tests/proactive.test.cjs tests/package-license.test.cjs
+      - name: Check setup and wallet recovery behavior
+        run: node --test tests/setup-managed-resources.test.cjs tests/resource-plan.test.cjs tests/wallet-connect.test.cjs tests/wallet-funding.test.cjs tests/wallet-connect-relay.test.cjs
+
+  recovery-ui:
+    name: Recovery UI (${{ matrix.os }})
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [windows-2022, macos-15]
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 12
+    steps:
+      - uses: actions/checkout@v4
+        with: { persist-credentials: false }
+      - uses: actions/setup-node@v4
+        with: { node-version: 24, cache: npm }
+      - run: npm ci
+      - name: Exercise setup and wallet recovery in native Electron
+        env:
+          AG_SETUP_RECOVERY_SMOKE_DIR: ${{ runner.temp }}/desktop-setup-recovery
+          AG_FUNDING_SMOKE_DIR: ${{ runner.temp }}/desktop-wallet-recovery
+        shell: bash
+        run: |
+          set -euo pipefail
+          node scripts/smoke-setup-recovery.cjs
+          node scripts/smoke-wallet-funding.cjs
+      - name: Retain native recovery evidence
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: recovery-ui-${{ matrix.os }}
+          path: |
+            ${{ runner.temp }}/desktop-setup-recovery/receipt.json
+            ${{ runner.temp }}/desktop-setup-recovery/*.png
+            ${{ runner.temp }}/desktop-setup-recovery/failure.txt
+            ${{ runner.temp }}/desktop-wallet-recovery/receipt.json
+            ${{ runner.temp }}/desktop-wallet-recovery/*.png
+            ${{ runner.temp }}/desktop-wallet-recovery/failure.txt
+          include-hidden-files: true
+          retention-days: 7
