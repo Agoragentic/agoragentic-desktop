@@ -62,6 +62,12 @@ function googleDiagnosticMessage(envelope) {
   collectDetails(envelope?.error?.data?._meta?.["google.com/error"], "mcp.googleapis.com");
   // REST error bodies use Google's public ErrorInfo domain.
   collectDetails(envelope?.error, "googleapis.com");
+  // Drive can return an HTTP 403 containing an MCP text error, without ErrorInfo.
+  // Classify only this exact public message; never reflect arbitrary provider text.
+  const result = envelope?.result;
+  if (result?.isError === true && Array.isArray(result.content) && result.content.length === 1 &&
+      result.content[0]?.type === "text" && result.content[0].text === "Request had insufficient authentication scopes.")
+    candidates.push("ACCESS_TOKEN_SCOPE_INSUFFICIENT");
   return GOOGLE_ERROR_MESSAGES[candidates.map(googleReason).find(Boolean) || "unknown"];
 }
 
@@ -149,8 +155,8 @@ const OPERATIONS = Object.freeze({
     },
   },
   "drive.search": {
-    product: "drive", name: "search_files", scopes: ["drive.metadata.readonly"], keys: ["query"], paged: true,
-    args: input => ({ query: required(input.query, 500), pageSize: PAGE_SIZE, excludeContentSnippets: true }),
+    product: "drive", name: "search_files", scopes: ["drive.metadata.readonly", "drive.readonly"], keys: ["query"], paged: true,
+    args: input => ({ query: required(input.query, 1024), pageSize: PAGE_SIZE, excludeContentSnippets: true }),
     output: data => ({ files: rows(data.files).map(row => ({
       id: text(row.id, 256), name: text(row.title), mimeType: text(row.mimeType, 128),
       modifiedAt: text(row.modifiedTime, 64), url: safeLink(row.viewUrl, "drive.google.com") || safeLink(row.viewUrl, "docs.google.com"),

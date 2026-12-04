@@ -56,7 +56,7 @@ an agent deposit, escrow, on-chain reservation, or permission to spend.
 
 ## Local qualification and release gates
 
-The synthetic Node and native Windows Electron tests run without a real wallet,
+The synthetic Node and native Electron tests run without a real wallet,
 relay, provider request or funds. `scripts/smoke-wallet-funding.cjs` uses an
 isolated directory selected by AG_FUNDING_SMOKE_DIR and OS encryption; it verifies
 UI setup, receive QR, balance, budget, restart, chat record and disconnect.
@@ -67,19 +67,24 @@ The opt-in `scripts/smoke-wallet-relay.cjs` uses the actual Desktop adapter and
 two real SDK clients over the WalletConnect relay. Its disposable peer approves
 a synthetic Base Sepolia account and rejects signing with code 4001. This checks
 the transport boundary; it is not a MetaMask/Coinbase wallet UI test or a payment.
-The Windows run passed. Native CI repeats this on Windows and Apple Silicon,
+The synthetic Windows run passed. The packaged Windows pilot separately completed
+a real Coinbase browser connection on Base Sepolia with a zero-balance observation;
+no signing, transfer or paid request was made. Native CI repeats the synthetic route on Windows and Apple Silicon,
 alongside the synthetic funding UI and actual packaged main/preload onboarding
 and configuration-restart checks (`scripts/smoke-wallet-installed.cjs`). CI
-results must be observed before claiming the Mac route is qualified.
+results must be observed before claiming the Mac route is qualified. The real
+Windows Coinbase result does not qualify Mac live-account pairing or WalletConnect
+QR interoperability.
 
 `scripts/smoke-wallet-browser.cjs` loads the actual pinned Coinbase SDK in native
 Electron without invoking a wallet method, then exercises a separate synthetic
 provider with external network blocked. It verifies explicit signing, rejection,
 disconnect and restart. This is not a real Coinbase account or popup test.
 
-Before release: independently qualify real wallet/relay interoperability on
-testnet, exact packaged Windows and macOS dependencies/OS encryption, upgrade
-migration and recovery, and a production-suitable RPC service. Base's public RPC
+For 0.19.14, native Mac CI qualifies the synthetic route; live Mac wallet account
+tests remain pending. Release acceptance still requires exact packaged Windows
+and macOS dependencies/OS encryption, upgrade migration and recovery. Real-money
+use additionally needs consumer-wallet settlement qualification and a production-suitable RPC service. Base's public RPC
 is rate-limited/best effort. No real-money payment has been qualified by these
 tests. WalletConnect 2.26.1 uses its Community License; review exact dependency
 notices and signing-program eligibility separately from Desktop's Apache license.

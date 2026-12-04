@@ -51,6 +51,7 @@ test("configure encrypts secrets and status is keyed/redacted", async () => {
 
 const gmailRead = "https://www.googleapis.com/auth/gmail.readonly";
 const driveRead = "https://www.googleapis.com/auth/drive.metadata.readonly";
+const driveContentRead = "https://www.googleapis.com/auth/drive.readonly";
 function deferred() {
   let resolve;
   const promise = new Promise(done => { resolve = done; });
@@ -70,23 +71,121 @@ function googleFixture(t, routes) {
   function expire() {
     h.updateState(state => { state.accounts.google.expiresAt = 0; });
   }
-  function complete(code) {
+  function callbackWith(params, expectedStatus = 200) {
     const auth = new URL(h.opened.at(-1));
     const callback = new URL(auth.searchParams.get("redirect_uri"));
-    callback.search = new URLSearchParams({ code, state: auth.searchParams.get("state") });
+    callback.search = new URLSearchParams({ ...params, state: auth.searchParams.get("state") });
     return new Promise((resolve, reject) => {
       http.get(callback, res => {
         res.resume();
-        res.on("end", () => res.statusCode === 200 ? resolve(auth) : reject(Error("Synthetic OAuth callback failed")));
+        res.on("end", () => res.statusCode === expectedStatus ? resolve(auth) : reject(Error("Synthetic OAuth callback returned " + res.statusCode)));
       }).on("error", reject);
     });
   }
-  async function connect(code) {
-    await oauth.rpc("connect", { provider: "google" });
+  const complete = code => callbackWith({ code });
+  const decline = () => callbackWith({ error: "access_denied" }, 400);
+  async function connect(code, options) {
+    await oauth.rpc("connect", { provider: "google", ...options });
     return complete(code);
   }
-  return { ...h, oauth, invalidations, expire, connect, complete };
+  return { ...h, oauth, invalidations, expire, connect, complete, decline };
 }
+
+test("Google full Drive read scope requires this connection's explicit Boolean opt-in", async t => {
+  const f = googleFixture(t, (url, init) => {
+    if (url === ENDPOINTS.google.user) return { sub: "person" };
+    const code = init.body.get("code");
+    if (init.body.get("grant_type") === "refresh_token")
+      return { access_token: "renewed", expires_in: 3600, scope: driveRead + " " + driveContentRead };
+    return {
+      access_token: code, refresh_token: "renew-" + code, expires_in: 3600,
+      // Model a provider returning the older broad scope on a later normal connect.
+      ...(code === "normal" ? { scope: driveRead + " " + driveContentRead } : {}),
+    };
+  });
+  const scopes = auth => auth.searchParams.get("scope").split(" ");
+  const defaultScopes = scopes(await f.connect("default"));
+  assert.ok(defaultScopes.includes(driveRead));
+  assert.ok(!defaultScopes.includes(driveContentRead));
+  assert.deepEqual(scopes(await f.connect("false", { driveReadAccess: false })), defaultScopes);
+
+  const optedIn = await f.connect("opt-in", { driveReadAccess: true });
+  assert.deepEqual(scopes(optedIn), [...defaultScopes, driveContentRead].sort());
+  const broad = await f.oauth.acquireGoogleGrant();
+  assert.ok(broad.scopes.includes(driveContentRead));
+
+  assert.deepEqual(scopes(await f.connect("normal")), defaultScopes);
+  assert.equal(broad.signal.aborted, true);
+  assert.deepEqual((await f.oauth.acquireGoogleGrant()).scopes, [driveRead]);
+  f.expire();
+  const renewed = await f.oauth.acquireGoogleGrant();
+  assert.equal(renewed.accessToken, "renewed");
+  assert.deepEqual(renewed.scopes, [driveRead]);
+});
+
+test("invalid Drive opt-in values and providers leave the current grant intact", async t => {
+  const f = googleFixture(t, (url, init) => url === ENDPOINTS.google.user
+    ? { sub: "person" } : { access_token: init.body.get("code"), expires_in: 3600 });
+  await f.connect("default");
+  const before = await f.oauth.acquireGoogleGrant();
+  for (const input of [
+    { provider: "google", driveReadAccess: "true" },
+    { provider: "google", driveReadAccess: 1 },
+    { provider: "google", driveReadAccess: null },
+    { provider: "github", driveReadAccess: true },
+    { provider: "github", driveReadAccess: false },
+  ]) {
+    await assert.rejects(f.oauth.rpc("connect", input), /Boolean Google sign-in option/);
+  }
+  assert.equal(f.opened.length, 1);
+  assert.equal(f.invalidations.length, 0);
+  assert.equal(f.oauth.isGoogleGrantCurrent(before), true);
+});
+
+test("declined Google Drive opt-in and narrower token scopes never add broader access", async t => {
+  let exchanges = 0;
+  const f = googleFixture(t, (url, init) => {
+    if (url === ENDPOINTS.google.user) return { sub: "person" };
+    exchanges++;
+    return { access_token: init.body.get("code"), scope: driveRead, expires_in: 3600 };
+  });
+  await f.oauth.rpc("connect", { provider: "google", driveReadAccess: true });
+  await f.decline();
+  assert.equal(exchanges, 0);
+  await assert.rejects(f.oauth.acquireGoogleGrant(), /Connect Google Workspace/);
+
+  const auth = await f.connect("narrowed", { driveReadAccess: true });
+  assert.ok(auth.searchParams.get("scope").split(" ").includes(driveContentRead));
+  assert.equal(exchanges, 1);
+  assert.deepEqual((await f.oauth.acquireGoogleGrant()).scopes, [driveRead]);
+});
+
+test("declining Google Drive opt-in preserves the current metadata-only grant", async t => {
+  const providerCalls = [];
+  const f = googleFixture(t, (url, init) => {
+    providerCalls.push(url);
+    if (url === ENDPOINTS.google.user) return { sub: "person" };
+    assert.equal(url, ENDPOINTS.google.token);
+    return { access_token: init.body.get("code"), scope: driveRead, expires_in: 3600 };
+  });
+  await f.connect("metadata-only");
+  const original = await f.oauth.acquireGoogleGrant();
+  const savedAccount = structuredClone(f.getState().accounts.google);
+
+  await f.oauth.rpc("connect", { provider: "google", driveReadAccess: true });
+  assert.equal(original.signal.aborted, true);
+  await assert.rejects(f.oauth.acquireGoogleGrant(), /Connect Google Workspace/);
+  await f.decline();
+
+  const restored = await f.oauth.acquireGoogleGrant();
+  assert.equal(restored.accessToken, original.accessToken);
+  assert.deepEqual(restored.scopes, [driveRead]);
+  assert.deepEqual(f.getState().accounts.google, savedAccount);
+  assert.equal(f.oauth.isGoogleGrantCurrent(original), false);
+  assert.equal(f.oauth.isGoogleGrantCurrent(restored), true);
+  assert.notEqual(restored.generation, original.generation);
+  assert.deepEqual(providerCalls, [ENDPOINTS.google.token, ENDPOINTS.google.user]);
+});
 
 test("fresh Google grants bind verified identity, actual granted scope and fresh consent lifetime", async t => {
   const f = googleFixture(t, (url, init) => {

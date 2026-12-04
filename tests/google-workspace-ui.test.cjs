@@ -120,3 +120,26 @@ test("a failed provider request does not render a success or empty-results card"
   assert.doesNotMatch(words(host), /request completed|Results loaded|No matching results/);
   assert.equal(flatten(host).filter(x => x.className === "panel google-workspace-results").length, 0);
 });
+
+test("Drive scope expansion is disclosed and requires a separate explicit checkbox and click", async t => {
+  const calls = [], connects = [];
+  const { host, view } = await setup(t, {
+    googleWorkspace: async (action, input) => { calls.push([action, input]);
+      if (action === "start") return { id: "view", expiresAt: Date.now() + 60000, driveReadAccess: false }; return true; },
+    accounts: async (...args) => { connects.push(args); return { status: "pending" }; },
+  });
+  await view.start();
+  assert.equal(connects.length, 0);
+  assert.match(words(host), /see and download your Drive files/);
+  assert.match(words(host), /does not download file contents or enable agent learning/);
+  const consent = flatten(host).find(x => x.type === "checkbox");
+  const button = flatten(host).find(x => x.textContent === "Enable Drive search in Google");
+  assert.equal(button.disabled, true);
+  button.events.click(); await tick(); assert.equal(connects.length, 0);
+  consent.checked = true; consent.events.change(); assert.equal(button.disabled, false);
+  button.events.click(); button.events.click(); await tick();
+  assert.deepEqual(connects, [["connect", { provider: "google", driveReadAccess: true }]]);
+  assert.ok(calls.some(([action,input]) => action === "close" && input.id === "view"));
+  assert.match(words(host), /Finish the optional Drive consent/);
+  assert.doesNotMatch(words(host), /Results loaded/);
+});

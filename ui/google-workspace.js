@@ -79,7 +79,7 @@ export function mountGoogleWorkspace(root, app, { onClose } = {}) {
       forms.append(form);
     };
     addSearch("Search Gmail", "gmail.search", "Search Gmail (for example: from:team@example.com)", "gmail");
-    addSearch("Search Drive", "drive.search", "Search Drive metadata", "drive");
+    addSearch("Search Drive", "drive.search", "Search Drive by file title", "drive");
     const calendar = make("form", "google-workspace-form");
     const start = make("input"); start.type = "datetime-local"; start.setAttribute("aria-label", "Calendar start");
     const end = make("input"); end.type = "datetime-local"; end.setAttribute("aria-label", "Calendar end");
@@ -99,6 +99,20 @@ export function mountGoogleWorkspace(root, app, { onClose } = {}) {
     forms.append(calendar);
     body.append(forms);
     for (const control of forms.querySelectorAll("button, input")) control.disabled = busy || Boolean(pendingApproval);
+    if (session.driveReadAccess === false && typeof app.accounts === "function") {
+      const permission = make("section", "panel");
+      permission.append(make("h3", "", "Optional Drive search access"),
+        make("p", "muted", "Google may reject metadata-only access. Enabling Drive search requests permission to see and download your Drive files. This viewer still displays file titles and metadata only; it does not download file contents or enable agent learning."));
+      const label = make("label", "row");
+      const consent = make("input"); consent.type = "checkbox";
+      consent.setAttribute("aria-label", "I understand the broader Drive read permission");
+      consent.disabled = busy || Boolean(pendingApproval);
+      label.append(consent, make("span", "", "I understand the broader Drive read permission."));
+      const enable = make("button", "btn", "Enable Drive search in Google"); enable.type = "button"; enable.disabled = true;
+      consent.addEventListener("change", () => { enable.disabled = !consent.checked || busy || Boolean(pendingApproval); });
+      enable.addEventListener("click", () => { if (consent.checked) void enableDriveSearch(); });
+      permission.append(label, enable); body.append(permission);
+    }
     if (pendingApproval) renderApproval(body);
     else if (["complete", "data"].includes(lastRequest?.result?.kind)) renderResult(body, lastRequest.operation, lastRequest.input, lastRequest.result);
   };
@@ -208,13 +222,28 @@ export function mountGoogleWorkspace(root, app, { onClose } = {}) {
       if (token !== generation || closed) { closeHost(started?.id); return; }
       const expiresAt = typeof started?.expiresAt === "number" ? started.expiresAt : Date.parse(started?.expiresAt || "");
       if (!started?.id || !Number.isFinite(expiresAt)) throw Error("Workspace viewer did not return a valid temporary session.");
-      session = { id: started.id, expiresAt };
+      session = { id: started.id, expiresAt, driveReadAccess: started.driveReadAccess };
       busy = false;
       const remaining = Math.max(0, session.expiresAt - Date.now());
       expiryTimer = setTimeout(() => { if (session?.id === started.id) reset("The five-minute Workspace view expired. Start it again to reconnect."); }, remaining);
       statusLine.textContent = "Ready. Choose a read-only Workspace view.";
       render();
     } catch (error) { if (token === generation && !closed) { busy = false; statusLine.textContent = error.message; render(); } }
+  }
+  async function enableDriveSearch() {
+    if (busy || pendingApproval || closed || !session || session.driveReadAccess !== false) return;
+    reset("Opening Google to review Drive access…");
+    const token = generation;
+    busy = true; render();
+    try {
+      await app.accounts("connect", { provider: "google", driveReadAccess: true });
+      if (closed || token !== generation) return;
+      busy = false;
+      render("Finish the optional Drive consent in your browser, then start a new read-only view. Declining keeps Drive search unavailable with this grant.");
+    } catch (error) {
+      if (closed || token !== generation) return;
+      busy = false; render(error.message);
+    }
   }
   async function closeView() {
     dispose(); onClose?.();

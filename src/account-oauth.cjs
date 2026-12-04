@@ -21,6 +21,7 @@ const ENDPOINTS = {
 };
 const GOOGLE_SCOPE =
   "openid email https://www.googleapis.com/auth/gmail.readonly https://www.googleapis.com/auth/drive.metadata.readonly https://www.googleapis.com/auth/calendar.readonly";
+const GOOGLE_DRIVE_READ_SCOPE = "https://www.googleapis.com/auth/drive.readonly";
 const GITHUB_MAX_OUTPUT = 4 * 1024 * 1024;
 function isGithubReadRoute(route) {
   if (route === "user") return true;
@@ -296,6 +297,12 @@ function createAccountOAuth({
     return [...new Set(value.split(/\s+/).filter(Boolean))].sort();
   }
 
+  function googleGrantedScopes(scope, authorized = []) {
+    // Existing consent cannot add Drive content access to a narrower connection.
+    return googleScopes(scope, authorized).filter(value =>
+      value !== GOOGLE_DRIVE_READ_SCOPE || authorized.includes(value));
+  }
+
   function googleTokenFields(token) {
     if (typeof token.access_token !== "string" || !token.access_token || /[\r\n]/.test(token.access_token))
       throw Error("Google did not issue a usable token.");
@@ -314,7 +321,7 @@ function createAccountOAuth({
       ...googleTokenFields(token),
       // A fresh authorization never inherits the previous account's refresh token.
       refreshToken: token.refresh_token ? encrypt(token.refresh_token) : null,
-      scopes: googleScopes(token.scope, session.requestedScopes),
+      scopes: googleGrantedScopes(token.scope, session.requestedScopes),
       grantId: crypto.randomUUID(),
       grantClientId: client.id,
       account: { id: profile.sub, email: typeof profile.email === "string" ? profile.email : "" },
@@ -322,10 +329,10 @@ function createAccountOAuth({
     });
   }
 
-  async function google(s, c) {
+  async function google(s, c, driveReadAccess) {
     s.state = crypto.randomBytes(32).toString("base64url");
     s.verifier = crypto.randomBytes(48).toString("base64url");
-    s.requestedScopes = googleScopes(GOOGLE_SCOPE);
+    s.requestedScopes = googleScopes(driveReadAccess ? GOOGLE_SCOPE + " " + GOOGLE_DRIVE_READ_SCOPE : GOOGLE_SCOPE);
     const server = http.createServer(async (req, res) => {
       const u = new URL(req.url, "http://127.0.0.1");
       const out = (n, msg) => {
@@ -495,7 +502,7 @@ function createAccountOAuth({
         signal.throwIfAborted();
         if (generation !== generations.google || sessions.has("google") || read("google").token !== a.token)
           throw Error("Google account connection changed.");
-        const fields = googleTokenFields(token), scopes = googleScopes(token.scope, a.scopes);
+        const fields = googleTokenFields(token), scopes = googleGrantedScopes(token.scope, a.scopes);
         const scopesChanged = Array.isArray(a.scopes) && scopes.join(" ") !== [...a.scopes].sort().join(" ");
         const previous = scopesChanged ? advanceGoogle() : null;
         save("google", {
@@ -677,6 +684,9 @@ function createAccountOAuth({
       return status(provider);
     }
     if (action === "connect") {
+      const hasDriveOption = Object.hasOwn(p, "driveReadAccess");
+      if (hasDriveOption && (provider !== "google" || typeof p.driveReadAccess !== "boolean"))
+        throw Error("Drive read access must be a Boolean Google sign-in option.");
       if (closed) throw Error("Account sign-in is closed.");
       if (provider === "google" && revokingGoogle)
         throw Error("Wait for Google disconnect to finish before connecting again.");
@@ -695,7 +705,7 @@ function createAccountOAuth({
           });
       } else {
         try {
-          await google(s, c);
+          await google(s, c, hasDriveOption && p.driveReadAccess === true);
         } catch (e) {
           if (sessions.get(provider) === s) end(provider);
           throw e;

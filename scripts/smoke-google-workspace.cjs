@@ -41,15 +41,16 @@ function fixtureFiles() {
     "import { mountGoogleWorkspace } from " + JSON.stringify(moduleUrl) + ";",
     "const host = document.querySelector('main');",
     "const calls = [], sessions = new Set();",
-    "let nextSession = 0, approvalAsked = false, deferredResult = null, closedHandler = null;",
+    "let nextSession = 0, approvalAsked = false, deferredResult = null, closedHandler = null, driveReadAccess = false;",
     "const app = {",
+    "  async accounts(action, input) { calls.push({action: 'accounts:' + action,input}); driveReadAccess = input.driveReadAccess === true; return {status:'pending'}; },",
     "  onGoogleWorkspaceClosed(handler) { closedHandler = handler; return () => { closedHandler = null; }; },",
     "  async googleWorkspace(action, input = {}) {",
     "    calls.push({ action, input });",
     "    if (action === 'start') {",
     "      const id = 'viewer-' + ++nextSession;",
     "      sessions.add(id);",
-    "      return { id, expiresAt: new Date(Date.now() + (nextSession === 3 ? 1200 : 300_000)).toISOString() };",
+    "      return { id, driveReadAccess, expiresAt: new Date(Date.now() + (nextSession === 3 ? 1200 : 300_000)).toISOString() };",
     "    }",
     "    if (action === 'close') { sessions.delete(input.id); return true; }",
     "    if (!sessions.has(input.id)) throw Error('Unknown synthetic viewer session.');",
@@ -152,6 +153,21 @@ async function smokeViewer(page) {
   assert.equal(await page.getByRole("searchbox", { name: "Search Gmail query", exact: true }).count(), 0);
   assert.equal(await page.evaluate(() => window.fixture.calls.some(call => call.action === "close" && call.input.id === "viewer-3")), true);
   receipt.checks.push("viewer-expiry-closes-session");
+
+  await start();
+  const enable = page.getByRole("button", { name: "Enable Drive search in Google", exact: true });
+  assert.equal(await enable.isDisabled(), true);
+  await page.getByText(/see and download your Drive files/).waitFor();
+  assert.equal(await page.evaluate(() => window.fixture.calls.some(call => call.action === "accounts:connect")), false);
+  await page.getByRole("checkbox", { name: "I understand the broader Drive read permission", exact: true }).check();
+  await clickButton(page, "Enable Drive search in Google");
+  await page.getByText(/Finish the optional Drive consent/).waitFor();
+  const optIn = await page.evaluate(() => window.fixture.calls.filter(call => call.action === "accounts:connect"));
+  assert.deepEqual(optIn, [{ action: "accounts:connect", input: { provider: "google", driveReadAccess: true } }]);
+  assert.equal(await page.evaluate(() => window.fixture.calls.some(call => call.action === "close" && call.input.id === "viewer-4")), true);
+  await start();
+  assert.equal(await enable.count(), 0);
+  receipt.checks.push("drive-broader-scope-requires-explicit-checkbox-and-connect-with-view-close");
 }
 
 (async () => {

@@ -55,3 +55,18 @@ test("closing while token acquisition is pending cannot recreate a view", async 
   await assert.rejects(pending, /connection changed/);
   assert.equal(h.tasks.length, 0);
 });
+
+test("Drive viewer sends literal title queries and preserves page binding", async () => {
+  const h = harness({ acquire: async () => ({ signal: new AbortController().signal,
+    scopes: ["https://www.googleapis.com/auth/drive.readonly"] }) });
+  const view = await h.viewer.rpc("start");
+  assert.equal(view.driveReadAccess, true);
+  await h.viewer.rpc("call", { id: view.id, operation: "drive.search", input: { query: "  Team's \\ roadmap  ", page: "bound-cursor" } });
+  assert.deepEqual(h.calls[0], ["drive.search", { query: "title contains 'Team\\'s \\\\ roadmap'", page: "bound-cursor" }]);
+  await h.viewer.rpc("call", { id: view.id, operation: "drive.search", input: { query: "x' or fullText contains 'private" } });
+  assert.equal(h.calls[1][1].query, "title contains 'x\\' or fullText contains \\'private'");
+  for (const query of ["", "  ", "a".repeat(501), "line\nline", null])
+    await assert.rejects(h.viewer.rpc("call", { id: view.id, operation: "drive.search", input: { query } }), /file title/);
+  assert.equal(h.calls.length, 2);
+  h.viewer.close();
+});

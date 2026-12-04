@@ -252,6 +252,34 @@ test("in-band tool errors identify the MCP response without leaking provider det
   }
 });
 
+test("Drive HTTP text-only scope denial is actionable without exposing arbitrary provider text", async t => {
+  for (const [message, expected] of [["Request had insufficient authentication scopes.", /grant lacks the required read-only scope/],
+    ["Request had insufficient authentication scopes. PRIVATE_CANARY", /denied access/]]) {
+    const f = fixture([({ body }) => Response.json({ jsonrpc: "2.0", id: body.id,
+      result: { resultType: "complete", isError: true, content: [{ type: "text", text: message }] } }, { status: 403 })]);
+    const task = f.mcp.createTask({ id: "drive-scope" }); t.after(task.close);
+    await assert.rejects(task.call("drive.search", { query: "title contains 'Report'" }), error => {
+      assert.equal(error.code, "GOOGLE_WORKSPACE_BLOCKED");
+      assert.match(error.message, expected); assert.match(error.message, /HTTP 403/);
+      assert.doesNotMatch(error.message, /PRIVATE_CANARY/); return true;
+    });
+    assert.equal(f.calls.length, 1, "No retry or alternate transport after a denial");
+  }
+});
+
+test("explicit Drive read grant permits metadata projection only", async t => {
+  const f = fixture([complete({ files: [{ id: "f", title: "Report", contentSnippet: "PRIVATE_CONTENT" }] })]);
+  f.change({ scopes: [scope("drive.readonly")] });
+  const task = f.mcp.createTask({ id: "full-drive-grant" }); t.after(task.close);
+  const result = await task.call("drive.search", { query: "title contains 'Report'" });
+  assert.equal(result.data.files[0].name, "Report");
+  assert.equal(f.calls[0].body.params.arguments.excludeContentSnippets, true);
+  assert.doesNotMatch(JSON.stringify(result), /PRIVATE_CONTENT/);
+  f.change({ scopes: [scope("drive.file")] });
+  await assert.rejects(task.call("drive.search", { query: "title contains 'Report'" }), { code: "GOOGLE_WORKSPACE_SCOPE" });
+  assert.equal(f.calls.length, 1);
+});
+
 test("untrusted diagnostic domains cannot classify an in-band write as a known denial", async t => {
   const f = fixture([({ body }) => Response.json({ jsonrpc: "2.0", id: body.id, result: {
     resultType: "complete", isError: true,
