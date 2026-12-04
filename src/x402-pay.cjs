@@ -197,7 +197,7 @@ function createX402({ wallet, getState, updateState, trustCheck = async () => nu
     }
     signal?.throwIfAborted();
     agentInfo = ensureAgent(who);
-    const signer = wallet?.signer?.(pick.network); if (!signer) throw Error("Connect your wallet in Settings → Wallet first.");
+    const signer = wallet?.signer?.(pick.network, { signal }); if (!signer) throw Error("Connect your wallet in Settings → Wallet first.");
     const address = String(signer.address || "");
     if (!validAddress(address) || (agentInfo && (address.toLowerCase() !== agentInfo.budget.address.toLowerCase() || pick.network !== agentInfo.budget.chain))) return { status: 402, paid: 0, ...offer, refused: "The connected wallet does not match this agent's configured budget." };
     if (approved && (!approved.address || String(approved.address).toLowerCase() !== address.toLowerCase())) return { status: 402, paid: 0, ...offer, refused: "The approved wallet address is missing or changed; get a fresh quote." };
@@ -224,6 +224,8 @@ function createX402({ wallet, getState, updateState, trustCheck = async () => nu
         catch { updateReservation(reservationId, { status: "unknown", outcome: "unknown" }); return { status: 402, paid: 0, ...offer, outcome: "unknown", receipt_id: reservationId, message: "Agent wallet permission or budget changed after signing; delivery was not attempted." }; }
       }
       const currentSigner = wallet?.signer?.(pick.network);
+      if (signer.sessionKey !== undefined && signer.sessionKey !== currentSigner?.sessionKey)
+        throw Error("Wallet session changed after signing; delivery was not attempted.");
       const currentAddress = String(currentSigner?.address || "");
       const currentGlobal = limitMicros(limits().perPaymentUsd, "per-payment limit", 100, true);
       const currentAgentPer = current ? limitMicros(current.budget.perPaymentUsd, "per-payment budget", 100, true) : currentGlobal;

@@ -21,6 +21,9 @@ let desktop;
 async function launch() {
   desktop = await _electron.launch({ executablePath, args: process.argv[2] ? [] : [root], timeout: 45000,
     env: { ...process.env, ELECTRON_RUN_AS_NODE: undefined, AGORAGENTIC_DESKTOP_DATA: profile, AGORAGENTIC_DESKTOP_TEST: "1" } });
+  // Source checkouts can select isolated dependencies via NODE_PATH. Packaged
+  // qualification must resolve only the dependencies actually shipped in ASAR.
+  await desktop.evaluate(({ app }) => { if (!app.isPackaged) process.getBuiltinModule("module")._initPaths(); });
   const page = await desktop.firstWindow();
   page.setDefaultTimeout(20000);
   const settings = await page.evaluate(() => window.workspace.settings("get"));
@@ -34,7 +37,7 @@ async function launch() {
   };
   await activateButton(page.getByRole("button", { name: "Settings", exact: true }), "Settings");
   await activateButton(page.getByRole("button", { name: "Wallet & agent funding", exact: true }), "Wallet & agent funding");
-  await page.getByRole("button", { name: "Connect wallet", exact: true }).waitFor({ state: "visible" });
+  await page.getByRole("button", { name: "Other wallets · QR", exact: true }).waitFor({ state: "visible" });
   return page;
 }
 (async () => {
@@ -56,7 +59,7 @@ async function launch() {
   assert.equal(await saveOverride.isEnabled(), true, "Save override must be enabled");
   await saveOverride.focus();
   await saveOverride.press("Enter");
-  await page.getByText(/Project ID override saved/).waitFor();
+  await page.getByText(/A custom WalletConnect project is configured/).waitFor();
   await desktop.close(); desktop = null;
   page = await launch(); page.on("pageerror", e => errors.push(e.message));
   const restored = await page.evaluate(() => window.workspace.walletFunding("snapshot"));
@@ -71,15 +74,43 @@ async function launch() {
   assert.equal(await resetDefault.isEnabled(), true, "Use Agoragentic default must be enabled");
   await resetDefault.focus();
   await resetDefault.press("Enter");
-  await page.getByText(/Ready to connect. Desktop includes/).waitFor();
+  await page.getByText(/WalletConnect is ready to use/).waitFor();
   assert.equal((await page.evaluate(() => window.workspace.walletFunding("snapshot"))).wallet.usingDefaultProjectId, true);
+  // Exercise the actual Settings -> preload -> facade -> browser asset route.
+  // Intercept only the external browser launch; never invoke the wallet provider.
+  await desktop.evaluate(({ shell }) => {
+    global.__walletSmokeOpen = null;
+    global.__walletSmokeOriginalOpen = shell.openExternal;
+    shell.openExternal = async url => { global.__walletSmokeOpen = url; };
+  });
+  await page.getByLabel("Coinbase wallet network", { exact: true }).selectOption("eip155:84532");
+  await page.getByRole("button", { name: "Coinbase / Base account", exact: true }).click();
+  await page.getByText(/Continue in your browser with Coinbase/).waitFor();
+  const browserRoute = await desktop.evaluate(async () => {
+    for (let i = 0; i < 200 && !global.__walletSmokeOpen; i++) await new Promise(resolve => setTimeout(resolve, 50));
+    if (!global.__walletSmokeOpen) throw Error("Browser wallet launch did not complete");
+    const url = new URL(global.__walletSmokeOpen);
+    if (url.hostname !== "127.0.0.1" || url.protocol !== "http:") throw Error("Expected isolated loopback wallet route");
+    const page = await fetch(url.origin + url.pathname, { redirect: "error" });
+    const sdk = await fetch(url.origin + "/browser-wallet/sdk.js", { redirect: "error" });
+    return { page: page.status, sdk: sdk.status, size: (await sdk.arrayBuffer()).byteLength };
+  });
+  assert.equal(browserRoute.page, 200); assert.equal(browserRoute.sdk, 200);
+  assert.ok(browserRoute.size > 100000, "packaged Coinbase SDK must be served");
+  assert.equal((await page.evaluate(() => window.workspace.walletFunding("snapshot"))).wallet.connected, false);
+  await page.getByRole("button", { name: "Cancel connection", exact: true }).click();
+  await page.getByRole("button", { name: "Cancel connection", exact: true }).waitFor({ state: "hidden" });
+  const canceled = await page.evaluate(() => window.workspace.walletFunding("snapshot"));
+  assert.equal(canceled.wallet.pairing, false); assert.equal(canceled.wallet.connected, false);
+  assert.equal(await page.getByRole("button", { name: "Coinbase / Base account", exact: true }).isEnabled(), true);
+  await desktop.evaluate(({ shell }) => { shell.openExternal = global.__walletSmokeOriginalOpen; delete global.__walletSmokeOriginalOpen; delete global.__walletSmokeOpen; });
   await page.screenshot({ path: path.join(out, "wallet-onboarding.png") });
   assert.deepEqual(errors, []);
   const runtime = await desktop.evaluate(({ app, safeStorage }) => ({ version: app.getVersion(), packaged: app.isPackaged, encryptionAvailable: safeStorage.isEncryptionAvailable() }));
   assert.equal(runtime.encryptionAvailable, true);
   if (process.argv[2]) assert.equal(runtime.packaged, true);
   fs.writeFileSync(path.join(out, "receipt.json"), JSON.stringify({ schema: "agoragentic.wallet-installed-smoke.v1", status: "passed", platform: process.platform, ...runtime,
-    checks: ["actual-main-preload", "default-project", "settings-ui", "override-restart", "reset-default", "OS-encryption-available"], walletRelay: false, realFunds: false, errors }, null, 2));
+    checks: ["actual-main-preload", "default-project", "settings-ui", "override-restart", "reset-default", "browser-launch-route", "pinned-sdk-served", "browser-cancel", "OS-encryption-available"], walletRelay: false, realFunds: false, errors }, null, 2));
   console.log("Installed wallet onboarding passed: " + out);
 })().catch(async e => {
   console.error(e.stack || e.message); process.exitCode = 1;

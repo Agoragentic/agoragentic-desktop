@@ -10,7 +10,7 @@ This candidate improves connection feedback, optional Google pilot isolation, an
 
 Google remains optional and its publisher project is in Testing. The Windows source pilot passed narrow Gmail and Calendar reads; Drive returned access denied. Public Google onboarding and packaged real-account qualification remain incomplete. The [connection guide](CONNECTORS.md) describes these limits and custom-client setup.
 
-Wallet pairing still uses WalletConnect. Coinbase's current Base app needs a separately qualified connection method; this release does not claim that Desktop's QR flow supports it. Connection, balance inspection and budgets are distinct from payment authorization. No consumer-wallet payment was qualified by the synthetic tests.
+Wallet settings offer a Coinbase / Base account browser connection alongside WalletConnect QR pairing. The browser route packages the pinned Coinbase SDK, requires explicit signature review, and closes its temporary authority on disconnect or restart. WalletConnect's encrypted sessions can persist across ordinary restart. Connection, balance inspection and budgets are distinct from payment authorization. Native fixtures verify SDK loading and synthetic wallet behavior; real consumer-wallet pairing and smart-wallet settlement remain unqualified. See the [wallet preview guide](WALLET_FUNDING_PREVIEW.md).
 
 Updates preserve the existing workspace. Use **Restart to Update** when Desktop offers the update; uninstalling is unnecessary. See [reliability and recovery](RELIABILITY-AND-RECOVERY.md) before downgrading or restoring an older build.
 

@@ -45,7 +45,7 @@ function googleReason(value) {
   return null;
 }
 
-function googleDiagnostic(status, envelope) {
+function googleDiagnosticMessage(envelope) {
   const candidates = [];
   const collectDetails = (value, domain) => {
     if (!object(value)) return;
@@ -62,10 +62,7 @@ function googleDiagnostic(status, envelope) {
   collectDetails(envelope?.error?.data?._meta?.["google.com/error"], "mcp.googleapis.com");
   // REST error bodies use Google's public ErrorInfo domain.
   collectDetails(envelope?.error, "googleapis.com");
-  const reason = candidates.map(googleReason).find(Boolean) || "unknown";
-  if (status === 400) return workspaceError("GOOGLE_WORKSPACE_PROTOCOL", "Google Workspace rejected the request format. Update Desktop and try again.");
-  if (status === 403) return workspaceError("GOOGLE_WORKSPACE_BLOCKED", GOOGLE_ERROR_MESSAGES[reason]);
-  return null;
+  return GOOGLE_ERROR_MESSAGES[candidates.map(googleReason).find(Boolean) || "unknown"];
 }
 
 function object(value) {
@@ -388,7 +385,9 @@ function createGoogleWorkspaceMcp({
           if ([400, 403].includes(response.status)) {
             envelope = await readBoundedJson(response, combined);
             guard();
-            throw googleDiagnostic(response.status, envelope) || invalidResponse();
+            if (response.status === 400)
+              throw workspaceError("GOOGLE_WORKSPACE_PROTOCOL", "Google Workspace rejected the request format (HTTP 400). Update Desktop and try again.");
+            throw workspaceError("GOOGLE_WORKSPACE_BLOCKED", googleDiagnosticMessage(envelope) + " (HTTP 403)");
           }
           if (response.status === 429) throw workspaceError("GOOGLE_WORKSPACE_QUOTA", "Google Workspace is rate limiting requests. Try again later.");
           throw invalidResponse();
@@ -411,9 +410,8 @@ function createGoogleWorkspaceMcp({
         if (result.isError === true) {
           const rawReason = result._meta?.["google.com/error"]?.details?.find?.(item =>
             item?.domain === "mcp.googleapis.com" && typeof item?.reason === "string")?.reason;
-          const diagnostic = googleDiagnostic(403, { result });
           if (rawReason === "AdminPolicyBlock" || rawReason === "UserDeniedAction") dispatched = false;
-          throw diagnostic || workspaceError("GOOGLE_WORKSPACE_BLOCKED", "Google Workspace did not complete the operation.");
+          throw workspaceError("GOOGLE_WORKSPACE_BLOCKED", googleDiagnosticMessage({ result }) + " (MCP tool error)");
         }
         const raw = resultData(result);
         const data = tool.output(raw, args);

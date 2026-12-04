@@ -206,6 +206,8 @@ test("bounded Google HTTP diagnostics preserve only allowlisted reasons", async 
     await assert.rejects(task.call("drive.search", { query: "name contains 'briefing'" }), error => {
       assert.equal(error.code, "GOOGLE_WORKSPACE_BLOCKED");
       assert.match(error.message, expected);
+      assert.match(error.message, /\(HTTP 403\)$/);
+      assert.doesNotMatch(error.message, /MCP tool error/);
       assert.doesNotMatch(error.message, /private provider|private-provider-detail/);
       return true;
     });
@@ -216,17 +218,8 @@ test("bounded Google HTTP diagnostics preserve only allowlisted reasons", async 
   const task = badRequest.mcp.createTask({ id: "protocol" }); t.after(task.close);
   await assert.rejects(task.call("drive.search", { query: "name contains 'briefing'" }), error => {
     assert.equal(error.code, "GOOGLE_WORKSPACE_PROTOCOL");
-    assert.match(error.message, /request format/);
-    assert.doesNotMatch(error.message, /private protocol detail/);
-    return true;
-  });
-  const inBand = fixture([({ body }) => Response.json({ jsonrpc: "2.0", id: body.id, result: {
-    resultType: "complete", isError: true, _meta: { "google.com/error": { details: [{ reason: "AdminPolicyBlock", domain: "mcp.googleapis.com" }] } },
-  } })]);
-  const inBandTask = inBand.mcp.createTask({ id: "in-band" }); t.after(inBandTask.close);
-  await assert.rejects(inBandTask.call("drive.search", { query: "name contains 'briefing'" }), error => {
-    assert.equal(error.code, "GOOGLE_WORKSPACE_BLOCKED");
-    assert.match(error.message, /administrator blocks/);
+    assert.match(error.message, /request format \(HTTP 400\)/);
+    assert.doesNotMatch(error.message, /private protocol detail|MCP tool error/);
     return true;
   });
   const rest = fixture([() => new Response(JSON.stringify({ error: {
@@ -236,8 +229,27 @@ test("bounded Google HTTP diagnostics preserve only allowlisted reasons", async 
   await assert.rejects(restTask.call("drive.search", { query: "name contains 'briefing'" }), error => {
     assert.equal(error.code, "GOOGLE_WORKSPACE_BLOCKED");
     assert.match(error.message, /grant lacks the required read-only scope/);
+    assert.match(error.message, /\(HTTP 403\)$/);
     return true;
   });
+});
+
+test("in-band tool errors identify the MCP response without leaking provider details", async t => {
+  for (const [reason, expected] of [["AdminPolicyBlock", /administrator blocks/], ["private-provider-detail", /denied access/]]) {
+    const f = fixture([({ body }) => Response.json({ jsonrpc: "2.0", id: body.id, result: {
+      resultType: "complete", isError: true,
+      content: [{ type: "text", text: "private provider content" }],
+      _meta: { "google.com/error": { details: [{ reason, domain: "mcp.googleapis.com" }] } },
+    } })]);
+    const task = f.mcp.createTask({ id: "in-band-" + reason }); t.after(task.close);
+    await assert.rejects(task.call("drive.search", { query: "title contains 'briefing'" }), error => {
+      assert.equal(error.code, "GOOGLE_WORKSPACE_BLOCKED");
+      assert.match(error.message, expected);
+      assert.match(error.message, /\(MCP tool error\)$/);
+      assert.doesNotMatch(error.message, /HTTP 40[03]|private provider|private-provider-detail/);
+      return true;
+    });
+  }
 });
 
 test("untrusted diagnostic domains cannot classify an in-band write as a known denial", async t => {

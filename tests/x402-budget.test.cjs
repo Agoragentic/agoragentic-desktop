@@ -39,6 +39,21 @@ function harness({ budget = null, allowed = true, limits, loop = loopback(), sig
 }
 const budget = (address, monthlyUsd = 1, perPaymentUsd = 1) => ({ address, chain: NETWORK, monthlyUsd, perPaymentUsd });
 
+test("changing sessions with the same address after signing cannot dispatch a payment", async () => {
+  const loop = loopback(), account = privateKeyToAccount(generatePrivateKey());
+  let sessionKey = "walletconnect:session-1", state = { wallet: {} }, observedSignal;
+  const controller = new AbortController();
+  const wallet = { signer: (_network, options = {}) => ({ address: account.address, sessionKey,
+    signTypedData: async args => { observedSignal = options.signal; const signature = await account.signTypedData(args); sessionKey = "browser:session-2"; return signature; },
+  }) };
+  const x = createX402({ wallet, getState: () => state, updateState: fn => { const next = structuredClone(state); fn(next); state = next; },
+    trustCheck: async () => ({ decision: "allow" }), fetchImpl: loop.fetchImpl });
+  await assert.rejects(x.pay({ url: URL, signal: controller.signal }), /session changed/);
+  assert.equal(observedSignal, controller.signal);
+  assert.equal(loop.calls.length, 1, "the paid request is never sent");
+  assert.equal(state.wallet.paymentReservations[0].status, "unknown");
+});
+
 test("agent budget binds permission, address, network, and durable paid receipt", async () => {
   const h = harness({ budget: (a) => budget(a, 1, 0.01) });
   const r = await h.x.pay({ url: URL, who: { agentId: "worker", agentName: "Worker" } });

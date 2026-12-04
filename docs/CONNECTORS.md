@@ -11,7 +11,7 @@ Desktop works without connecting an account. Local chat, agents and files do not
 
 ## Google Workspace pilot
 
-The publisher project is in Google's **Testing** mode. Only its listed test users can use that client. Users may instead configure their own Desktop OAuth client under **Connections → Technical → Direct account connections**. Public Google verification is not complete. The December 4 Windows source pilot successfully returned empty results for narrow Gmail and Calendar test queries; Drive returned HTTP 403. Installed Windows/Mac provider tests remain outstanding. These observations do not establish general account access.
+The publisher project is in Google's **Testing** mode. Only its listed test users can use that client. Users may instead configure their own Desktop OAuth client under **Connections → Technical → Direct account connections**. Public Google verification is not complete. The December 4 Windows source pilot successfully returned empty results for narrow Gmail and Calendar test queries; Drive denied the request. The retained message did not establish whether the denial was an HTTP response or an in-band MCP tool error. Installed Windows/Mac provider tests remain outstanding. These observations do not establish general account access.
 
 After successful sign-in, Gmail and Google Calendar in Prime's setup card show **Connected · viewer only**. The Gmail card's menu offers **Open read-only Workspace**. An account connection acknowledges sign-in; it does not enable profile learning. Disconnecting updates the cards and closes an active viewer.
 
@@ -32,6 +32,12 @@ Disconnect removes the local grant and attempts revocation at Google. If revocat
 ## GitHub publisher configuration
 
 Optionally create a GitHub OAuth app with Device flow enabled and configure `agoragentic.oauth.githubClientId`. Users with an already signed-in GitHub CLI can use that route. A connection still requires selecting which repository the agent should use.
+
+## What a connected account enables
+
+A successful sign-in does not expose every upstream service operation to agents. Desktop currently has selected-repository and reviewed-comment workflows for GitHub, and selected-page and reviewed-append workflows for Notion. Managed Outlook, Slack, Discord, Linear, Figma, Canva and Calendly provide narrower previews or metadata reads depending on the provider. Granola, Higgsfield and fal.ai currently support authorization without a general read or generation workflow.
+
+Custom MCP servers have their own tool discovery, permissions and receipts. Their capabilities depend on the server and do not qualify the managed catalog's tools. Provider account types, scopes and revoked permissions can also affect availability. Test connection, selected-source read, approved action and recovery separately before relying on an unattended workflow.
 
 ## Help
 

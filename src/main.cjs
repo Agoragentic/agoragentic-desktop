@@ -1316,8 +1316,12 @@ async function start() {
     allowed:(agentId)=>Boolean(store.getState().personalAgents?.agents?.find((a)=>a.id===agentId)?.tools?.includes("market.use"))});
   // Agent OS: preview and request hosted deployments of a checked project, with your own marketplace key.
   const agentOs=require("./agent-os.cjs").createAgentOs({...store,getToken});
-  // Your own wallet (WalletConnect: Desktop holds no keys) and x402 pay-per-request from it, within your limits.
-  const wallet=require("./wallet-connect.cjs").createWalletConnect({...store,dataDir:directory,encrypt,decrypt,onChange:()=>{if(mainWindow&&!mainWindow.isDestroyed())mainWindow.webContents.send("desk:wallet");}});
+  // Wallet keys stay with the provider; both transports use the same budgets and receipts.
+  const wallet=require("./wallet.cjs").createWallet({...store,dataDir:directory,encrypt,decrypt,
+    assets:()=>require("./wallet-browser-assets.cjs").loadBrowserWalletAssets(),
+    openExternal:url=>shell.openExternal(url),
+    onChange:()=>{if(mainWindow&&!mainWindow.isDestroyed())mainWindow.webContents.send("desk:wallet");}});
+  app.once("before-quit",()=>void wallet.dispose().catch(()=>{}));
   const walletFunding=require("./wallet-funding.cjs").createWalletFunding({...store,wallet});
   const x402=require("./x402-pay.cjs").createX402({...store,wallet,usage,
     allowed:(agentId)=>Boolean(store.getState().personalAgents?.agents?.find((a)=>a.id===agentId)?.tools?.includes("wallet.pay")),
