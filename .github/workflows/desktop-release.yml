@@ -131,6 +131,7 @@ jobs:
           path: |
             ${{ needs.prepare.outputs.project }}/.smoke-wallet-*/**/receipt.json
             ${{ needs.prepare.outputs.project }}/.smoke-wallet-*/*.png
+            ${{ needs.prepare.outputs.project }}/.smoke-wallet-*/failure.txt
           include-hidden-files: true
           retention-days: 7
       - name: Retain Windows reliability qualification
@@ -257,6 +258,7 @@ jobs:
           path: |
             ${{ needs.prepare.outputs.project }}/.smoke-wallet-*/**/receipt.json
             ${{ needs.prepare.outputs.project }}/.smoke-wallet-*/*.png
+            ${{ needs.prepare.outputs.project }}/.smoke-wallet-*/failure.txt
           include-hidden-files: true
           retention-days: 7
       - name: Retain Mac reliability qualification
