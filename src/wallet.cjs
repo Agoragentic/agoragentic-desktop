@@ -24,8 +24,10 @@ function createWallet(options = {}) {
     if (results.some(result => result.status === "rejected")) throw Error("Wallet disconnect could not be saved. Try again before connecting.");
   }
   async function rpc(action, args = {}) {
+    // A final browser-disconnect notification can reach the UI during quit.
+    // It may read the disconnected snapshot without reviving either transport.
+    if (action === "status") { if (!disposed && !transition) await transport().rpc("status"); return status(); }
     if (disposed) throw changed();
-    if (action === "status") { if (!transition) await transport().rpc("status"); return status(); }
     if (!["connect", "connectBrowser", "disconnect", "setProjectId"].includes(action)) throw Error("Unknown wallet action.");
     const projectId = action === "setProjectId" ? String(args.projectId || "").trim() : null;
     if (projectId && !/^[a-f0-9]{32}$/i.test(projectId)) throw Error("A WalletConnect project ID is 32 hexadecimal letters and numbers.");

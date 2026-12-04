@@ -4,6 +4,24 @@ const assert = require("node:assert/strict");
 const { createWallet } = require("../src/wallet.cjs");
 function transport(name) { const calls = [], gates = []; let connected = false, address = "0x" + (name === "browser" ? "b" : "a").repeat(40); return { calls, gates, status: () => ({ connected, address: connected ? address : null, walletName: name }), async rpc(action) { calls.push(action); if (action === "disconnect") { connected = false; return; } if (action === "connect") { const gate = gates.shift(); if (gate) await gate; connected = true; return { name }; } if (action === "status") return this.status(); return {}; }, async verify() { if (!connected) throw Error("not connected"); return { kind: name, topic: name, address, chain: "eip155:84532" }; }, signer(chain) { return connected ? { address, sessionKey: name, signTypedData: (args, options) => this.signTypedData(args, chain, options) } : null; }, async signTypedData(args, chain, options) { const gate = gates.shift(); if (gate) await gate; if (!connected) throw Error("disconnected"); return name + "-signature"; }, async dispose() { connected = false; }, connectGate() { let release; const promise = new Promise((resolve) => { release = resolve; }); gates.push(promise); return release; } }; }
 function harness() { let state = {}; const updateState = (fn) => { const next = structuredClone(state); fn(next); state = next; }; const wc = transport("wc"), browser = transport("browser"), wallet = createWallet({ getState: () => state, updateState, walletConnect: wc, browserWallet: browser }); return { wallet, wc, browser, state: () => state }; }
+
+test("shutdown notification permits a disconnected funding snapshot without reviving transport", async () => {
+  const { createWalletFunding } = require("../src/wallet-funding.cjs");
+  let state = {}, finalRead;
+  const wc = transport("wc");
+  const io = { getState: () => state, updateState: fn => fn(state) };
+  const wallet = createWallet({ ...io, walletConnect: wc,
+    onChange: () => { finalRead = funding.rpc("snapshot"); finalRead.catch(() => {}); } });
+  const funding = createWalletFunding({ ...io, wallet });
+  await wallet.dispose();
+  const snapshot = await finalRead;
+  assert.equal(snapshot.wallet.connected, false); assert.equal(snapshot.wallet.pairing, false);
+  assert.equal(snapshot.wallet.address, null); assert.equal(snapshot.wallet.chain, null);
+  assert.deepEqual(wc.calls, [], "shutdown status must not initialize or revoke WalletConnect");
+  assert.equal(wallet.signer("eip155:84532"), null);
+  await assert.rejects(wallet.rpc("connectBrowser"), /changed/);
+  await assert.rejects(wallet.verify(), /changed/);
+});
 test("late WalletConnect completion cannot erase the browser session from the shared store", async t => {
   const fs = require("node:fs"), os = require("node:os"), path = require("node:path");
   const directory = fs.mkdtempSync(path.join(os.tmpdir(), "agora-wallet-facade-"));
