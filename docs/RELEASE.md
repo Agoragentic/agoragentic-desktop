@@ -1,4 +1,4 @@
-# Agoragentic Desktop 0.19.11
+# Agoragentic Desktop 0.19.12
 
 This update focuses on dependable execution, local privacy and workspace recovery.
 
