@@ -368,7 +368,7 @@ async function openCreateRoom() {
 function fieldNode(label, control) { const node = el("label", "field", label); node.append(control); return node; }
 // Models and Runtimes live in Settings now (as in Linger); their old page names open the matching section.
 let settingsSection = null;
-async function navigate(name, integrationId) {
+async function navigate(name, integrationId, { historyScroll } = {}) {
   if (name === "models" || name === "runtimes") { settingsSection = name === "models" ? "models" : "computers"; name = "settings"; }
   const current = ++ticket;
   currentActivity?.dispose(); currentActivity=undefined;
@@ -442,7 +442,7 @@ async function navigate(name, integrationId) {
     if (ticket !== current) return;
     if (name === "settings") { const section = settingsSection; settingsSection = null; return renderSettings(root, settings, "settings", { section }); }
     const chat = activeId ? await api.chat("get", { id: activeId, tail: historyWindows.get(activeId)||100 }) : null;
-    if (ticket === current) renderChat(root, chat, settings);
+    if (ticket === current) renderChat(root, chat, settings, { historyScroll });
   } catch (e) {
     if (ticket === current) root.append(el("p", "chat-error", e.message));
   }
@@ -475,7 +475,7 @@ async function openAgentBrief() {
     if(note)body.before(el("p","muted",new Date(note.updated).toLocaleString()));}
   catch(e){body.textContent=e.message;}
 }
-function renderChat(root, chat, settings) {
+function renderChat(root, chat, settings, { historyScroll } = {}) {
   const id = chat?.id || null;
   const head = el("div", "page-head conversation-header");
 
@@ -1144,8 +1144,7 @@ function renderChat(root, chat, settings) {
       const earlier=button("Load earlier messages","btn history-earlier",async()=>{
         const height=thread.scrollHeight,top=thread.scrollTop;
         historyWindows.set(id,(historyWindows.get(id)||100)+100);
-        await navigate("chat");
-        const current=root.querySelector(".thread");if(current)current.scrollTop=top+current.scrollHeight-height;
+        await navigate("chat", undefined, { historyScroll: { conversationId: id, top, height } });
       });
       thread.append(earlier);
     }
@@ -1274,7 +1273,10 @@ function renderChat(root, chat, settings) {
     }).observe(thread, { childList: true });
     inner.append(jump);
     requestAnimationFrame(() => {
-      thread.scrollTop = thread.scrollHeight;
+      if (!thread.isConnected || page !== "chat" || activeId !== id) return;
+      thread.scrollTop = historyScroll?.conversationId === id
+        ? historyScroll.top + thread.scrollHeight - historyScroll.height
+        : thread.scrollHeight;
       syncJump();
     });
   }

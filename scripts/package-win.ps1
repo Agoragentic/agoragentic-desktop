@@ -44,6 +44,9 @@ try {
   $env:AG_RECOVERY_SMOKE_DIR=Join-Path $buildRoot 'recovery'
   & node (Join-Path $PSScriptRoot 'smoke-workspace-recovery.cjs') (Join-Path $unpacked 'Agoragentic Desktop.exe')
   if($LASTEXITCODE -ne 0){throw 'The verified archive failed isolated history recovery checks.'}
+  $env:AG_HISTORY_SMOKE_DIR=Join-Path $buildRoot 'history'
+  & node (Join-Path $PSScriptRoot 'smoke-chat-history.cjs') (Join-Path $unpacked 'Agoragentic Desktop.exe')
+  if($LASTEXITCODE -ne 0){throw 'The verified archive failed earlier-history navigation checks.'}
   & node (Join-Path $PSScriptRoot 'smoke-personal-agent.cjs') (Join-Path $unpacked 'Agoragentic Desktop.exe')
   if($LASTEXITCODE -ne 0){throw 'The verified archive failed its application startup test.'}
   & node (Join-Path $PSScriptRoot 'smoke-usage-reporting.cjs') (Join-Path $unpacked 'Agoragentic Desktop.exe')

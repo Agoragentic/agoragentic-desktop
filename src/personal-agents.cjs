@@ -112,7 +112,22 @@ function createPersonalAgents({ getState, updateState, runner = () => null, send
 
   function view(agent, s = getState()) {
     const chat = s.conversations?.find((c) => c.id === agent.conversationId);
-    return { ...structuredClone(agent), lastActive: chat?.updated || null, messages: chat?.messages?.length || 0 };
+    // `agent` can be a state-draft proxy during an updateState transaction. Native
+    // structuredClone rejects proxies, so detach the persisted fields explicitly;
+    // the store clones the returned object after the transaction as usual.
+    const detach = (value, seen = new WeakMap()) => {
+      if (!value || typeof value !== "object") return value;
+      if (seen.has(value)) return seen.get(value);
+      const out = Array.isArray(value) ? [] : {};
+      seen.set(value, out);
+      for (const key of Object.keys(value)) Object.defineProperty(out, key, {
+        value: detach(value[key], seen), enumerable: true, configurable: true, writable: true,
+      });
+      return out;
+    };
+    return {
+      ...detach(agent), lastActive: chat?.updated || null, messages: chat?.messages?.length || 0,
+    };
   }
 
   // Short memory commands typed in an agent's conversation. Returns a reply, or null to let the model answer.

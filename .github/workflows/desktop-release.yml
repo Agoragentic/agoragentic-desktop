@@ -143,6 +143,8 @@ jobs:
             ${{ needs.prepare.outputs.project }}/.build-cache/packages/**/reliability/*.png
             ${{ needs.prepare.outputs.project }}/.build-cache/packages/**/recovery/receipt.json
             ${{ needs.prepare.outputs.project }}/.build-cache/packages/**/recovery/*.png
+            ${{ needs.prepare.outputs.project }}/.build-cache/packages/**/history/receipt.json
+            ${{ needs.prepare.outputs.project }}/.build-cache/packages/**/history/*.png
           include-hidden-files: true
           if-no-files-found: warn
           retention-days: 7
@@ -190,7 +192,7 @@ jobs:
           tests/work-routing.test.cjs tests/work-routing-integration.test.cjs
           tests/subscription-runtimes.test.cjs tests/models-page-ui.test.cjs
           tests/room-agents.test.cjs tests/chat-schedules.test.cjs tests/scan-scheduler.test.cjs
-          tests/scheduled-specialist-reliability.test.cjs tests/github-repo-watch.test.cjs tests/conversation-work-sources.test.cjs tests/trust-check.test.cjs tests/prime-turn-progress.test.cjs tests/scheduled-chat.test.cjs tests/chat-reliability.test.cjs tests/inference-stream.test.cjs
+          tests/scheduled-specialist-reliability.test.cjs tests/github-repo-watch.test.cjs tests/conversation-work-sources.test.cjs tests/trust-check.test.cjs tests/prime-turn-progress.test.cjs tests/scheduled-chat.test.cjs tests/chat-reliability.test.cjs tests/personal-agents.test.cjs tests/inference-stream.test.cjs
           tests/workspace-transactions.test.cjs tests/workspace-backups.test.cjs tests/workspace-recovery.test.cjs
           tests/profile-local.test.cjs tests/release-oauth.test.cjs tests/work-overview.test.cjs
           tests/updater.test.cjs tests/updates-from-releases.test.cjs tests/usage-reporting.test.cjs
@@ -267,6 +269,8 @@ jobs:
             ${{ needs.prepare.outputs.project }}/.build-cache/**/reliability/*.png
             ${{ needs.prepare.outputs.project }}/.build-cache/**/recovery/receipt.json
             ${{ needs.prepare.outputs.project }}/.build-cache/**/recovery/*.png
+            ${{ needs.prepare.outputs.project }}/.build-cache/**/history/receipt.json
+            ${{ needs.prepare.outputs.project }}/.build-cache/**/history/*.png
           include-hidden-files: true
           if-no-files-found: warn
           retention-days: 7

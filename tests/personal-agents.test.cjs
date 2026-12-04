@@ -2,6 +2,10 @@
 const test = require("node:test");
 const assert = require("node:assert/strict");
 const { createPersonalAgents } = require("../src/personal-agents.cjs");
+const { openStore } = require("../src/store.cjs");
+const fs = require("node:fs");
+const os = require("node:os");
+const path = require("node:path");
 
 function harness({ runner = null, memoryAgentContext = () => "", at = "2026-11-29T10:00:00" } = {}) {
   let clock = new Date(at);
@@ -102,4 +106,45 @@ test("the check-in uses the local model when one is running", async () => {
   h.set((s) => s.roomGoals.push({ status: "completed", objective: "Ship notes", completedAt: "2026-11-29T09:00:00Z" }));
   const out = await h.pa.rpc("checkIn");
   assert.equal(out.text, "All quiet. Notes shipped. What's next?");
+});
+
+test("real SQLite transactions return detached agent views for permissions and model changes", async (t) => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), "personal-agents-store-"));
+  t.after(() => fs.rmSync(dir, { recursive: true, force: true, maxRetries: 8, retryDelay: 100 }));
+  const store = openStore(dir);
+  const pa = createPersonalAgents(store);
+  const prime = (await pa.rpc("snapshot")).agents.find((agent) => agent.primary);
+  const saved = await pa.rpc("save", { name: "Operator", tools: ["knowledge.search", "browser.use", "market.use"] });
+  assert.deepEqual(saved.tools, ["knowledge.search", "browser.use", "market.use"]);
+  assert.ok(saved.conversationId);
+  saved.tools.push("wallet.pay");
+  assert.deepEqual((await pa.rpc("snapshot")).agents.find((agent) => agent.id === saved.id).tools, ["knowledge.search", "browser.use", "market.use"]);
+
+  const configured = await pa.rpc("setModel", { id: saved.id, model: { provider: "library", model: "fixture-model", runtime: "local", effort: "balanced" } });
+  assert.deepEqual(configured.model, { provider: "library", model: "fixture-model", runtime: "local", effort: "balanced" });
+  const permissions = await pa.rpc("save", { ...saved, tools: ["browser.use", "market.use"], model: configured.model });
+  assert.deepEqual(permissions.tools, ["browser.use", "market.use"]);
+  assert.equal((await pa.rpc("snapshot")).agents.find((agent) => agent.id === saved.id).tools.includes("browser.use"), true);
+  assert.equal((await pa.rpc("snapshot")).agents.find((agent) => agent.id === saved.id).tools.includes("market.use"), true);
+
+  await assert.rejects(pa.rpc("setModel", { id: saved.id, model: { provider: "not valid", model: "bad" } }), /Unknown model/);
+  const reopened = createPersonalAgents(openStore(dir));
+  const persisted = (await reopened.rpc("snapshot")).agents.find((agent) => agent.id === saved.id);
+  assert.deepEqual(persisted.model, configured.model);
+  assert.deepEqual(persisted.tools, ["browser.use", "market.use"]);
+  assert.equal((await reopened.rpc("snapshot")).agents.find((agent) => agent.id === prime.id).primary, true);
+});
+
+test("real-store agent views preserve legacy own __proto__ data", async (t) => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), "personal-agents-legacy-"));
+  t.after(() => fs.rmSync(dir, { recursive: true, force: true, maxRetries: 8, retryDelay: 100 }));
+  fs.writeFileSync(path.join(dir, "workspace.json"), '{"version":1,"settings":{"provider":"starter"},"conversations":[],"personalAgents":{"agents":[{"id":"legacy","name":"Legacy","role":"","emoji":"L","primary":false,"avatarSeed":7,"instructions":"","memory":[],"tools":[],"connectors":[],"task":null,"created":"2026-01-01T00:00:00.000Z","__proto__":{"legacyMarker":"preserve"}}]}}');
+  const store = openStore(dir), pa = createPersonalAgents(store);
+  const configured = await pa.rpc("setModel", { id: "legacy", model: { provider: "library", model: "fixture" } });
+  assert.equal(Object.hasOwn(configured, "__proto__"), true);
+  assert.deepEqual(configured["__proto__"], { legacyMarker: "preserve" });
+  const reopened = createPersonalAgents(openStore(dir));
+  const persisted = (await reopened.rpc("snapshot")).agents.find((agent) => agent.id === "legacy");
+  assert.equal(Object.hasOwn(persisted, "__proto__"), true);
+  assert.deepEqual(persisted["__proto__"], { legacyMarker: "preserve" });
 });
