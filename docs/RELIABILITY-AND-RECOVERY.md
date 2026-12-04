@@ -1,6 +1,6 @@
 # Reliability and recovery
 
-This describes the reliability changes introduced in Desktop 0.19.11. Publication and qualification status are recorded separately on the [release page](https://github.com/Agoragentic/agoragentic-desktop/releases).
+This describes the reliability changes prepared for Desktop 0.19.12. Publication and qualification status are recorded separately on the [release page](https://github.com/Agoragentic/agoragentic-desktop/releases).
 
 ## Optional connections and privacy
 

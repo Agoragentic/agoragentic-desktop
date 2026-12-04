@@ -25,9 +25,16 @@ async function launch() {
   page.setDefaultTimeout(20000);
   const settings = await page.evaluate(() => window.workspace.settings("get"));
   assert.equal(settings.setupComplete, true, "Wallet fixture starts after separately qualified generic setup");
-  await page.getByRole("button", { name: "Settings", exact: true }).click();
-  await page.getByRole("button", { name: "Wallet & agent funding", exact: true }).click();
-  await page.getByRole("button", { name: "Connect wallet", exact: true }).waitFor();
+  const activateButton = async (locator, label) => {
+    await locator.waitFor({ state: "visible" });
+    await assert.doesNotReject(async () => locator.isEnabled(), `${label} must be enabled`);
+    assert.equal(await locator.isEnabled(), true, `${label} must be enabled`);
+    await locator.focus();
+    await locator.press("Enter");
+  };
+  await activateButton(page.getByRole("button", { name: "Settings", exact: true }), "Settings");
+  await activateButton(page.getByRole("button", { name: "Wallet & agent funding", exact: true }), "Wallet & agent funding");
+  await page.getByRole("button", { name: "Connect wallet", exact: true }).waitFor({ state: "visible" });
   return page;
 }
 (async () => {
@@ -39,17 +46,31 @@ async function launch() {
   assert.ok(first.wallet.hasProjectId);
   // Exercise the actual main/preload route and durable configuration without
   // opening a relay session or granting an agent spending authority.
-  await page.locator("summary").filter({ hasText: "Advanced: use another WalletConnect project" }).click();
+  const advanced = page.locator("summary").filter({ hasText: "Advanced: use another WalletConnect project" });
+  await advanced.waitFor({ state: "visible" });
+  await advanced.focus();
+  await advanced.press("Enter");
   await page.getByLabel("WalletConnect project ID override", { exact: true }).fill("0123456789abcdef0123456789abcdef");
-  await page.getByRole("button", { name: "Save override", exact: true }).click();
+  const saveOverride = page.getByRole("button", { name: "Save override", exact: true });
+  await saveOverride.waitFor({ state: "visible" });
+  assert.equal(await saveOverride.isEnabled(), true, "Save override must be enabled");
+  await saveOverride.focus();
+  await saveOverride.press("Enter");
   await page.getByText(/Project ID override saved/).waitFor();
   await desktop.close(); desktop = null;
   page = await launch(); page.on("pageerror", e => errors.push(e.message));
   const restored = await page.evaluate(() => window.workspace.walletFunding("snapshot"));
   assert.equal(restored.wallet.usingDefaultProjectId, false);
   assert.equal(restored.wallet.connected, false);
-  await page.locator("summary").filter({ hasText: "Advanced: use another WalletConnect project" }).click();
-  await page.getByRole("button", { name: "Use Agoragentic default", exact: true }).click();
+  const restoredAdvanced = page.locator("summary").filter({ hasText: "Advanced: use another WalletConnect project" });
+  await restoredAdvanced.waitFor({ state: "visible" });
+  await restoredAdvanced.focus();
+  await restoredAdvanced.press("Enter");
+  const resetDefault = page.getByRole("button", { name: "Use Agoragentic default", exact: true });
+  await resetDefault.waitFor({ state: "visible" });
+  assert.equal(await resetDefault.isEnabled(), true, "Use Agoragentic default must be enabled");
+  await resetDefault.focus();
+  await resetDefault.press("Enter");
   await page.getByText(/Ready to connect. Desktop includes/).waitFor();
   assert.equal((await page.evaluate(() => window.workspace.walletFunding("snapshot"))).wallet.usingDefaultProjectId, true);
   await page.screenshot({ path: path.join(out, "wallet-onboarding.png") });
