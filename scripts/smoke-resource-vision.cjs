@@ -1,4 +1,5 @@
 "use strict";
+const { updateSmokeWorkspace } = require("./smoke-workspace-storage.cjs");
 
 // Opt-in native room-vision smoke. It uses only a pinned local model pair and
 // synthetic receipt imagery; it never contacts connectors or paid services.
@@ -117,10 +118,9 @@ async function main() {
 
     // A non-vision Qwen assignment must fail closed. It must not silently use
     // the Liquid pair or append a fabricated assistant message.
-    const statePath = path.join(profile, "workspace.json");
-    const changed = JSON.parse(fs.readFileSync(statePath));
-    changed.workspace.agents.find(a => a.id === receipt.agentId).model = { provider: "starter" };
-    fs.writeFileSync(statePath, JSON.stringify(changed, null, 2));
+    updateSmokeWorkspace(profile, state => {
+      state.workspace.agents.find(a => a.id === receipt.agentId).model = { provider: "starter" };
+    });
     session = await launch();
     const before = await session.page.evaluate(id => window.workspace.chat("get", { id }), receipt.conversationId);
     let rejected = false, rejection = "";

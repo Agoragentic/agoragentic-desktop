@@ -5,6 +5,19 @@
 const crypto = require("node:crypto");
 
 const MAX_SERVERS = 24, MAX_TOOLS = 60, MAX_LOG = 80, MAX_RESULT = 12000, IDLE_MS = 3 * 60e3;
+const MAX_ACTIVE_APPROVALS = 40, MAX_APPROVAL_HISTORY = 80, EXPIRES_MS = 24 * 3600000;
+const heldEffect = (row) => ["running", "unknown", "awaiting-external-approval"].includes(row.status);
+const approvalOpen = (row) => row.status === "waiting" || heldEffect(row);
+const approvalExpired = (row, now) => {
+  const created = Date.parse(row.created);
+  return !Number.isFinite(created) || now - created >= EXPIRES_MS;
+};
+const digest = (value) => crypto.createHash("sha256").update(JSON.stringify(value, (_key, v) =>
+  v && typeof v === "object" && !Array.isArray(v)
+    ? Object.fromEntries(Object.keys(v).sort().map(k => [k, v[k]])) : v)).digest("hex");
+const operationKey = ({ serverId, tool, args }) => digest([serverId, tool, args]);
+const definitionKey = (server, { name, title, description, schema, readOnly }) =>
+  digest([server.id, server.transport, server.url, server.command, server.args, server.cwd, name, title, description, schema, readOnly]);
 const POLICIES = ["allow", "ask", "off"];
 const clean = (v, n) => String(v ?? "").replace(/\s+/g, " ").trim().slice(0, n);
 const wireName = (server, tool) => ("mcp_" + server.id.slice(0, 6) + "_" + tool.name.replace(/[^A-Za-z0-9_]/g, "_")).slice(0, 64);
@@ -60,7 +73,8 @@ function resultText(result) {
 }
 
 // Default transport: the MCP SDK. Tests pass their own openClient.
-async function sdkOpen(server, secrets) {
+async function sdkOpen(server, secrets, signal) {
+  signal?.throwIfAborted();
   const { Client } = require("@modelcontextprotocol/sdk/client/index.js");
   const client = new Client({ name: "agoragentic-desktop", version: "0.19.0" });
   let transport;
@@ -73,7 +87,8 @@ async function sdkOpen(server, secrets) {
     transport = new StdioClientTransport({ command: server.command, args: server.args, cwd: server.cwd || undefined,
       env: { ...getDefaultEnvironment(), ...secrets.env }, stderr: "ignore" });
   }
-  await client.connect(transport, { timeout: 30000 });
+  try { await client.connect(transport, { timeout: 30000, signal }); }
+  catch (error) { await client.close().catch(() => {}); throw error; }
   return client;
 }
 
@@ -83,18 +98,61 @@ function createMcpConnectors({ getState, updateState, encrypt = async (v) => v, 
   const find = (id) => { const s = (read().servers || []).find((x) => x.id === id); if (!s) throw Error("This connector was removed."); return s; };
   const live = new Map(); // id -> {client, timer}
 
+  function syncApproval(st, row) {
+    const chat = row.conversationId && st.conversations?.find(c => c.id === row.conversationId);
+    if (!chat) return null;
+    const activeIds = (chat.pendingMcp || []).filter(id => id !== row.id);
+    chat.pendingMcp = approvalOpen(row) ? [...activeIds, row.id] : activeIds;
+    return chat;
+  }
+
+  function trimApprovalHistory(m) {
+    const referenced = new Set((m.pending || []).filter(approvalOpen).map(p => p.args?.requestApprovalId).filter(Boolean));
+    const oldest = (m.pending || []).filter(p => !approvalOpen(p) && !referenced.has(p.id)).slice(MAX_APPROVAL_HISTORY);
+    if (oldest.length) {
+      const dropped = new Set(oldest.map(p => p.id));
+      m.pending = m.pending.filter(p => !dropped.has(p.id));
+    }
+  }
+
+  if ((read().pending || []).some(p => p.status === "running")) write((m, st) => {
+    for (const row of m.pending) {
+      if (row.status !== "running") continue;
+      const beforeDispatch = row.authorization && !row.dispatchedAt;
+      Object.assign(row, { status: beforeDispatch ? "failed" : "unknown", decidedAt: new Date(now()).toISOString(),
+        error: beforeDispatch ? "Desktop closed before dispatching the trusted action."
+          : "Desktop closed before recording the outcome. Check the destination before retrying." });
+      syncApproval(st, row);
+      for (const charge of m.pending) {
+        if (charge.status !== "waiting" || charge.serverId !== "builtin:x402" || charge.args?.requestApprovalId !== row.id) continue;
+        Object.assign(charge, { status: "failed", decidedAt: row.decidedAt,
+          error: "The initial POST did not reach a confirmed local outcome. No charge was dispatched." });
+        syncApproval(st, charge);
+      }
+    }
+  });
+
   const visible = ({ token, env, ...s }) => ({ ...s, hasToken: !!token, envNames: s.envNames || [] });
   async function secrets(server) {
     return { token: server.token ? await decrypt(server.token) : "", env: server.env ? JSON.parse(await decrypt(server.env)) : {} };
   }
   function drop(id) { const c = live.get(id); if (!c) return; clearTimeout(c.timer); live.delete(id); Promise.resolve(c.client.close?.()).catch(() => {}); }
-  async function withClient(server, fn) {
+  async function withClient(server, fn, signal) {
     let entry = live.get(server.id);
-    if (!entry) { entry = { client: await openClient(server, await secrets(server)) }; live.set(server.id, entry); }
+    if (!entry) {
+      const credentials = await secrets(server);
+      signal?.throwIfAborted();
+      entry = { client: await openClient(server, credentials, signal) };
+      if (signal?.aborted) {
+        await Promise.resolve(entry.client.close?.()).catch(() => {});
+        signal.throwIfAborted();
+      }
+      live.set(server.id, entry);
+    }
     clearTimeout(entry.timer);
     entry.timer = setTimeout(() => drop(server.id), IDLE_MS);
     entry.timer.unref?.();
-    try { return await fn(entry.client); } catch (e) { drop(server.id); throw e; }
+    try { return await fn(entry.client); } catch (e) { if (!signal?.aborted) drop(server.id); throw e; }
   }
 
   async function discover(server) {
@@ -147,7 +205,12 @@ function createMcpConnectors({ getState, updateState, encrypt = async (v) => v, 
     drop(id);
     write((m, st) => {
       m.servers = (m.servers || []).filter((x) => x.id !== id);
-      m.pending = (m.pending || []).filter((x) => x.serverId !== id);
+      for (const row of m.pending || []) {
+        if (row.serverId !== id || row.status !== "waiting") continue;
+        Object.assign(row, { status: "failed", decidedAt: new Date(now()).toISOString(), error: "The connector was removed before approval." });
+        syncApproval(st, row);
+      }
+      trimApprovalHistory(m);
       for (const a of st.personalAgents?.agents || []) a.connectors = (a.connectors || []).filter((c) => c !== id);
     });
     return true;
@@ -162,8 +225,14 @@ function createMcpConnectors({ getState, updateState, encrypt = async (v) => v, 
     write((m) => { m.log = [{ at: new Date(now()).toISOString(), ...entry }, ...(m.log || [])].slice(0, MAX_LOG); });
   }
 
-  async function execute(server, tool, args) {
-    const result = await withClient(server, (c) => c.callTool({ name: tool.name, arguments: args || {} }, undefined, { timeout: 120000 }));
+  async function execute(server, tool, args, beforeDispatch = () => {}, signal) {
+    signal?.throwIfAborted();
+    const result = await withClient(server, (c) => {
+      signal?.throwIfAborted();
+      beforeDispatch();
+      signal?.throwIfAborted();
+      return c.callTool({ name: tool.name, arguments: args || {} }, undefined, { timeout: 120000, signal });
+    }, signal);
     const text = resultText(result);
     if (result?.isError) throw Error(clean(text, 400));
     return text;
@@ -181,20 +250,58 @@ function createMcpConnectors({ getState, updateState, encrypt = async (v) => v, 
     return out;
   }
 
+  function assertAgentConnector(agentId, serverId) {
+    if (agentId && !getState().personalAgents?.agents?.find(a => a.id === agentId)?.connectors?.includes(serverId))
+      throw Error("This agent is no longer allowed to use that connector.");
+  }
+
+  function heldApproval(request, exceptId) {
+    const fingerprint = operationKey(request);
+    return (read().pending || []).find(row => row.id !== exceptId && row.serverId === request.serverId && heldEffect(row) &&
+      (row.operationKey || operationKey(row)) === fingerprint)?.id;
+  }
+
   // Called from an agent's turn. Ask-first tools post an approval card and return without running.
-  async function call({ serverId, tool, args, agentId = null, agentName = "", conversationId = null }) {
+  async function call({ serverId, tool, args, agentId = null, agentName = "", conversationId = null, signal }) {
+    signal?.throwIfAborted();
+    assertAgentConnector(agentId, serverId);
     const server = find(serverId);
     const t = (server.tools || []).find((x) => x.name === tool);
     if (!t || t.policy === "off") throw Error("That tool is turned off.");
-    const safeArgs = args && typeof args === "object" && !Array.isArray(args) ? args : {};
+    const safeArgs = args && typeof args === "object" && !Array.isArray(args) ? structuredClone(args) : {};
     if (JSON.stringify(safeArgs).length > 16000) throw Error("The tool input is too large.");
+    const operation = { serverId, tool, args: safeArgs };
+    const blocking = (exceptId) => heldApproval(operation, exceptId);
+    const blocked = () => {
+      const receiptId = blocking();
+      return receiptId && { effectStatus: "unknown", receiptId,
+        message: "This operation already has a running or unknown approval. Check its receipt before retrying." };
+    };
+    const existing = blocked();
+    if (existing) return existing;
+    const assertCurrent = (exceptId) => {
+      signal?.throwIfAborted();
+      assertAgentConnector(agentId, serverId);
+      const current = find(serverId);
+      const currentTool = current.tools?.find(x => x.name === tool);
+      if (!currentTool || currentTool.policy !== t.policy || definitionKey(current, currentTool) !== definitionKey(server, t))
+        throw Error("The connector tool definition or policy changed. Refresh and request it again.");
+      if (blocking(exceptId)) throw Error("An approval for this operation is already running or unknown.");
+    };
+    const run = (authorization, trustQuote) =>
+      runAuthorized({ ...operation, serverName: server.name, agentId, agentName, conversationId, authorization, trustQuote, toolDefinition: definitionKey(server, t) },
+        ({ approvalId, args, markDispatched }) => execute(server, t, args, () => {
+          assertCurrent(approvalId);
+          markDispatched();
+        }, signal));
     let trust = null;
     if (t.policy === "ask" && trustCheck && conversationId) {
       // Nod's trust check: run it now only if your own recent words in this conversation ask for exactly this.
-      trust = await trustCheck({ conversationId, agentId, agentName, app: server.name, tool, description: t.description || t.title || "", args: safeArgs }).catch(() => null);
+      trust = await trustCheck({ conversationId, agentId, agentName, app: server.name, tool, description: t.description || t.title || "", args: safeArgs, signal }).catch(() => null);
+      signal?.throwIfAborted();
       if (trust?.decision === "allow") {
         try {
-          const text = await execute(server, t, safeArgs);
+          const text = await run("trusted-request", trust.quote);
           log({ serverId, server: server.name, tool, agentName, result: "ran", trust: "allowed by your request: “" + clean(trust.quote, 160) + "”" });
           return { result: text, allowedBy: trust.quote };
         } catch (e) {
@@ -204,17 +311,16 @@ function createMcpConnectors({ getState, updateState, encrypt = async (v) => v, 
       }
     }
     if (t.policy === "ask") {
-      const pending = { id: crypto.randomUUID(), serverId, serverName: server.name, tool, args: safeArgs, agentId, agentName: clean(agentName, 80), conversationId, created: new Date(now()).toISOString(), status: "waiting", ...(trust?.reason ? { why: clean(trust.reason, 240) } : {}) };
-      write((m, st) => {
-        m.pending = [pending, ...(m.pending || []).filter((p) => p.status === "waiting")].slice(0, 40);
-        const chat = conversationId && st.conversations?.find((c) => c.id === conversationId);
-        if (chat) chat.pendingMcp = [...(chat.pendingMcp || []), pending.id];
-      });
+      const held = blocked();
+      if (held) return held;
+      assertCurrent();
+      const pendingId = queue({ serverId, serverName: server.name, tool, args: safeArgs, agentId, agentName, conversationId,
+        why: trust?.reason, toolDefinition: definitionKey(server, t) });
       log({ serverId, server: server.name, tool, agentName, result: "waiting for approval" });
-      return { needsApproval: true, pendingId: pending.id, message: "This needs the user's approval. An approval card was added to the conversation; tell the user what you asked to do and that it will run when they approve it." };
+      return { needsApproval: true, pendingId, message: "This needs the user's approval. An approval card was added to the conversation; tell the user what you asked to do and that it will run when they approve it." };
     }
     try {
-      const text = await execute(server, t, safeArgs);
+      const text = await run("connector-policy");
       log({ serverId, server: server.name, tool, agentName, result: "ran" });
       return { result: text };
     } catch (e) {
@@ -223,50 +329,203 @@ function createMcpConnectors({ getState, updateState, encrypt = async (v) => v, 
     }
   }
 
-  // An approval card for a built-in step (the agent's browser): approving runs it through `builtins[serverId]`.
-  function queue({ serverId, serverName, tool, args, agentId = null, agentName = "", conversationId = null, why = "" }) {
-    const pending = { id: crypto.randomUUID(), serverId, serverName, tool, args, agentId, agentName: clean(agentName, 80), conversationId, created: new Date(now()).toISOString(), status: "waiting", ...(why ? { why: clean(why, 240) } : {}) };
+  function saveApproval({ serverId, serverName, tool, args, agentId = null, agentName = "", conversationId = null, why = "", toolDefinition = null, intentKey = null, authorization = "trusted-request", trustQuote = "" }, status) {
+    const pending = { id: crypto.randomUUID(), serverId, serverName, tool, args: structuredClone(args), agentId,
+      agentName: clean(agentName, 80), conversationId, created: new Date(now()).toISOString(), status,
+      ...(status === "running" ? { startedAt: new Date(now()).toISOString(), authorization, trustQuote: String(trustQuote || "").slice(0, 300) } : {}),
+      ...(why ? { why: clean(why, 240) } : {}), ...(toolDefinition ? { toolDefinition } : {}), ...(intentKey ? { intentKey } : {}) };
+    pending.operationKey = operationKey(pending);
     write((m, st) => {
-      m.pending = [pending, ...(m.pending || []).filter((p) => p.status === "waiting")].slice(0, 40);
-      const chat = conversationId && st.conversations?.find((c) => c.id === conversationId);
-      if (chat) chat.pendingMcp = [...(chat.pendingMcp || []), pending.id];
-    });
-    return pending.id;
-  }
-  const EXPIRES_MS = 24 * 3600000;
-  async function decide(pendingId, approve, { always = false } = {}) {
-    const p = (read().pending || []).find((x) => x.id === pendingId);
-    if (!p || p.status !== "waiting") throw Error("This request was already handled.");
-    // A request older than a day has expired: the situation it was made in has likely changed.
-    if (approve && now() - Date.parse(p.created) >= EXPIRES_MS) { // at the boundary it's already expired (FiscGuard EXPIRY-001)
-      write((m, st) => { const x = m.pending.find((y) => y.id === pendingId); if (x) x.status = "expired"; const chat = p.conversationId && st.conversations?.find((c) => c.id === p.conversationId); if (chat) chat.pendingMcp = (chat.pendingMcp || []).filter((id) => id !== pendingId); });
-      throw Error("This request expired after a day. Ask the agent again if you still want it.");
-    }
-    // "Always allow": the narrow rule is this one tool on this one connector.
-    if (approve && always && !Object.hasOwn(builtins, p.serverId)) setPolicy(p.serverId, p.tool, "allow");
-    write((m) => { const x = m.pending.find((y) => y.id === pendingId); if (x) x.status = approve ? "running" : "denied"; });
-    let status = "denied", output = "", error = null;
-    if (approve) {
-      try {
-        if (Object.hasOwn(builtins, p.serverId)) output = String(await builtins[p.serverId](p.tool, p.args, { agentId: p.agentId, agentName: p.agentName, conversationId: p.conversationId }));
-        else { const server = find(p.serverId); const t = (server.tools || []).find((x) => x.name === p.tool); if (!t || t.policy === "off") throw Error("That tool is turned off.");
-          output = await execute(server, t, p.args); }
-        status = "completed"; }
-      catch (e) { status = "failed"; error = clean(e.message, 400); }
-    }
-    write((m, st) => {
-      const x = m.pending.find((y) => y.id === pendingId); if (x) Object.assign(x, { status, decidedAt: new Date(now()).toISOString(), error });
-      const chat = p.conversationId && st.conversations?.find((c) => c.id === p.conversationId);
-      if (chat) {
-        chat.pendingMcp = (chat.pendingMcp || []).filter((id) => id !== pendingId);
-        chat.updated = new Date(now()).toISOString();
-        chat.messages.push({ role: "assistant", kind: "mcp-tool-result", created: chat.updated,
-          content: status === "completed" ? p.serverName + " · " + p.tool + " returned:\n" + output : status === "denied" ? "You declined " + p.serverName + " · " + p.tool + "." : p.serverName + " · " + p.tool + " failed: " + error,
-          mcpCall: { pendingId, server: p.serverName, tool: p.tool, status }, ...(p.agentName ? { agentId: p.agentId, agentName: p.agentName } : {}) });
+      m.pending ??= [];
+      for (const row of m.pending) {
+        if (row.status === "waiting" && approvalExpired(row, now())) {
+          Object.assign(row, { status: "expired", decidedAt: pending.created });
+          syncApproval(st, row);
+        }
       }
+      const open = m.pending.filter(approvalOpen);
+      if (open.some(row => heldEffect(row) && (row.operationKey || operationKey(row)) === pending.operationKey))
+        throw Object.assign(Error("This operation already has a held approval. Verify its outcome before repeating it."), { effectStatus: "unknown" });
+      // A known 402 advances one wallet intent to its charge step while the approved POST is still finishing.
+      const walletTransition = intentKey && tool === "pay" && open.some(p => p.intentKey === intentKey && p.tool === "request" && p.status === "running");
+      if (open.length >= MAX_ACTIVE_APPROVALS && !walletTransition)
+        throw Error("The approval queue is full. Resolve waiting or unknown approvals first.");
+      m.pending.unshift(pending);
+      syncApproval(st, pending);
+      trimApprovalHistory(m);
     });
+    return pending;
+  }
+
+  // The renderer decides by ID. Only the exact host-stored request goes to the executor.
+  function queue(request) {
+    return saveApproval(request, "waiting").id;
+  }
+
+  function finish(p, status, output, error) {
+    return write((m, st) => {
+      const row = m.pending.find(y => y.id === p.id);
+      if (!row || row.status !== "running") return false;
+      Object.assign(row, { status, decidedAt: new Date(now()).toISOString(), error });
+      const chat = syncApproval(st, row);
+      if (chat) {
+        chat.updated = row.decidedAt;
+        const detail = status === "completed" ? " returned:\n" + output
+          : status === "unknown" ? " has an unknown outcome: " + error
+            : status === "awaiting-external-approval" ? " is waiting for approval at the destination: " + error
+              : " failed before confirmation: " + error;
+        chat.messages.push({ role: "assistant", kind: "mcp-tool-result", created: chat.updated,
+          content: p.serverName + " · " + p.tool + detail,
+          mcpCall: { pendingId: p.id, server: p.serverName, tool: p.tool, status },
+          ...(p.agentName ? { agentId: p.agentId, agentName: p.agentName } : {}) });
+      }
+      trimApprovalHistory(m);
+      return true;
+    });
+  }
+
+  // Host only. The caller has already checked the user's words or free cap.
+  // Commit the bound operation before a tool can reach its dispatch boundary.
+  async function runAuthorized(request, worker) {
+    const p = saveApproval(request, "running");
+    let dispatched = false;
+    const markDispatched = (refs) => {
+      write(m => {
+        const current = m.pending?.find(row => row.id === p.id);
+      if (dispatched || current?.status !== "running" || current.dispatchedAt ||
+            current.authorization !== p.authorization || operationKey(current) !== p.operationKey ||
+            current.agentId !== p.agentId || current.conversationId !== p.conversationId ||
+            current.trustQuote !== p.trustQuote || current.toolDefinition !== p.toolDefinition || m.pending.some(row => row.id !== p.id && heldEffect(row) &&
+              (row.operationKey || operationKey(row)) === p.operationKey))
+          throw Error("The trusted action changed or is no longer eligible to run.");
+        current.dispatchedAt = new Date(now()).toISOString();
+        if (refs?.quoteId) current.quoteId = clean(refs.quoteId, 128);
+        if (refs?.providerId) current.providerId = clean(refs.providerId, 128);
+      });
+      dispatched = true;
+    };
+    let value, failure, status = "completed";
+    try {
+      value = await worker({ approvalId: p.id, agentId: p.agentId, conversationId: p.conversationId,
+        args: structuredClone(p.args), markDispatched });
+      if (["unknown", "failed", "awaiting-external-approval"].includes(value?.effectStatus)) status = value.effectStatus;
+      else if (value?.status === "approval_required") status = "awaiting-external-approval";
+      else if (!dispatched) throw Error("The trusted tool returned without reaching its dispatch boundary.");
+    } catch (error) {
+      failure = error;
+      status = dispatched ? "unknown" : "failed";
+    }
+    let output = p.authorization === "connector-policy" ? "Completed under the connector's Allow policy."
+      : p.authorization === "free-cap" ? "Completed with a zero-cost cap."
+        : "Completed using the current request.";
+    if (value?.receipt_id) output += " Provider receipt " + clean(value.receipt_id, 128) + ".";
+    const detail = failure?.message || value?.message || "Desktop could not confirm the outcome.";
+    try {
+      if (!finish(p, status, output, status === "completed" ? null : clean(detail, 400)))
+        throw Error("The trusted action checkpoint is missing.");
+    } catch (error) {
+      const resultStatus = dispatched ? "unknown" : "failed";
+      try { finish(p, resultStatus, "", "Desktop could not record the trusted action's outcome."); } catch {}
+      throw Object.assign(Error("Desktop could not record the trusted action's outcome. Check the destination before repeating it.", { cause: error }),
+        { effectStatus: resultStatus });
+    }
+    if (failure && status === "unknown" && failure.effectStatus !== "unknown")
+      throw Object.assign(Error(clean(failure.message || failure, 400), { cause: failure }), { name: failure.name || "Error", effectStatus: "unknown" });
+    if (failure) throw failure;
+    return value;
+  }
+
+  async function decide(pendingId, approve, { always = false } = {}) {
+    const p = (read().pending || []).find(x => x.id === pendingId);
+    if (!p || p.status !== "waiting") throw Error("This request was already handled.");
+    const expires = approvalExpired(p, now());
+    if (!approve || expires) {
+      const status = approve ? "expired" : "denied";
+      write((m, st) => {
+        const row = m.pending.find(x => x.id === pendingId);
+        Object.assign(row, { status, decidedAt: new Date(now()).toISOString() });
+        const chat = syncApproval(st, row);
+        if (chat && !approve) {
+          chat.updated = row.decidedAt;
+          chat.messages.push({ role: "assistant", kind: "mcp-tool-result", created: chat.updated,
+            content: "You declined " + p.serverName + " · " + p.tool + ".",
+            mcpCall: { pendingId, server: p.serverName, tool: p.tool, status },
+            ...(p.agentName ? { agentId: p.agentId, agentName: p.agentName } : {}) });
+        }
+        trimApprovalHistory(m);
+      });
+      if (expires && approve) throw Error("This request expired after a day. Ask the agent again if you still want it.");
+      log({ serverId: p.serverId, server: p.serverName, tool: p.tool, agentName: p.agentName, result: status });
+      return { status, output: "", error: null };
+    }
+
+    write((m, st) => {
+      const row = m.pending.find(x => x.id === pendingId);
+      row.status = "running";
+      row.startedAt = new Date(now()).toISOString();
+      syncApproval(st, row);
+    });
+    let status, output = "", error = null, dispatched = false;
+    try {
+      if (p.operationKey && operationKey(p) !== p.operationKey) throw Error("The stored approval arguments changed.");
+      if (Object.hasOwn(builtins, p.serverId)) {
+        if ((read().pending || []).some(row => row.id !== p.id && heldEffect(row) &&
+            (row.operationKey || operationKey(row)) === (p.operationKey || operationKey(p))))
+          throw Error("A previous approval still holds this operation. Verify its outcome before repeating it.");
+        const value = await builtins[p.serverId](p.tool, p.args, { agentId: p.agentId, agentName: p.agentName,
+          conversationId: p.conversationId, approvalId: p.id });
+        if (["unknown", "failed", "awaiting-external-approval"].includes(value?.effectStatus)) {
+          status = value.effectStatus;
+          error = clean(value.message, 400);
+        } else {
+          output = String(value);
+        }
+      } else {
+        const validate = () => {
+          assertAgentConnector(p.agentId, p.serverId);
+          const server = find(p.serverId);
+          const tool = server.tools?.find(x => x.name === p.tool);
+          if (!tool || tool.policy === "off") throw Error("That tool is turned off.");
+          if (!p.toolDefinition || definitionKey(server, tool) !== p.toolDefinition)
+            throw Error("The connector tool definition changed. Request a fresh approval.");
+          if ((read().pending || []).some(row => row.id !== p.id && heldEffect(row) &&
+            row.serverId === p.serverId && (row.operationKey || operationKey(row)) === p.operationKey))
+            throw Error("An approval for this operation is already running or unknown.");
+          return { server, tool };
+        };
+        const { server, tool } = validate();
+        output = await execute(server, tool, p.args, () => {
+          validate();
+          if (always) setPolicy(p.serverId, p.tool, "allow");
+          dispatched = true;
+        });
+      }
+      status ??= "completed";
+    } catch (e) {
+      status = dispatched || e?.effectStatus === "unknown" ? "unknown" : "failed";
+      error = clean(e?.message || e, 400);
+    }
+    finish(p, status, output, error);
     log({ serverId: p.serverId, server: p.serverName, tool: p.tool, agentName: p.agentName, result: status === "completed" ? "approved and ran" : status, error });
     return { status, output, error };
+  }
+
+  function reconcile({ pendingId, conversationId, outcome }) {
+    if (!["completed", "not_performed"].includes(outcome) || !conversationId) throw Error("Select a verified outcome.");
+    return write((m, st) => {
+      const row = (m.pending || []).find(x => x.id === pendingId && x.conversationId === conversationId);
+      if (!row || !["unknown", "awaiting-external-approval"].includes(row.status) || !st.conversations?.some(c => c.id === conversationId))
+        throw Error("This approval has no unresolved outcome to reconcile in this conversation.");
+      Object.assign(row, { status: "reconciled", reconciliation: outcome, reconciledAt: new Date(now()).toISOString() });
+      const chat = syncApproval(st, row);
+      chat.updated = row.reconciledAt;
+      chat.messages.push({ role: "assistant", kind: "mcp-tool-result", created: chat.updated,
+        content: "You verified that " + row.serverName + " · " + row.tool +
+          (outcome === "completed" ? " completed." : " did not run.") + " Reconciliation did not send another request.",
+        mcpCall: { pendingId, server: row.serverName, tool: row.tool, status: row.status, reconciliation: outcome } });
+      trimApprovalHistory(m);
+      return { status: row.status, outcome };
+    });
   }
 
   // Adds (or re-keys) the GitHub connector and gives it to the primary agent.
@@ -284,7 +543,20 @@ function createMcpConnectors({ getState, updateState, encrypt = async (v) => v, 
   }
 
   async function rpc(action, p = {}) {
-    if (action === "snapshot") { const m = read(); return { servers: (m.servers || []).map(visible), log: (m.log || []).slice(0, 30), pending: (m.pending || []).filter((x) => x.status === "waiting" && (!p.conversationId || x.conversationId === p.conversationId)) }; }
+    if (action === "snapshot") {
+      const m = read();
+      const rows = (m.pending || []).filter(row => !p.conversationId || row.conversationId === p.conversationId)
+        .map(({ operationKey, intentKey, toolDefinition, args, ...row }) => {
+          if (row.serverId === "builtin:x402" && args?.paymentRequired) {
+            const { paymentRequired, requestApprovalId, ...display } = args;
+            return { ...row, args: display };
+          }
+          return { ...row, args };
+        });
+      return { servers: (m.servers || []).map(visible), log: (m.log || []).slice(0, 30),
+        pending: rows.filter(row => row.status === "waiting"),
+        receipts: p.conversationId ? rows.filter(row => row.status !== "waiting") : [] };
+    }
     if (action === "add") return add(p);
     if (action === "addGithub") return addGithub(p);
     if (action === "githubTokenUrl") return githubTokenUrl(p);
@@ -293,6 +565,7 @@ function createMcpConnectors({ getState, updateState, encrypt = async (v) => v, 
     if (action === "setPolicy") return setPolicy(String(p.id || ""), String(p.tool || ""), String(p.policy || ""));
     if (action === "approve") return decide(String(p.pendingId || ""), true, { always: p.always === true });
     if (action === "deny") return decide(String(p.pendingId || ""), false);
+    if (action === "reconcile") return reconcile(p);
     throw Error("Unknown connector action.");
   }
   function close() { for (const id of [...live.keys()]) drop(id); }
@@ -301,11 +574,11 @@ function createMcpConnectors({ getState, updateState, encrypt = async (v) => v, 
     write((m, st) => {
       const x = (m.pending || []).find((y) => y.id === pendingId && y.status === "waiting"); if (!x) return;
       x.status = "superseded"; x.decidedAt = new Date(now()).toISOString();
-      const chat = x.conversationId && st.conversations?.find((c) => c.id === x.conversationId);
-      if (chat) chat.pendingMcp = (chat.pendingMcp || []).filter((id) => id !== pendingId);
+      syncApproval(st, x);
+      trimApprovalHistory(m);
     });
   }
-  return { rpc, toolsFor, call, close, queue, withdraw };
+  return { rpc, toolsFor, call, close, queue, withdraw, heldApproval, runAuthorized };
 }
 
-module.exports = { createMcpConnectors, githubTokenUrl, checkGithubToken, GITHUB_MCP_URL, parseArgs, parseEnv, checkUrl, resultText, wireName };
+module.exports = { createMcpConnectors, githubTokenUrl, checkGithubToken, GITHUB_MCP_URL, parseArgs, parseEnv, checkUrl, resultText, wireName, approvalExpired };

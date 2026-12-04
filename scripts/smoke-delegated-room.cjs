@@ -1,4 +1,5 @@
 "use strict";
+const { hasSmokeWorkspace, updateSmokeWorkspace } = require("./smoke-workspace-storage.cjs");
 
 const { _electron: electron } = require("playwright-core");
 const http = require("node:http");
@@ -229,14 +230,13 @@ async function main() {
     fs.writeFileSync(path.join(evidenceRoot, "delegated-room.json"), JSON.stringify(report, null, 2));
     console.log(JSON.stringify({ ok: true, report: path.join(evidenceRoot, "delegated-room.json"), status: goal.status, step: completed.step.stage }));
   } finally {
-    await app?.close().catch(() => {});
-    const statePath=path.join(profile,"workspace.json");
-    if(fs.existsSync(statePath)){
-      const isolated=JSON.parse(fs.readFileSync(statePath,"utf8"));isolated.tailnetPairings=[];
-      fs.writeFileSync(statePath,JSON.stringify(isolated));
+    try {
+      await app?.close();
+      if (hasSmokeWorkspace(profile)) updateSmokeWorkspace(profile, state => { state.tailnetPairings = []; });
+    } finally {
+      model.server.closeAllConnections();
+      await new Promise(resolve => model.server.close(resolve));
     }
-    model.server.closeAllConnections();
-    await new Promise(resolve => model.server.close(resolve));
   }
 }
 

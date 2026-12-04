@@ -197,6 +197,8 @@ export async function mountConnectedApps(root, app, { continueToLocal, picker = 
       ),
     );
     info.append(top, make("p", "muted app-desc", description));
+    const missingGoogle = DIRECT[id] === "google" && direct.google?.configured === false && !connected && !state.configured;
+    if (missingGoogle) info.append(make("p","app-signin is-advanced","Google sign-in is unavailable in this build because publisher setup is not configured. You can use Advanced account setup with your own Google Desktop OAuth client."));
     if (current.direct && !connected) info.append(make("p", "app-signin", "Sign in with " + SIGN_IN[current.direct] + " in your browser"));
     else if (!connected && !current.direct && !state.configured) info.append(make("p", "app-signin is-advanced", "Connects through Composio (needs a key)"));
     if (current.error) info.append(make("p", "status error", current.error));
@@ -206,7 +208,8 @@ export async function mountConnectedApps(root, app, { continueToLocal, picker = 
     if (!connected) {
       const connect = make("button", "btn app-connect", pending ? "Waiting…" : "Connect");
       connect.type = "button";
-      connect.disabled = pending;
+      connect.disabled = pending || missingGoogle;
+      if (missingGoogle) connect.textContent = "Publisher setup needed";
       connect.addEventListener("click", async () => {
         try {
           if (current.direct) {

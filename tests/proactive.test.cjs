@@ -2,6 +2,7 @@
 const test = require("node:test");
 const assert = require("node:assert/strict");
 const { createProactive, candidates, judge, inQuietHours } = require("../src/proactive.cjs");
+const { createEmbeddedBackgroundRunner } = require("../src/profile-local.cjs");
 
 const inbox = (messages) => ({ provenance: { provider: "gmail" }, data: { messages } });
 const cal = (events) => ({ provenance: { provider: "googlecalendar" }, data: { events } });
@@ -21,6 +22,88 @@ function harness({ verdicts, at, records, state = {} }) {
   return { p, delivered, prompts, state: () => s, setClock: (t) => { clock = t; } };
 }
 const noon = new Date(2026, 10, 25, 12, 0).getTime();
+
+const privateRecords = () => [
+  inbox([{ id: "sample-mail", subject: "synthetic-gmail-triage-canary" }]),
+  cal([{ id: "sample-event", title: "synthetic-calendar-triage-canary", start: "2026-11-25T15:00" }]),
+];
+
+function privateTriage(workModels, completeLocal) {
+  const state = { settings: { provider: "subscription", runtime: "codex" }, proactive: { enabled: true }, workModels };
+  const admitted = [], hosted = [], delivered = [];
+  const store = { getState: () => structuredClone(state), updateState: (update) => update(state) };
+  const localRunner = async (_signal, forAgent, choice, kind) => {
+    admitted.push({ forAgent, choice, kind });
+    return { complete: async (messages) => {
+      if (!["starter", "library"].includes(choice.provider)) {
+        hosted.push(messages);
+        return JSON.stringify({ items: [] });
+      }
+      const prompt = messages.find(message => message.role === "user").content;
+      assert.match(prompt, /synthetic-gmail-triage-canary/);
+      assert.match(prompt, /synthetic-calendar-triage-canary/);
+      return completeLocal(choice);
+    } };
+  };
+  const proactive = createProactive({
+    ...store, readApps: async () => privateRecords(), deliver: item => delivered.push(item),
+    runner: createEmbeddedBackgroundRunner({ store, localRunner }), now: () => new Date(noon),
+  });
+  return { proactive, admitted, hosted, delivered, state };
+}
+
+test("proactive Gmail and Calendar triage ignores hosted Background and backup settings", async () => {
+  const h = privateTriage(
+    { background: { provider: "openai", model: "hosted" }, backup: { provider: "subscription", runtime: "claude" } },
+    () => JSON.stringify({ items: [{ id: "gmail:sample-mail", decision: "tell", kind: "mail", message: "Review the test message." }] }),
+  );
+  assert.deepEqual(await h.proactive.run(), { checked: 2, delivered: 1 });
+  assert.deepEqual(h.admitted, [{ forAgent: true, choice: { provider: "starter" }, kind: "background" }]);
+  assert.deepEqual(h.hosted, []);
+  assert.equal(h.delivered[0].message, "Review the test message.");
+});
+
+test("failed proactive local triage never runs a hosted backup or consumes its events", async () => {
+  const background = { provider: "library", model: "embedded-primary" };
+  const h = privateTriage({ background, backup: { provider: "openai", model: "hosted" } }, () => { throw Error("local inference failed"); });
+  await assert.rejects(h.proactive.run(), /local inference failed/);
+  assert.deepEqual(h.admitted, [{ forAgent: true, choice: background, kind: "background" }]);
+  assert.deepEqual(h.hosted, []);
+  assert.deepEqual(h.delivered, []);
+  assert.equal(h.state.proactive.seen, undefined);
+});
+
+test("proactive triage can fall back to an embedded model with the same admission kind", async () => {
+  const backup = { provider: "library", model: "embedded-backup" };
+  const h = privateTriage({ background: { provider: "starter" }, backup }, choice => {
+    if (choice.provider === "starter") throw Error("starter offline");
+    return JSON.stringify({ items: [] });
+  });
+  assert.deepEqual(await h.proactive.run(), { checked: 2, delivered: 0 });
+  assert.deepEqual(h.admitted, [
+    { forAgent: true, choice: { provider: "starter" }, kind: "background" },
+    { forAgent: true, choice: backup, kind: "background" },
+  ]);
+  assert.deepEqual(h.hosted, []);
+});
+
+test("cancelled embedded admission dispatches neither inference nor fallback", async () => {
+  const controller = new AbortController();
+  const calls = [];
+  const store = { getState: () => ({ workModels: { backup: { provider: "library" } } }) };
+  const runner = createEmbeddedBackgroundRunner({
+    store,
+    async localRunner(signal, _forAgent, choice) {
+      assert.equal(signal, controller.signal);
+      calls.push(choice.provider);
+      controller.abort();
+      return { complete: () => calls.push("inference") };
+    },
+  });
+  const model = await runner();
+  await assert.rejects(model.complete([], controller.signal), { name: "AbortError" });
+  assert.deepEqual(calls, ["starter"]);
+});
 
 test("candidates come from inbox headers and calendar events with stable ids", () => {
   const c = candidates([inbox([{ id: "m1", from: "Dana <dana@acme.com>", subject: "Revised quote?", date: "Wed" }]), cal([{ id: "e1", title: "Standup", start: "2026-11-26T09:00" }])]);

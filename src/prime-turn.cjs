@@ -38,10 +38,12 @@ function toolFailure(name, error, readOnly, elapsedMs) {
   return { result: { isError: true, effectStatus: status, error: reason, reason, category, retryable }, receipt: { name, status, reason, category, retryable, elapsedMs } };
 }
 function toolReceipt(name, value, elapsedMs) {
-  const failed = value?.isError || value?.ok === false || ["failed", "unknown"].includes(value?.effectStatus);
-  const status = value?.needsApproval ? "awaiting-approval" : failed ? (value?.effectStatus === "unknown" ? "unknown" : "failed") : "completed";
-  const category = ERROR_CATEGORIES.has(String(value?.category || "")) ? String(value.category) : (value?.needsApproval ? "approval" : failed ? "tool" : "success");
-  const reason = failed ? safeToolText(value?.reason || value?.error, "Tool failed.") : value?.needsApproval ? "Approval required." : null;
+  const effectStatus = String(value?.effectStatus || "");
+  const failed = value?.isError || value?.ok === false || ["failed", "unknown"].includes(effectStatus);
+  const awaitingExternalApproval = effectStatus === "awaiting-external-approval" || value?.status === "approval_required";
+  const status = failed ? (effectStatus === "unknown" ? "unknown" : "failed") : value?.needsApproval || awaitingExternalApproval ? "awaiting-approval" : "completed";
+  const category = ERROR_CATEGORIES.has(String(value?.category || "")) ? String(value.category) : (value?.needsApproval || awaitingExternalApproval ? "approval" : failed ? "tool" : "success");
+  const reason = failed ? safeToolText(value?.reason || value?.error, "Tool failed.") : value?.needsApproval || awaitingExternalApproval ? safeToolText(value?.message || value?.reason, "Approval required.") : null;
   return { name, status, reason, category, retryable: Boolean(failed && value?.retryable === true && status === "failed"), elapsedMs };
 }
 function createPrimeTurn(resources, runnerOptions = {}) {

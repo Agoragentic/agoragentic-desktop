@@ -69,25 +69,29 @@ function createModelLanes({ getState, updateState, talkEngine, library, hardware
     return talkEngine.connect(plan);
   }
 
-  async function complete(messages, { maxTokens = 400, temperature = 0.4, timeoutMs = 60000, json = false } = {}) {
+  async function complete(messages, { maxTokens = 400, temperature = 0.4, timeoutMs = 60000, json = false, signal, kind = "foreground" } = {}) {
+    const timeout = AbortSignal.timeout(timeoutMs);
+    const bounded = signal ? AbortSignal.any([signal, timeout]) : timeout;
+    bounded.throwIfAborted();
     if (beginLocal) {
       const talk = read().talk;
       if (!talk) throw Error("Choose a Talk model in Settings → Models.");
-      const session = await beginLocal(talk === "starter" ? {provider:"starter"} : {provider:"library", model:talk}, {kind:"foreground", signal:AbortSignal.timeout(timeoutMs)});
-      try { return await request(session.config, messages, {maxTokens,temperature,timeoutMs,json}); }
+      const session = await beginLocal(talk === "starter" ? {provider:"starter"} : {provider:"library", model:talk}, {kind, signal:bounded});
+      try { return await request(session.config, messages, {maxTokens,temperature,signal:bounded,json}); }
       finally { session.release(); }
     }
     return withResourceLease("talk", async () => {
     const c = await connectTalk();
-    return request(c,messages,{maxTokens,temperature,timeoutMs,json});
-    });
+    return request(c,messages,{maxTokens,temperature,signal:bounded,json});
+    }, kind, bounded);
   }
-  async function request(c,messages,{maxTokens,temperature,timeoutMs,json}) {
+  async function request(c,messages,{maxTokens,temperature,signal,json}) {
+    signal.throwIfAborted();
     const headers = { "Content-Type": "application/json" };
     if (c.token) headers.Authorization = "Bearer " + c.token;
     const body = { model: c.model, messages, max_tokens: maxTokens, temperature, stream: false, chat_template_kwargs: { enable_thinking: false } };
     if (json) body.response_format = { type: "json_object" };
-    const r = await fetchImpl(c.endpoint + "/chat/completions", { method: "POST", headers, body: JSON.stringify(body), redirect: "error", signal: AbortSignal.timeout(timeoutMs) });
+    const r = await fetchImpl(c.endpoint + "/chat/completions", { method: "POST", headers, body: JSON.stringify(body), redirect: "error", signal });
     if (!r.ok) throw Error("Talk model HTTP " + r.status);
     const j = await r.json();
     return { text: String(j.choices?.[0]?.message?.content || "").replace(/<think>[\s\S]*?<\/think>/g, "").trim(), model: c.model };
@@ -103,24 +107,25 @@ function createModelLanes({ getState, updateState, talkEngine, library, hardware
     write((l) => { l.log = [...(l.log || []), { at: new Date(now()).toISOString(), ...entry }].slice(-LOG_MAX); });
   }
 
-  async function route(text) {
+  async function route(text, options = {}) {
     const t0 = now();
     const ruled = ruleRoute(text);
     if (ruled) return { ...ruled, ms: now() - t0 };
     try {
-      const out = await complete([{ role: "system", content: ROUTER_PROMPT }, { role: "user", content: String(text).slice(0, 2000) }], { maxTokens: 30, temperature: 0, timeoutMs: 4000, json: true });
+      const out = await complete([{ role: "system", content: ROUTER_PROMPT }, { role: "user", content: String(text).slice(0, 2000) }], { ...options, maxTokens: 30, temperature: 0, timeoutMs: 4000, json: true });
       const p = parseRoute(out.text);
       if (!p) return { lane: "work", reason: "the router's answer wasn't readable", by: "fallback", ms: now() - t0 };
       if (p.lane === "quick" && p.confidence < threshold()) return { lane: "work", reason: "the fast model wasn't sure (" + p.confidence.toFixed(2) + ")", by: "model", confidence: p.confidence, ms: now() - t0 };
       return { lane: p.lane, reason: p.lane === "quick" ? "a simple message" : "needs the larger model", by: "model", confidence: p.confidence, ms: now() - t0 };
     } catch (e) {
+      options.signal?.throwIfAborted();
       return { lane: "work", reason: "the fast model wasn't available", by: "fallback", ms: now() - t0 };
     }
   }
 
-  async function quickReply(messages) {
+  async function quickReply(messages, options = {}) {
     const t0 = now();
-    const out = await complete(messages, { maxTokens: 450, temperature: 0.5 });
+    const out = await complete(messages, { ...options, maxTokens: 450, temperature: 0.5 });
     if (!out.text) throw Error("The fast model returned nothing.");
     return { ...out, ms: now() - t0 };
   }

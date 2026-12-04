@@ -1,4 +1,5 @@
 "use strict";
+const { readSmokeWorkspace } = require("./smoke-workspace-storage.cjs");
 // Real local inference and renderer test. Reuses the checksum-verified model on D:.
 const { _electron: electron } = require("playwright-core");
 const fs = require("node:fs");
@@ -62,7 +63,7 @@ async function newChat() {
   assert.equal(receipt.routing.enabled, true);
   assert.equal(receipt.routing.ready, true);
   assert.equal(receipt.routing.model.model, receipt.recommended.id);
-  receipt.setupProof = JSON.parse(fs.readFileSync(path.join(profile, "workspace.json"))).modelLibrary.models[receipt.recommended.id].testReceipt;
+  receipt.setupProof = readSmokeWorkspace(profile).modelLibrary.models[receipt.recommended.id].testReceipt;
   assert.equal(receipt.setupProof.check, "real-reply");
   assert.equal(fs.statSync(existing).mtimeMs, receipt.modelMtimeBefore, "Reused model file must not be replaced");
   assert.equal(fs.statSync(existing).size, receipt.bytesBefore);

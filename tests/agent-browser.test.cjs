@@ -2,6 +2,7 @@
 const test = require("node:test");
 const assert = require("node:assert/strict");
 const { EventEmitter } = require("node:events");
+const { createMcpConnectors } = require("../src/mcp-connectors.cjs");
 const {
   createAgentBrowser,
   PARTITION,
@@ -82,6 +83,70 @@ function harness(options = {}) {
   });
   return { app, partitions };
 }
+
+test("browser approval distinguishes pre-click validation from post-click uncertainty", async () => {
+  const who = { agentId: "orbit", agentName: "Orbit", conversationId: "c" };
+  const state = { conversations: [{ id: "c", messages: [] }] };
+  let app, clicks = 0, buttonVisible = true, failAfterClick = false, explicit = false, allowed = true;
+  const mcp = createMcpConnectors({
+    getState: () => structuredClone(state),
+    updateState: fn => fn(state),
+    builtins: { "builtin:browser": (tool, args, identity) => app.runApproved(tool, args, identity) },
+  });
+  ({ app } = harness({
+    queueApproval: mcp.queue, withdrawApproval: mcp.withdraw, heldApproval: mcp.heldApproval,
+    runAuthorized: mcp.runAuthorized,
+    trustCheck: async () => ({ decision: explicit ? "allow" : "ask" }), allowed: () => allowed,
+  }));
+  const tools = Object.fromEntries(app.tools(who).map(row => [row.wire, row]));
+  await tools.browser_open.execute({ url: "https://synthetic.invalid" });
+  FakeWindow.last.webContents.executeJavaScriptInIsolatedWorld = async (_world, [{ code }]) => {
+    if (code.includes("e.click()")) {
+      clicks++;
+      if (explicit) assert.ok(state.mcpConnectors.pending[0].dispatchedAt);
+      return true;
+    }
+    if (failAfterClick && clicks) throw Error("Synthetic renderer failed after submitting");
+    return {
+      url: FakeWindow.last.url, title: "Fixture", text: "",
+      elements: buttonVisible ? [{ id: "1", kind: "button", label: "Post fixture", form: {} }] : [],
+    };
+  };
+  await tools.browser_read.execute({});
+  const missing = await tools.browser_click.execute({ id: "1" });
+  buttonVisible = false;
+  const refused = await mcp.rpc("approve", { pendingId: missing.pendingId });
+  assert.equal(refused.status, "failed");
+  assert.equal(clicks, 0);
+
+  buttonVisible = true;
+  await tools.browser_read.execute({});
+  const ready = await tools.browser_click.execute({ id: "1" });
+  failAfterClick = true;
+  const uncertain = await mcp.rpc("approve", { pendingId: ready.pendingId });
+  assert.equal(uncertain.status, "unknown");
+  assert.equal(clicks, 1);
+  assert.equal((await mcp.rpc("snapshot", { conversationId: "c" })).receipts.find(row => row.id === ready.pendingId).status, "unknown");
+  await assert.rejects(mcp.rpc("approve", { pendingId: ready.pendingId }), /already handled/);
+  explicit = true;
+  assert.equal((await tools.browser_click.execute({ id: "1" })).effectStatus, "unknown");
+  assert.equal(clicks, 1);
+
+  await mcp.rpc("reconcile", { pendingId: ready.pendingId, conversationId: "c", outcome: "not_performed" });
+  explicit = false;
+  const revoked = await tools.browser_click.execute({ id: "1" });
+  allowed = false;
+  assert.equal((await mcp.rpc("approve", { pendingId: revoked.pendingId })).status, "failed");
+  assert.equal(clicks, 1);
+
+  explicit = true;
+  allowed = true;
+  await assert.rejects(tools.browser_click.execute({ id: "1" }), { effectStatus: "unknown" });
+  const trusted = (await mcp.rpc("snapshot", { conversationId: "c" })).receipts.find(row => row.authorization === "trusted-request");
+  assert.equal(trusted.status, "unknown");
+  assert.equal((await tools.browser_click.execute({ id: "1" })).receiptId, trusted.id);
+  assert.equal(clicks, 2);
+});
 
 test("keeps the legacy default profile but deterministically isolates agent profiles", () => {
   assert.equal(keyFor({}), "default");

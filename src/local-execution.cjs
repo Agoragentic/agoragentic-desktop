@@ -141,39 +141,45 @@ function createLocalExecution({ engine, library, coordinator, readSnapshot, shut
       }
       if (signal?.aborted || stopped) throw cancelled();
       let lease, releaseEngine;
+      let waitObserved = false;
+      const onWait = (details) => { waitObserved = true; options.onWait?.(details); };
       try {
-        if (active || waiters.length) options.onWait?.({ kind, reason: "local inference engine is busy" });
+        if (active || waiters.length) {
+          const reason = "local inference engine is busy";
+          onWait({ kind, reason });
+          if (options.deferIfWaiting) throw new ResourceWaitError(reason);
+        }
         releaseEngine = await acquireEngine(kind, signal);
         state({ status: "waiting", kind, at: now() });
         const resident = residentEvidence(plan);
         lease = await coordinator.acquire(coordinator.plan ? coordinator.plan(plan) : plan, {
           kind, signal, residentEvidence: resident, tryOnce: true,
-          onWait: options.onWait,
+          onWait,
         });
-        try {
-          const check = await coordinator.recheck?.(lease);
-          if (check && check.ok === false) throw new ResourceWaitError(check.reason || "Resource evidence changed before local model load.");
-          if (signal?.aborted || stopped) throw cancelled();
-          const config = await engine.connect(plan);
-          lease.commit?.();
-          // Persist leaving the resumable wait before any inference can start.
-          await options.onReady?.({ config, plan, resourceFallback });
-          activeChange(1);
-          state({ status: "ready", kind, model: config?.model || plan.modelId, at: now() });
-          let released = false;
-          return { config, plan, resourceFallback, release: () => { if (released) return; released = true; lease.release?.(); releaseEngine(true); } };
-        } catch (error) {
-          releaseEngine?.();
-          lease.release?.();
-          if (kind === "foreground" && isResourceError(error) && useResourceFallback(error)) continue;
-          if (kind === "background" && isResourceError(error)) { state({ status: "waiting", kind, reason: String(error.message).slice(0, 200), at: now() }); await waitRetry(signal); continue; }
-          throw error;
-        }
+        const check = await coordinator.recheck?.(lease);
+        if (check && check.ok === false) throw new ResourceWaitError(check.reason || "Resource evidence changed before local model load.");
+        if (signal?.aborted || stopped) throw cancelled();
+        const config = await engine.connect(plan);
+        if (signal?.aborted || stopped) throw cancelled();
+        lease.commit?.();
+        // Persist leaving the resumable wait before any inference can start.
+        await options.onReady?.({ config, plan, resourceFallback });
+        activeChange(1);
+        state({ status: "ready", kind, model: config?.model || plan.modelId, at: now() });
+        let released = false;
+        return { config, plan, resourceFallback, release: () => { if (released) return; released = true; lease.release?.(); releaseEngine(true); } };
       } catch (error) {
         releaseEngine?.();
         lease?.release?.();
         if (kind === "foreground" && isResourceError(error) && useResourceFallback(error)) continue;
-        if (kind === "background" && isResourceError(error)) { await options.onWait?.({ kind, reason: String(error.message).slice(0, 200) }); await waitRetry(signal); continue; }
+        if (kind === "background" && isResourceError(error)) {
+          const reason = String(error.message).slice(0, 200);
+          if (!waitObserved) onWait({ kind, reason });
+          state({ status: "waiting", kind, reason, at: now() });
+          if (options.deferIfWaiting) throw error;
+          await waitRetry(signal);
+          continue;
+        }
         throw error;
       }
     }

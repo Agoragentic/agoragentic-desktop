@@ -1,4 +1,5 @@
 "use strict";
+const { readSmokeWorkspace } = require("./smoke-workspace-storage.cjs");
 // Native Electron test of the real Wallet UI/modules with synthetic wallet and RPC only.
 const fs=require("node:fs"),path=require("node:path"),assert=require("node:assert/strict");
 const root=path.resolve(__dirname,"..");
@@ -66,7 +67,7 @@ if(process.versions.electron){
     app=activeApp=await launch();page=await app.firstWindow();page.setDefaultTimeout(12000);page.on("pageerror",e=>errors.push(e.message));
     await page.getByRole("heading",{name:"1. Add funds to your wallet"}).waitFor();
     assert.equal(await page.getByLabel("Prime monthly USDC budget",{exact:true}).inputValue(),"1");
-    const state=JSON.parse(fs.readFileSync(path.join(out,"workspace/workspace.json")));
+    const state=readSmokeWorkspace(path.join(out,"workspace"));
     assert.equal(state.personalAgents.agents[0].tools.length,0);
     assert.match(state.conversations[0].messages[0].content,/No payment was made/);
     assert.ok(!fs.readFileSync(path.join(out,"workspace/walletconnect.json"),"utf8").includes("synthetic-not-a-real-secret"));

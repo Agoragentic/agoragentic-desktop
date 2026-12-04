@@ -72,6 +72,25 @@ test("repository watch commands are local even with a hosted chat model selected
   assert.equal((await chat("send",{id:"private",text:"what’s blocked?"})).messages.at(-1).kind,"github-blocker-brief");
 });
 
+test("chat cancellation reaches the repository producer and suppresses a late read",async()=>{
+  const h=harness();await h.setup();h.deps.updateState(s=>s.settings={provider:"starter"});
+  const before=h.row().messages;
+  let release,observedSignal;
+  h.wait=new Promise(resolve=>release=resolve);
+  const inspect=h.deps.source.inspect;
+  h.deps.source.inspect=options=>{observedSignal=options.signal;return inspect(options);};
+  const chat=createChat({...h.deps,handleRepoMessage:h.app.handleMessage});
+  const pending=chat("send",{id:"private",text:"check again"});
+  while(h.reads<2)await new Promise(resolve=>setImmediate(resolve));
+  assert.equal((await chat("cancel",{id:"private"})).cancelled,true);
+  assert.equal(observedSignal.aborted,true);
+  release();await assert.rejects(pending,{name:"AbortError"});
+  assert.deepEqual(h.row().messages,before);
+  h.wait=null;
+  await chat("send",{id:"private",text:"check again"});
+  assert.ok(Number.isFinite(Date.parse(h.row().messages.at(-2).created)));
+});
+
 
 test("account switch in a pending watch cannot add new repository evidence",async()=>{
   const h=harness();await h.setup();await h.app.handleMessage("private","watch this");h.setBlocked(true);

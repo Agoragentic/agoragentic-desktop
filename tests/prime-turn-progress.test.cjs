@@ -92,6 +92,39 @@ test("known write failure remains unknown and is never marked retryable", async 
   await assert.rejects(turn({ ...base, assistantTools: { catalog: () => [], execute: async () => ({}) }, agentTools: { builtin: [], extra: [{ wire: "custom_write", execute: async () => { throw Object.assign(Error("token=secret"), { category: "network", retryable: true }); } }] } }), /unknown/);
 });
 
+test("actual Prime adapter preserves external approval as awaiting approval and gives unknown/error precedence", async () => {
+  for (const value of [
+    { status: "approval_required", message: "Approve at the destination." },
+    { effectStatus: "awaiting-external-approval", message: "The destination is waiting." },
+  ]) {
+    const turn = createPrimeTurn(".", { spawn: runner([
+      { ...call("external-approval", "custom_buy") },
+      { kind: "assistant", text: "The purchase is waiting for external approval." },
+    ]) });
+    const result = await turn({ ...base, assistantTools: { catalog: () => [] }, agentTools: { builtin: [], extra: [{
+      wire: "custom_buy", execute: async () => value,
+    }] } });
+    assert.equal(result.receipts[0].status, "awaiting-approval");
+    assert.equal(result.receipts[0].category, "approval");
+    assert.match(result.receipts[0].reason, /destination/);
+  }
+  const unknownTurn = createPrimeTurn(".", { spawn: runner([
+    { ...call("external-unknown", "custom_buy") },
+    { kind: "assistant", text: "The purchase outcome is not confirmed." },
+  ]) });
+  await assert.rejects(unknownTurn({ ...base, assistantTools: { catalog: () => [] }, agentTools: { builtin: [], extra: [{
+    wire: "custom_buy", execute: async () => ({ status: "approval_required", effectStatus: "unknown" }),
+  }] } }), /unknown/);
+  const failedTurn = createPrimeTurn(".", { spawn: runner([
+    { ...call("external-failed", "custom_buy") },
+    { kind: "assistant", text: "The purchase was rejected." },
+  ]) });
+  const failedResult = await failedTurn({ ...base, assistantTools: { catalog: () => [] }, agentTools: { builtin: [], extra: [{
+    wire: "custom_buy", execute: async () => ({ status: "approval_required", effectStatus: "failed", error: "provider rejected" }),
+  }] } });
+  assert.equal(failedResult.receipts[0].status, "failed");
+});
+
 test("actual adapter binds read recovery to completed evidence and stops a second loop",async()=>{
   const packets=[];let reads=0;
   const turn=createPrimeTurn(".",{spawn:runner([call("a"),call("b"),call("c"),call("d"),call("e"),call("not-executed")],packets)});

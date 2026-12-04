@@ -54,8 +54,9 @@ test("manifest changes for lock, vendor, and catalog mutations", () => {
     fs.writeFileSync(path.join(temp, "src", "component-manifest.json"), manifestText.replace(/\r\n?/g, "\n").replace(/\n/g, "\r\n"));
     assert.equal(verify(temp), true, "CRLF manifest should verify after LF normalization");
     const lockPath = path.join(temp, "package-lock.json");
-    const lockText = fs.readFileSync(lockPath, "utf8");
-    fs.writeFileSync(lockPath, lockText.replace('"version": "0.19.10"', '"version": "0.19.11"'));
+    const mismatchedLock = JSON.parse(fs.readFileSync(lockPath, "utf8"));
+    mismatchedLock.version += "-identity-mismatch";
+    fs.writeFileSync(lockPath, JSON.stringify(mismatchedLock));
     assert.throws(() => verify(temp), /identity mismatch/);
     fs.copyFileSync(path.join(__dirname, "..", "package-lock.json"), lockPath);
     const link = path.join(temp, "src", "risk-fork", "unsupported-link");

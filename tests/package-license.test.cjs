@@ -78,5 +78,17 @@ for (const mac of [false, true]) {
     write(input,"node_modules/@fixture/example/package.json",JSON.stringify({name:"@fixture/example",version:"2.0.0"}));
     await pack();
     assert.throws(()=>verifyPackage(app,source),/Packaged dependency differs/,"valid ASAR with incompatible runtime package must fail");
+    write(input,"node_modules/@fixture/example/package.json",JSON.stringify({name:"@fixture/example",version:"1.0.0",dependencies:{"zod-to-json-schema":"1.0.0"},optionalDependencies:{"other-platform-native":"1.0.0"}}));
+    await pack();
+    assert.throws(()=>verifyPackage(app,source),/Missing packaged dependency zod-to-json-schema/,"a valid ASAR with a missing transitive dependency must fail before launch");
+    write(input,"node_modules/zod-to-json-schema/package.json",JSON.stringify({name:"zod-to-json-schema",version:"1.0.0",peerDependencies:{zod:"1.0.0"}}));
+    await pack();
+    assert.throws(()=>verifyPackage(app,source),/Missing packaged dependency zod required/,"a required peer must resolve within the archive");
+    write(input,"node_modules/zod-to-json-schema/node_modules/zod/package.json",JSON.stringify({name:"zod",version:"1.0.0",dependencies:{"@fixture/example":"1.0.0"},peerDependencies:{"optional-peer":"1.0.0"},peerDependenciesMeta:{"optional-peer":{optional:true}}}));
+    await pack();
+    assert.equal(verifyPackage(app,source).dependencyPackages,3,"nested, hoisted and cyclic resolution works; missing optional dependencies are permitted");
+    write(input,"package.json",JSON.stringify({name:"fixture",version:"0.0.0"}));
+    await pack();
+    assert.throws(()=>verifyPackage(app,source),/dependency declarations differ/,"pruned root metadata cannot bypass the dependency walk");
   });
 }

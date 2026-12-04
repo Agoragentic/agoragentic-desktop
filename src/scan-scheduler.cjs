@@ -276,6 +276,6 @@ function createScanScheduler({ getState, updateState, search, open, canRead = ()
     }
     throw Error("Unknown scan scheduler action.");
   }
-  return { rpc, tick, handleMessage, snapshot, close: () => { closed = true; for (const token of active.values()) token.cancelled = true; } };
+  return { rpc, tick, handleMessage, snapshot, runtime:()=>({lastTickAt,status:closed?"stopped":!lastTickAt||now()-Date.parse(lastTickAt)>90000?"stale":"running"}), close: () => { closed = true; for (const token of active.values()) token.cancelled = true; } };
 }
 module.exports = { createScanScheduler, scanIntent, normalizeSources, MIN_INTERVAL, MAX_INTERVAL };

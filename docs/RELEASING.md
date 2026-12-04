@@ -4,7 +4,7 @@ Agoragentic Desktop is built from [the public Desktop repository](https://github
 
 ## Build and test
 
-Use Node.js 22 or later, npm and Rust. Run `npm ci` and `node --test tests/*.test.cjs`. On Windows run `npm run package:win`. On an Apple Silicon Mac run `bash scripts/package-mac.sh arm64`. Each packaging command verifies the archive against the source and launches the app with a disposable profile. The Mac build also mounts the DMG and launches its app. Detailed Mac requirements are in [MAC.md](MAC.md).
+Use Node.js 24 or later, npm and Rust. Run `npm ci` and `node --test tests/*.test.cjs`. On Windows run `npm run package:win`. On an Apple Silicon Mac run `bash scripts/package-mac.sh arm64`. Each packaging command verifies the archive against the source and launches the app with disposable profiles for chat, cancellation, storage, backup and isolated recovery checks. The Mac build also mounts the DMG and launches its app. Detailed Mac requirements are in [MAC.md](MAC.md).
 
 Push a feature branch matching `codex/desktop-distribution-*`, push to `main`, or dispatch **Desktop release** to run both native builds. A branch build saves the verified files as workflow artifacts. It does not publish them to the update feed.
 

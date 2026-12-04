@@ -35,7 +35,7 @@ const { openStore } = require("./store.cjs");
 const { createEngine } = require("./engine.cjs");
 const { createResourceManager } = require("./resource-manager.cjs");
 const { createResourceTelemetry } = require("./resource-telemetry.cjs");
-const { createChat, normalizeEndpoint, query, localPresentation } = require("./chat.cjs");
+const { createChat, normalizeEndpoint, normalizeRuntimeEndpoint, query, localPresentation } = require("./chat.cjs");
 const { voiceConversationContext } = require("./voice-context.cjs");
 const { createMarket } = require("./market.cjs");
 const { createProjects } = require("./projects.cjs");
@@ -68,9 +68,10 @@ const dataDefault = platform.dataDirectory({
   appData: app.getPath("appData"),
   username: os.userInfo().username,
 });
-const directory = path.resolve(
+const profileRoot = path.resolve(
   process.env.AGORAGENTIC_DESKTOP_DATA || dataDefault,
 );
+let directory = profileRoot;
 const modelDirectory = app.isPackaged
   ? path.join(process.resourcesPath, "starter")
   : path.join(root, "vendor", "starter");
@@ -79,13 +80,13 @@ const entry = origin + "/index.html";
 app.setName("Agoragentic Desktop");
 if (platform.isWindows()) app.setAppUserModelId("com.agoragentic.desktop");
 try {
-  fs.mkdirSync(directory, { recursive: true });
+  fs.mkdirSync(directory, { recursive: true, mode: 0o700 });
   app.setPath("userData", directory);
   app.setPath("crashDumps", path.join(directory, "crashes"));
-} catch {
+} catch (error) {
   dialog.showErrorBox(
     "Agoragentic Desktop",
-    "Extract the app to a writable folder so it can save your workspace alongside the executable.",
+    "Could not prepare the workspace folder. " + error.message,
   );
   app.exit(1);
 }
@@ -131,6 +132,18 @@ function show() {
 }
 if (!app.requestSingleInstanceLock()) app.quit();
 else {
+  // Keep the single-instance lock rooted in the original profile across recovery.
+  // Resolve only after taking that lock, and select Chromium storage before ready.
+  try {
+    directory = require("./workspace-recovery.cjs").resolveProfile(profileRoot);
+    fs.mkdirSync(directory,{recursive:true,mode:0o700});
+    app.setPath("userData",directory);
+    app.setPath("sessionData",directory);
+    app.setPath("crashDumps",path.join(directory,"crashes"));
+  } catch(error) {
+    dialog.showErrorBox("Agoragentic Desktop","Could not select the workspace. Original files are preserved. " + error.message);
+    app.exit(1);
+  }
   app.on("second-instance", show);
   app
     .whenReady()
@@ -171,7 +184,22 @@ app.on("activate", () => show());
 async function start() {
   // Each feature registers its own clean-up on quit; there are more than Node's default warning limit of 10.
   app.setMaxListeners(64);
-  const store = openStore(directory);
+  const store = await require("./workspace-recovery.cjs").openRecoverableStore(directory,{dialog,restart(){app.relaunch();app.quit();}});
+  if(!store)return;
+  const workspaceBackups = require("./workspace-backups.cjs").createWorkspaceBackups({store,directory});
+  await workspaceBackups.checkpoint().catch(error => console.error("Workspace backup:",error.message));
+  const backupTimer=setInterval(()=>void workspaceBackups.checkpoint().catch(error=>console.error("Workspace backup:",error.message)),15*60*1000);backupTimer.unref();
+  app.once("before-quit",()=>{clearInterval(backupTimer);workspaceBackups.close();});
+  let stateNotice;
+  store.subscribe(() => {
+    if (stateNotice) return;
+    stateNotice = setTimeout(() => {
+      stateNotice = null;
+      if (mainWindow && !mainWindow.isDestroyed()) mainWindow.webContents.send("desk:state-updated");
+    }, 100);
+    stateNotice.unref();
+  });
+  app.once("will-quit", () => { clearTimeout(stateNotice); store.close(); });
   const desktopLog = require("./desktop-log.cjs").createDesktopLog(directory);
   app.setAppLogsPath(desktopLog.folder);
   desktopLog.write("started");
@@ -510,9 +538,9 @@ async function start() {
   async function runnerFor(signal, model, admissionKind = "foreground", options = {}) {
     if (!model) return getLocalRunner(signal, true, null, admissionKind, options);
     if (model.provider === "subscription") return { model: model.model, runtime: model.runtime === "claude" ? "Claude Code" : "Codex",
-      complete: async (messages) => (await subscriptions.complete({ runtime: model.runtime, model: model.model, effort: model.effort, messages })).text };
+      complete: async (messages, completionSignal = signal) => (await subscriptions.complete({ runtime: model.runtime, model: model.model, effort: model.effort, messages, signal: completionSignal })).text };
     if (Object.hasOwn(PROVIDERS, model.provider)) return { model: model.model, runtime: PROVIDERS[model.provider].label,
-      complete: async (messages) => providers.complete({ provider: model.provider, model: model.model, messages }) };
+      complete: async (messages, completionSignal = signal) => providers.complete({ provider: model.provider, model: model.model, messages, signal: completionSignal }) };
     return getLocalRunner(signal, true, model.provider === "server" ? model : model.provider === "starter" ? { provider: "starter" } : { provider: "library", model: model.model }, admissionKind, options);
   }
   // Models for each kind of work, as in Nod: schedules, background upkeep, subagents and self-started work can each
@@ -558,7 +586,7 @@ async function start() {
     const backup = store.getState().workModels?.backup;
     if (!backup) return runner;
     return { ...runner, async complete(messages, signal) {
-      try { return await runner.complete(messages, signal); }
+      try { signal?.throwIfAborted(); return await runner.complete(messages, signal); }
       catch (e) {
         if (signal?.aborted) throw e;
         const b = await runnerFor(signal, backup, admissionKind);
@@ -684,11 +712,13 @@ async function start() {
     estimateCost:()=>{const ev=(store.getState().usage?.events||[]).filter((e)=>e.type==="model"&&e.source==="chat").slice(-20);return ev.length?ev.reduce((t,e)=>t+(e.cost||0),0)/ev.length:0;}});
   {
     const t=setInterval(()=>void schedules.tick().catch(()=>{}),60000);t.unref();
-    app.once("before-quit",()=>clearInterval(t));
+    app.once("before-quit",()=>{clearInterval(t);schedules.close?.();});
   }
   async function chatWithSchedules(action,input={}){
-    if(action!=="send"||input.scheduled||input.replaceLast)return chat(action,input);
+    if (["scheduled", "scheduleRunId", "scheduleSlot"].some(key => Object.hasOwn(input,key))) throw Error("Schedule identities are assigned by Desktop.");
+    if(action!=="send"||input.replaceLast)return chat(action,input);
     const c=store.getState().conversations?.find((x)=>x.id===input.id);
+    if(c?.restoredFrom)throw Error("Restored history is read-only. Start a new chat to request new work.");
     const plain=c&&!c.roomId&&!c.agentInbox&&!c.githubRepo&&!input.sourceRef&&!(input.attachmentIds||[]).length;
     // Scanning setup and status are host-owned. A plain model reply cannot start a monitor.
     if(plain&&typeof input.text==="string"){
@@ -709,11 +739,13 @@ async function start() {
   }
   const guides=require("./skill-library.cjs").createSkillLibrary({...store,runner:()=>runnerForKind("background")});
   const chat = createChat({
+    onText: event => { if (mainWindow && !mainWindow.isDestroyed()) mainWindow.webContents.send("desk:chat-text", event); },
     beginLocal: beginManagedLocal,
     acquireResourceLease,
     onActivity:notifyConversation,
+    cancelScheduledWait:id=>schedules.cancelWaiting(id),
     lanes, workRouting, subscriptions, usage, ownerMemory, guides,
-    backupRunner:async()=>{const b=store.getState().workModels?.backup;return b && ["starter","library"].includes(b.provider)?runnerFor(null,b):null;},
+    backupRunner:async(signal)=>{signal?.throwIfAborted();const b=store.getState().workModels?.backup;return b && ["starter","library"].includes(b.provider)?runnerFor(signal,b):null;},
     agentModel:(conversation)=>personalAgents?.modelFor(conversation)||null,
     desktopInference, inferenceIdentity, inferenceLabel,
     roomSend:async (conversationId,message,options={})=>{
@@ -727,10 +759,10 @@ async function start() {
     },
     startChatGoal:goal=>startGoal(goal),
     getProfile:()=>userProfile("context"),
-    handleRepoMessage:async(id,message)=>(await githubRepo.handleMessage(id,message)) || workSources.handleMessage(id,message),
+    handleRepoMessage:async(id,message,options)=>(await githubRepo.handleMessage(id,message,options)) || workSources.handleMessage(id,message,options),
     routeTools:(text, options)=> options.explicitOnly
-      ? assistantTools.route(text,{signal:AbortSignal.timeout(150000)})
-      : require("./workspace-routing.cjs").routeWorkspaceRequest(text,assistantTools,()=>getLocalRunner(undefined,true)),
+      ? assistantTools.route(text,{signal:options.signal ? AbortSignal.any([options.signal,AbortSignal.timeout(150000)]) : AbortSignal.timeout(150000)})
+      : require("./workspace-routing.cjs").routeWorkspaceRequest(text,assistantTools,()=>getLocalRunner(options.signal,true),options.signal),
     primeTurn:config=>runPrimeTurn({...config,assistantTools:config.allowTools?assistantTools:null}),
     agentContext:(conversation,opts)=>personalAgents?.context(conversation,opts)||null,
     agentCommand:(conversation,text)=>personalAgents?.command(conversation,text)||null,
@@ -797,7 +829,7 @@ async function start() {
       if (!["starter", "server", "library"].includes(input.provider))
         throw new Error("Choose a local model to verify.");
       const session = input.provider === "server"
-        ? { config: { endpoint: normalizeEndpoint(input.endpoint), model: String(input.model || "").trim() }, release() {} }
+        ? { config: { endpoint: normalizeRuntimeEndpoint(input.endpoint, store.getState().agentRuntime || "prime"), model: String(input.model || "").trim() }, release() {} }
         : await beginManagedLocal(
             input.provider === "library" ? { provider: "library", model: input.id, resourceFallback: false } : { provider: "starter", resourceFallback: false },
             { kind: "foreground" },
@@ -967,7 +999,7 @@ async function start() {
       const key=store.getState().connectorKeys?.[provider];
       return key?safeStorage.decryptString(Buffer.from(key,"base64")):null;
     }});
-  const workSources=require("./conversation-work-sources.cjs").createConversationWorkSources({...store,adapters:workAdapters,refreshRepo:id=>githubRepo.refreshForSources(id),
+  const workSources=require("./conversation-work-sources.cjs").createConversationWorkSources({...store,adapters:workAdapters,refreshRepo:(id,options)=>githubRepo.refreshForSources(id,options),
     complete:async(messages,signal)=>(await getLocalRunner(signal,true)).complete(messages,signal),
     openExternal:url=>shell.openExternal(url),onUpdate:notifyConversation});
   app.once("before-quit",()=>workSources.close());
@@ -1116,7 +1148,7 @@ async function start() {
   });
   // Proactive updates: triage new mail and calendar changes from connected apps with the local model.
   const proactive=require("./proactive.cjs").createProactive({...store,
-    runner:()=>runnerForKind("background"),
+    runner:require("./profile-local.cjs").createEmbeddedBackgroundRunner({store,localRunner:getLocalRunner}),
     readApps:async()=>{
       const providers=(await managed.snapshot()).providers.filter(x=>["gmail","outlook","googlecalendar","slack"].includes(x.id)&&x.connected&&x.canRead!==false);
       const records=[];
@@ -1228,7 +1260,7 @@ async function start() {
   });
   const trust=require("./trust-check.cjs").createTrustCheck({...store,checker:trustChecker});
   let agentBrowser=null;
-  const mcpConnectors=require("./mcp-connectors.cjs").createMcpConnectors({...store,encrypt,decrypt,builtins:{"builtin:browser":(tool,args)=>agentBrowser.runApproved(tool,args),"builtin:market":(tool,args)=>agentCommerce.runApproved(tool,args),"builtin:x402":(tool,args,who)=>x402.runApproved(tool,args,who)},onLog:(e)=>usage.action({app:e.server,tool:e.tool,agentName:e.agentName,result:e.result,detail:e.trust||e.error||""}),trustCheck:(p)=>trust.enabled()?trust.check(p):null});
+  const mcpConnectors=require("./mcp-connectors.cjs").createMcpConnectors({...store,encrypt,decrypt,builtins:{"builtin:browser":(tool,args,who)=>agentBrowser.runApproved(tool,args,who),"builtin:market":(tool,args,who)=>agentCommerce.runApproved(tool,args,who),"builtin:x402":(tool,args,who)=>x402.runApproved(tool,args,who)},onLog:(e)=>usage.action({app:e.server,tool:e.tool,agentName:e.agentName,result:e.result,detail:e.trust||e.error||""}),trustCheck:(p)=>trust.enabled()?trust.check(p):null});
   app.once("before-quit",()=>mcpConnectors.close());
   // The agent's own browser (Nod's "own computer"): a separate Chromium profile; changing steps go through the trust check.
   const vault=require("./vault.cjs").createVault({...store,encrypt,decrypt});
@@ -1254,6 +1286,9 @@ async function start() {
   void telegram.start();
   app.once("before-quit",()=>telegram.stop());
   agentBrowser=require("./agent-browser.cjs").createAgentBrowser({BrowserWindow,session,vault,
+    heldApproval:request=>mcpConnectors.heldApproval(request),
+    runAuthorized:(request,worker)=>mcpConnectors.runAuthorized(request,worker),
+    allowed:agentId=>Boolean(store.readState(s=>s.personalAgents?.agents?.find(a=>a.id===agentId)?.tools?.includes("browser.use"))),
     trustCheck:(p)=>trust.enabled()?trust.check(p):Promise.resolve(null),
     queueApproval:(p)=>mcpConnectors.queue(p),withdrawApproval:(id)=>mcpConnectors.withdraw(id),
     record:(e)=>usage.action(e),
@@ -1262,7 +1297,8 @@ async function start() {
   // ECF context packs for your projects (agoragentic-ecf-core), compiled into Desktop's data folder.
   const projectContext=require("./project-context.cjs").createProjectContext({...store,dataDir:directory});
   // Agentic commerce: agents find and buy on the Agoragentic marketplace within your budget (agent-commerce.cjs).
-  const agentCommerce=require("./agent-commerce.cjs").createAgentCommerce({...store,market:(a,p)=>market(a,p),
+  const agentCommerce=require("./agent-commerce.cjs").createAgentCommerce({...store,market:(a,p,options)=>market(a,p,options),
+    runAuthorized:(request,worker)=>mcpConnectors.runAuthorized(request,worker),
     trustCheck:(p)=>trust.enabled()?trust.check(p):Promise.resolve(null),queueApproval:(p)=>mcpConnectors.queue(p),usage,
     allowed:(agentId)=>Boolean(store.getState().personalAgents?.agents?.find((a)=>a.id===agentId)?.tools?.includes("market.use"))});
   // Agent OS: preview and request hosted deployments of a checked project, with your own marketplace key.
@@ -1315,7 +1351,7 @@ async function start() {
       ]).join("\n");
     },
     mcpTools:(ids,who)=>mcpConnectors.toolsFor(ids).map(t=>({wire:t.wire,label:t.serverName+" · "+t.tool,description:t.description,parameters:t.parameters,
-      execute:(args)=>mcpConnectors.call({serverId:t.serverId,tool:t.tool,args,...who})})),
+      execute:(args,signal)=>mcpConnectors.call({serverId:t.serverId,tool:t.tool,args,...who,signal})})),
   });
   const agentsTimer=setInterval(()=>void personalAgents.tick().catch(()=>{}),5*60*1000);
   agentsTimer.unref();
@@ -1323,7 +1359,7 @@ async function start() {
   const memoryAgentTimer=setInterval(()=>{if(store.getState().memoryAgent?.enabled)void agentMemory.memoryRpc("refreshGithub").catch(()=>{});},15*60*1000);
   memoryAgentTimer.unref();
   app.once("before-quit",()=>clearInterval(memoryAgentTimer));
-  const userProfile=require("./user-profile.cjs").createUserProfile({...store,runner:()=>runnerForKind("background"), readEvidence:(source,signal)=>managed.profileEvidence(source,signal)});
+  const userProfile=require("./profile-local.cjs").createLocalProfile({store,localRunner:getLocalRunner, readEvidence:(source,signal)=>managed.profileEvidence(source,signal)});
   // A file for your profile (a CV, bio or work sample), chosen by you.
   async function pickProfileFile(extra={}){
     const picked=await dialog.showOpenDialog(mainWindow,{title:"Add a file to your profile",properties:["openFile"],filters:[{name:"Documents",extensions:["pdf","docx","txt","md"]}]});
@@ -1335,7 +1371,7 @@ async function start() {
   }
   const runtimes = require("./desktop-runtimes.cjs").createDesktopRuntimes({
     resources:modelDirectory, nativeResources, appVersion:app.getVersion(), getState:store.getState,
-    setRuntime: mode=>store.updateState(state=>{state.agentRuntime=mode;}),
+    setRuntime: mode=>store.updateState(state=>{if(state.settings?.provider==="server")normalizeRuntimeEndpoint(state.settings.endpoint,mode);state.agentRuntime=mode;}),
     selectServer: async ({endpoint,model})=>{
       settings("save",{provider:"server",endpoint,model});
       if(!store.getState().setupComplete)await setup("skip",{});
@@ -1637,7 +1673,7 @@ async function start() {
     }
     if (action === "chatModel") {
       const resolved = await resolveModelChoice(input);
-      store.updateState((st) => { st.settings = { endpoint: st.settings.endpoint, ...resolved }; });
+      require("./model-settings.cjs").saveModelSettings(store, resolved);
       return publicSettings();
     }
     throw new Error("Unknown model action.");
@@ -1649,6 +1685,16 @@ async function start() {
   });
   app.once("before-quit", () => { void openset.stop().catch(() => {}); });
   function settings(action, input) {
+    if (action === "backupStatus") return workspaceBackups.status();
+    if (action === "exportBackup") return (async()=>{
+      const chosen=await dialog.showSaveDialog(mainWindow,{title:"Save encrypted workspace backup",defaultPath:"Agoragentic-backup.agbackup",filters:[{name:"Encrypted Desktop backup",extensions:["agbackup"]}]});
+      return chosen.canceled?{saved:false}:workspaceBackups.exportTo(chosen.filePath,input?.passphrase);
+    })();
+    if (action === "previewBackup") return (async()=>{
+      const chosen=await dialog.showOpenDialog(mainWindow,{title:"Preview encrypted workspace backup",properties:["openFile"],filters:[{name:"Encrypted Desktop backup",extensions:["agbackup"]}]});
+      return chosen.canceled?null:workspaceBackups.preview(chosen.filePaths[0],input?.passphrase);
+    })();
+    if (action === "restoreBackupHistory") return workspaceBackups.restore(input?.token);
     if (action === "get") return publicSettings();
     if (action === "usageReporting") return usageReporting.snapshot();
     if (action === "setUsageReporting") {
@@ -1779,7 +1825,7 @@ async function start() {
       )
     )
       throw new Error("Invalid settings.");
-    const endpoint = normalizeEndpoint(input.endpoint);
+    const endpoint = input.provider === "server" ? normalizeRuntimeEndpoint(input.endpoint, store.getState().agentRuntime || "prime") : normalizeEndpoint(input.endpoint);
     let newSecret;
     if (input.token !== undefined) {
       if (
@@ -1804,10 +1850,7 @@ async function start() {
       throw new Error("Save an API key before selecting this provider.");
     if (input.provider !== "starter" && !model)
       throw new Error("Select a model or enter its server identifier.");
-    store.updateState((state) => {
-      state.settings = { provider: input.provider, endpoint, model };
-      if (newSecret !== undefined) state.marketCredential = newSecret;
-    });
+    require("./model-settings.cjs").saveModelSettings(store, { provider: input.provider, endpoint, model }, newSecret);
     if (newSecret !== undefined) market = createMarket({ getToken });
     return publicSettings();
   }
@@ -1843,6 +1886,8 @@ async function start() {
     }
     return { ...result, agentId: agent.id, conversationId };
   }
+  const workOverview=require("./work-overview.cjs").createWorkOverview({readState:store.readState,scanRuntime:scans.runtime});
+  const workInbox=require("./work-inbox.cjs").createWorkInbox(store);
   for (const [group, handler] of Object.entries({
     chat: chatWithSchedules,
     githubRepo:githubRepo.rpc,
@@ -1852,7 +1897,7 @@ async function start() {
       if(action==="approve")setImmediate(wakeLearning);
       return result;
     },
-    workInbox:require("./work-inbox.cjs").createWorkInbox(store),
+    workInbox:(action,p)=>action==="overview"?workOverview():workInbox(action,p),
     primeGoals:(action,p)=>{
       if(action==="routine"){
         if(!["snapshot","schedule","turnOff"].includes(p.action))throw Error("Unknown goal routine action.");

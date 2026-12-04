@@ -95,7 +95,7 @@ test("Prime failure persists terminal progress and does not invoke backup", asyn
   assert.equal(row.inFlight, undefined);
 });
 
-test("successful Prime reply clears inFlight in its atomic commit before final cleanup", async t => {
+test("successful Prime reply clears inFlight in its atomic commit without a redundant write", async t => {
   const dir=fs.mkdtempSync(path.join(os.tmpdir(),"agora-prime-commit-crash-"));
   t.after(()=>fs.rmSync(dir,{recursive:true,force:true,maxRetries:8,retryDelay:100}));
   const store=openStore(dir);let committed=false;
@@ -107,7 +107,8 @@ test("successful Prime reply clears inFlight in its atomic commit before final c
   },engine:{connect:async()=>({endpoint:"http://127.0.0.1:1234/v1",model:"fixture"})},
   primeTurn:async()=>({text:"Done",tools:["read"],receipts:[{name:"read",status:"completed"}],progress:{status:"completed",receipts:[]}})});
   const {id}=await chat("new");
-  await assert.rejects(chat("send",{id,text:"Read"}),/synthetic process exit/);
+  const result=await chat("send",{id,text:"Read"});
+  assert.equal(result.messages.at(-1).content,"Done");
   assert.equal(openStore(dir).getState().conversations[0].inFlight,undefined);
   createChat({...openStore(dir)});
   const row=openStore(dir).getState().conversations[0];

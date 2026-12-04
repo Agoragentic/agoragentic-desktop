@@ -155,26 +155,46 @@ export async function mountCustomConnectors(root, app) {
 
 // Approval cards for Ask-first tool calls an agent made in this conversation.
 export async function appendMcpApprovals(container, app, conversationId, onDone) {
-  const { pending } = await app.mcpConnectors("snapshot", { conversationId });
-  for (const p of pending) {
+  const { pending, receipts = [] } = await app.mcpConnectors("snapshot", { conversationId });
+  for (const p of [...receipts.filter(r => ["running", "unknown", "awaiting-external-approval"].includes(r.status)), ...pending]) {
+    const isWallet = p.serverId === "builtin:x402";
+    const isPostRequest = isWallet && p.tool === "request";
+    const isPostCharge = isWallet && p.tool === "pay" && p.args?.method === "POST";
+    const isWaiting = p.status === "waiting";
     const card = el("div", "mcp-approval");
     card.dataset.pendingId = p.id;
     card.setAttribute("role", "group");
-    card.setAttribute("aria-label", "Approve " + p.tool);
-    card.append(el("strong", "", (p.agentName || "An agent") + (p.serverId === "builtin:x402" ? " wants to pay from your wallet" : p.serverId === "builtin:browser" ? " needs your OK in the Agent browser" : " wants to use " + p.serverName + " · " + p.tool)));
+    card.setAttribute("aria-label", (isWaiting ? "Approve " : "Receipt for ") + p.tool);
+    const title = !isWaiting ? p.serverName + " · " + p.tool + (p.status === "running" ? " is running"
+      : p.status === "awaiting-external-approval" ? " is waiting for approval at the destination" : " — outcome unknown")
+      : (p.agentName || "An agent") + (isPostRequest ? " wants to send a POST request"
+        : isWallet ? " wants to pay from your wallet" : p.serverId === "builtin:browser"
+          ? " needs your OK in the Agent browser" : " wants to use " + p.serverName + " · " + p.tool);
+    card.append(el("strong", "", title));
+    if (p.quoteId) card.append(el("p", "muted", "Marketplace quote " + p.quoteId));
     // A marketplace purchase reads as a sentence: what, from whom, for how much (who gets paid is fixed on approval).
     if (p.serverId === "builtin:market" && p.args?.provider_name) {
       const usd = (v) => "$" + Number(v || 0).toFixed(Number(v) < 1 ? 3 : 2);
       card.append(el("p", "mcp-buy", "Buy “" + p.args.task + "” from " + p.args.provider_name + (p.args.seller ? " (" + p.args.seller + ")" : "") + " for " + usd(p.args.price_usdc) + ", at most " + usd(p.args.max_cost_usd) + ". Only this provider can be paid."));
       const details = el("details", "mcp-args-details"); details.append(el("summary", "", "Inputs sent"), el("pre", "mcp-args", JSON.stringify(p.args.input || {}, null, 2)));
       card.append(details);
-    } else if (p.serverId === "builtin:x402" && p.args?.url) {
-      // A wallet payment reads as a sentence: how much, in what, to whom, for which address. Your wallet app asks again.
+    } else if (isWallet && p.args?.url) {
       let host = p.args.url; try { host = new URL(p.args.url).host; } catch {}
-      const amt = Number(p.args.amountUsd || 0), short = (a) => String(a || "").slice(0, 6) + "…" + String(a || "").slice(-4);
-      card.append(el("p", "mcp-buy", "Pay $" + (amt < 0.01 ? amt.toFixed(4) : amt.toFixed(2)) + " USDC on " + (p.args.networkName || "Base") + " to " + short(p.args.payTo) + " for " + host + ". Your wallet app asks you to sign after you approve here."));
-      card.append(el("p", "wallet-address", "From: " + (p.args.address || "Reconnect and request a new approval")), el("p", "wallet-address", "To: " + p.args.payTo));
-      const details = el("details", "mcp-args-details"); details.append(el("summary", "", "Request and network"), el("pre", "mcp-args", (p.args.method || "GET") + " " + p.args.url + "\nNetwork: " + p.args.network + (p.args.body ? "\nBody: " + p.args.body : "")));
+      if (isPostRequest && isWaiting) {
+        card.append(el("p", "mcp-buy", "This sends the request to " + host + " once. The service may change data. Any charge requires a separate approval."));
+      } else if (!isPostRequest) {
+        const amount = Number(p.args.amountUsd || 0).toLocaleString("en-US", { minimumFractionDigits: 2, maximumFractionDigits: 6 });
+        card.append(el("p", "mcp-buy", "Pay $" + amount + " USDC on " + (p.args.networkName || "Base") + " for " + host + "."));
+        if (isWaiting) card.append(el("p", "muted", isPostCharge
+          ? "Your wallet asks you to sign, then Desktop resends this POST with the payment."
+          : "Your wallet asks you to sign after you approve here."));
+        card.append(el("p", "wallet-address", "From: " + (p.args.address || "Reconnect and request a new approval")), el("p", "wallet-address", "To: " + p.args.payTo));
+      }
+      const details = el("details", "mcp-args-details");
+      details.open = isPostRequest;
+      details.append(el("summary", "", isPostRequest ? "Request details" : "Request and network"),
+        el("pre", "mcp-args", (p.args.method || "GET") + " " + p.args.url + (p.args.network ? "\nNetwork: " + p.args.network : "") +
+          (p.args.body != null ? "\nBody: " + p.args.body : "")));
       card.append(details);
     } else if (p.serverId === "builtin:browser" && p.args?.page) {
       // A browser step reads as what you'd see: the button, the site, and what the form will send.
@@ -202,7 +222,20 @@ export async function appendMcpApprovals(container, app, conversationId, onDone)
       try { await app.mcpConnectors(action, { pendingId: p.id, ...extra }); } catch (e) { app.notify?.(e.message); }
       onDone?.();
     };
-    actions.append(button("Approve once", decide("approve"), "btn primary"));
+    if (!isWaiting) {
+      if (p.status === "unknown" || p.status === "awaiting-external-approval") {
+        card.append(el("p", "muted", (p.error || "Desktop could not confirm the outcome.") +
+          " Check the destination before choosing an outcome. This records what you verified without retrying the action."));
+        actions.append(
+          button("Verified completed", decide("reconcile", { conversationId, outcome: "completed" }), "btn"),
+          button("Verified did not run", decide("reconcile", { conversationId, outcome: "not_performed" }), "btn ghost")
+        );
+        card.append(actions);
+      }
+      container.append(card);
+      continue;
+    }
+    actions.append(button(isPostRequest ? "Send POST once" : isPostCharge ? "Approve charge and resend" : "Approve once", decide("approve"), "btn primary"));
     if (!String(p.serverId).startsWith("builtin:")) {
       const always = button("Always allow " + p.tool, decide("approve", { always: true }), "btn ghost");
       always.title = "Runs this now, and from now on " + p.serverName + " · " + p.tool + " runs without asking, for every agent. Change it in Connections.";

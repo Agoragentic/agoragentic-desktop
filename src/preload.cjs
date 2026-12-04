@@ -80,6 +80,18 @@ api.onBrief = (listener) => {
   ipcRenderer.on("desk:brief-ready", receive);
   return () => ipcRenderer.removeListener("desk:brief-ready", receive);
 };
+api.onState = (listener) => {
+  const receive = () => listener();
+  ipcRenderer.on("desk:state-updated", receive);
+  return () => ipcRenderer.removeListener("desk:state-updated", receive);
+};
+api.onChatText = (listener) => {
+  const receive = (_event, value) => {
+    if (value && typeof value.conversationId === "string" && typeof value.turnId === "string" && Number.isSafeInteger(value.revision) && typeof value.textDelta === "string") listener(value);
+  };
+  ipcRenderer.on("desk:chat-text", receive);
+  return () => ipcRenderer.removeListener("desk:chat-text", receive);
+};
 api.onVoiceLive = (listener) => {
   const receive = (_event, ev) => { if (ev && typeof ev.type === "string") listener(ev); };
   ipcRenderer.on("desk:voice-live", receive);

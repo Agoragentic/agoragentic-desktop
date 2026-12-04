@@ -1,4 +1,6 @@
 import {projectNotePrompt,projectNoteCard,refreshProjectNotes} from "./project-note.js";
+import {createReplyStream} from "./reply-stream.js";
+import {mountWorkOverview} from "./work-overview.js";
 import {codeEditPrompt,codeEditCard,refreshCodeEdits} from "./code-edit.js";
 import {mountRoomActivity} from "./room-activity.js";
 import {createAttachmentComposer,appendAttachmentMaterials} from "./room-attachments.js";
@@ -58,7 +60,19 @@ import {mountRoomGoals} from "./room-goals.js";
 import {appendDelegatedStep,refreshDelegatedSteps} from "./delegated-step.js";
 import {appendIntelligentAnswer} from "./intelligent-answer.js";
 import {appendRoomPlan,refreshRoomPlans,mountPlanPrompt} from "./room-plan.js";
-const api = window.workspace;
+const replyStream = createReplyStream();
+const api = { ...window.workspace, chat: async(action,input) => {
+  if (action === "send") replyStream.begin(input.id);
+  if (action === "cancel") { replyStream.end(input.id); drawReplyStream(input.id); }
+  try { return await window.workspace.chat(action,input); }
+  finally { if (action === "send") { replyStream.end(input.id); drawReplyStream(input.id); } }
+} };
+function drawReplyStream(id) {
+  for (const node of document.querySelectorAll("[data-reply-stream]")) if (node.dataset.replyStream === id) {
+    node.textContent=replyStream.text(id); node.hidden=!node.textContent;
+  }
+}
+api.onChatText?.(event => { if (replyStream.accept(event)) drawReplyStream(event.conversationId); });
 const content = document.querySelector("#content");
 const history = document.querySelector("#history");
 let page,
@@ -75,6 +89,7 @@ const labels = {
   goals:"Prime goals",profile:"Wiki",agents:"Agents",meetings:"Meetings",runtimes:"Runtimes",rooms:"Rooms & library",assistant:"Assistant tools",
   autopilot: "Agent activity",
   chat: "Messages",
+  work: "Work",
   market: "Marketplace",
   projects: "Projects & agents",
   settings: "Settings",
@@ -229,6 +244,7 @@ function mountWorkingLine(article,id){
   const roll=el("span","working-roll"),time=el("span","working-time");
   const dots=el("span","working-dots");dots.append(el("i"),el("i"),el("i"));
   line.append(dots,roll,time);copy.replaceWith(line);
+  const partial=el("div","reply-stream");partial.dataset.replyStream=id;partial.setAttribute("aria-label","Reply in progress");partial.textContent=replyStream.text(id);partial.hidden=!partial.textContent;line.before(partial);
   const phase=(s)=>s<15?"Writing a reply":s<45?"Still working on it":"Taking a while. You can keep using the app";
   let shown="",first=true;
   let resourceWait = null, reading = false;
@@ -238,7 +254,7 @@ function mountWorkingLine(article,id){
     // The first update runs before the thread is on the page; later ones stop once the line is gone.
     if(!first&&(!line.isConnected||!sending.has(id))){clearInterval(timer);if(!sending.has(id))sendStartedAt.delete(id);return;}
     const secs=Math.floor((Date.now()-started)/1000);
-    if (!reading) { reading = true; void api.chat("get", {id}).then(c => { resourceWait = c?.inFlight?.resourceWait || null; }).catch(() => {}).finally(() => { reading = false; }); }
+    if (!reading) { reading = true; void api.chat("get", {id,tail:1}).then(c => { resourceWait = c?.inFlight?.resourceWait || null; }).catch(() => {}).finally(() => { reading = false; }); }
     const text=resourceWait ? "Waiting for memory · other apps have priority" : phase(secs);
     line.dataset.waiting = String(!!resourceWait);
     line.title = resourceWait?.reason || "";
@@ -277,6 +293,19 @@ function appendTeamPlan(host, team) {
 }
 // How many messages each chat showed last time, so only ones that arrive while you watch pop in (as in Linger).
 const seenCounts=new Map();
+const historyWindows=new Map();
+let stateRefreshTimer,workView;
+function refreshVisibleState(){
+  if(document.hidden || stateRefreshTimer)return;
+  stateRefreshTimer=setTimeout(()=>{
+    stateRefreshTimer=null;
+    void refreshHistory().catch(()=>{});
+    if(page==="chat" && refreshRepoThread)void refreshRepoThread().catch(e=>notify(e.message));
+    if(page==="work")void workView?.refresh();
+  },200);
+}
+api.onState?.(refreshVisibleState);
+document.addEventListener("visibilitychange",()=>{if(!document.hidden)refreshVisibleState();});
 const lastTurn=(thread)=>{const all=thread.querySelectorAll(":scope > article.turn");return all[all.length-1]||null;};
 function markEntering(article,role){if(!article)return;article.dataset.entering="true";if(role==="assistant")article.classList.add("is-sweeping");article.addEventListener("animationend",(e)=>{if(e.target===article&&e.animationName==="turn-pop")delete article.dataset.entering;});}
 // Generated looks of personal agents, so their replies show their own face.
@@ -350,6 +379,7 @@ async function navigate(name, integrationId) {
   currentDictation?.dispose();
   currentDictation = undefined;
   refreshRepoThread = null;
+  workView?.dispose(); workView = null;
   if (name === "chat") {
     if (activeId) localStorage.setItem("lastConversation", activeId);
     else localStorage.removeItem("lastConversation");
@@ -371,6 +401,7 @@ async function navigate(name, integrationId) {
   content.scrollTop = 0;
   refreshHistory().catch((e) => notify(e.message));
   try {
+    if(name==="work"){workView=mountWorkOverview(root,{app,openGoal:id=>{focusGoalId=id;return navigate("goals");}});return;}
     if (name==="goals"){const id=focusGoalId;focusGoalId=null;return await mountPrimeGoals(root,app,id);}
     if (name==="profile")return await mountProfile(root,app);
     if (name==="agents")return await mountAgents(root,app);
@@ -410,7 +441,7 @@ async function navigate(name, integrationId) {
     const settings = await api.settings("get");
     if (ticket !== current) return;
     if (name === "settings") { const section = settingsSection; settingsSection = null; return renderSettings(root, settings, "settings", { section }); }
-    const chat = activeId ? await api.chat("get", { id: activeId }) : null;
+    const chat = activeId ? await api.chat("get", { id: activeId, tail: historyWindows.get(activeId)||100 }) : null;
     if (ticket === current) renderChat(root, chat, settings);
   } catch (e) {
     if (ticket === current) root.append(el("p", "chat-error", e.message));
@@ -1109,11 +1140,20 @@ function renderChat(root, chat, settings) {
       }
     }
     const seenBefore=seenCounts.get(id);
-    for (const [i, m] of (chat?.messages || []).entries()) { appendMessage(m, i); if (seenBefore !== undefined && i >= seenBefore) markEntering(lastTurn(thread), m.role); }
+    if(chat?.messageOffset>0){
+      const earlier=button("Load earlier messages","btn history-earlier",async()=>{
+        const height=thread.scrollHeight,top=thread.scrollTop;
+        historyWindows.set(id,(historyWindows.get(id)||100)+100);
+        await navigate("chat");
+        const current=root.querySelector(".thread");if(current)current.scrollTop=top+current.scrollHeight-height;
+      });
+      thread.append(earlier);
+    }
+    for (const [i, m] of (chat?.messages || []).entries()) { const index=i+(chat?.messageOffset||0);appendMessage(m, index); if (seenBefore !== undefined && index >= seenBefore) markEntering(lastTurn(thread), m.role); }
     if(chat?.actionReceipts)appendDetachedReceipts(thread,chat);
     if (chat) {
       refreshRepoThread = async () => {
-        const updated = await api.chat("get",{id});
+        const updated = await api.chat("get",{id,tail:historyWindows.get(id)||100});
         if(!thread.isConnected || page !== "chat" || activeId !== id) return;
         const scanSnapshot = typeof api.scans === "function" ? await api.scans("list").catch(() => null) : null;
         drawActivity(updated.activityTrail, scanSnapshot?.heartbeats || []);
@@ -1129,7 +1169,7 @@ function renderChat(root, chat, settings) {
         for (const removed of renderedMessages.splice(0, delta.trim)) removed.node.remove();
         // Reuse retained cards so inline edits and open details survive a scan.
         // Reaction handlers share these objects and need their current indices.
-        renderedMessages.forEach((item, index) => { item.message._index = index; });
+        renderedMessages.forEach((item, index) => { item.message._index = index+(updated.messageOffset||0); });
         if (delta.trim) {
           thread.querySelectorAll(".thread-day").forEach(node => node.remove());
           lastDay = "";
@@ -1142,7 +1182,7 @@ function renderChat(root, chat, settings) {
           }
         }
         chat.messages = updated.messages;
-        for(const [i,m] of updated.messages.slice(delta.appendFrom).entries()) appendMessage(m, delta.appendFrom+i);
+        for(const [i,m] of updated.messages.slice(delta.appendFrom).entries()) appendMessage(m, (updated.messageOffset||0)+delta.appendFrom+i);
         for (const message of updated.messages) {
           if (!message.scanReceipt?.scanId) continue;
           const article = [...thread.querySelectorAll("[data-scan-id]")].find(node => node.dataset.scanId === message.scanReceipt.scanId && node.dataset.scanRunId === (message.scanReceipt.runId || ""));
@@ -1164,10 +1204,10 @@ function renderChat(root, chat, settings) {
     const livePoll = setInterval(() => {
       if (!thread.isConnected) return clearInterval(livePoll);
       const refresh = refreshRepoThread;
-      if (refresh) void refresh().catch(() => {});
-    }, 2000);
+      if (refresh && !document.hidden) void refresh().catch(() => {});
+    }, 30000);
     if (pending) {
-      const pendingIsNew = seenBefore !== undefined && seenBefore <= (chat?.messages?.length || 0);
+      const pendingIsNew = seenBefore !== undefined && seenBefore <= (chat?.totalMessages ?? chat?.messages?.length ?? 0);
       turn("user", pending);
       if (pendingIsNew) markEntering(lastTurn(thread), "user");
       // The agent's portrait talks (small speaking beats) while it writes the reply.
@@ -1175,7 +1215,7 @@ function renderChat(root, chat, settings) {
       if (pendingIsNew) markEntering(lastTurn(thread), "waiting");
       mountWorkingLine(lastTurn(thread), id);
     }
-    seenCounts.set(id, (chat?.messages?.length || 0) + (pending ? 1 : 0));
+    seenCounts.set(id, (chat?.totalMessages ?? chat?.messages?.length ?? 0) + (pending ? 1 : 0));
     if (!pending) void app.refreshModelState?.();
     // Reading a chat marks it read, including a reply that arrives while it's open.
     const newest = chat?.messages?.at(-1);
@@ -1238,6 +1278,7 @@ function renderChat(root, chat, settings) {
       syncJump();
     });
   }
+  if(chat?.restoredFrom){const note=el("section","panel stack");note.append(el("p","muted","Restored history · read-only. Previous instructions and approvals cannot authorize new actions."),button("Start a new chat","btn",()=>{activeId=null;return navigate("chat");}));inner.append(note);return;}
   const error = el("div", "chat-error");
   error.setAttribute("role", "alert");
   const compose = el("form", "compose conversation-composer");

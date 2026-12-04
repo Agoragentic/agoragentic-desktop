@@ -31,7 +31,7 @@ test("migrates legacy workspace once with byte-exact backup and stable profile i
   assert.equal(state.desktopProfile.backgroundOnClose,false);
   assert.equal(fs.readFileSync(path.join(dir,state.desktopProfile.backup),"utf8"),before);
   assert.deepEqual(openStore(dir).getState().desktopProfile,state.desktopProfile);
-  assert.equal(fs.readdirSync(dir).filter(f=>f.includes("pre-0.17")).length,1);
+  assert.equal(fs.readdirSync(dir).filter(f=>f.includes("pre-sqlite")).length,1);
 });
 test("dispatch rejects a foreign renderer, child frame, wrong document and malformed body",()=>{
   const url="workspace://desktop/index.html",frame={url},wc={mainFrame:frame};

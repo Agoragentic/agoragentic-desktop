@@ -7,7 +7,7 @@ const address = "0x1111111111111111111111111111111111111111", chain = "eip155:84
 function harness(options = {}) {
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), "funding-"));
   const store = openStore(dir);
-  store.updateState(s => { s.personalAgents = { agents: [{id:"a",name:"Prime",tools:[]}] }; s.conversations = [{agentId:"a",messages:[]}]; s.wallet = {session:{address,chain,topic:"t1"}}; });
+  store.updateState(s => { s.personalAgents = { agents: [{id:"a",name:"Prime",tools:[]}] }; s.conversations = [{id:"chat-a",agentId:"a",messages:[]}]; s.wallet = {session:{address,chain,topic:"t1"}}; });
   const seen = [];
   const wallet = { verify: async () => { const s = store.getState().wallet.session; if (!s) throw Error("Connect first"); return s; },
     rpc: async () => ({connected:!!store.getState().wallet.session,address,chain}) };

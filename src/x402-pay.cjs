@@ -3,6 +3,7 @@ const { x402Client, x402HTTPClient } = require("@x402/core/client");
 const { ExactEvmScheme } = require("@x402/evm");
 const { ExactEvmSchemeV1 } = require("@x402/evm/v1");
 const crypto = require("node:crypto");
+const { approvalExpired } = require("./mcp-connectors.cjs");
 
 const USDC = {
   "eip155:8453": "0x833589fcd6edb6e08f4c7c32d4f71b54bda02913",
@@ -34,6 +35,8 @@ function createX402({ wallet, getState, updateState, trustCheck = async () => nu
   const budgetFor = (id) => id ? read().agentBudgets?.[id] || null : null;
   const defaultAllowed = (id) => !id || Boolean(getState().personalAgents?.agents?.find((a) => a.id === id)?.tools?.includes("wallet.pay"));
   const isAllowed = (id) => typeof allowed === "function" ? allowed(id) : defaultAllowed(id);
+  const postRequest = Symbol("approved POST request");
+  const postCharge = Symbol("approved POST charge");
   const month = () => monthKey(new Date(now()).toISOString());
   const activeRecords = (m = month()) => [...(read().payments || []), ...(read().paymentReservations || [])]
     .filter((p) => monthKey(p.at || p.createdAt || "") === m && ["reserved", "unknown", "submitted", "paid"].includes(p.status));
@@ -94,17 +97,68 @@ function createX402({ wallet, getState, updateState, trustCheck = async () => nu
   };
   const updateReservation = (id, patch) => persist((w) => { const row = (w.paymentReservations || []).find((r) => r.id === id); if (row) Object.assign(row, patch); });
 
-  async function pay({ url, method = "GET", body, headers = {}, who = {}, approved = null, quoteOnly = false } = {}) {
+  async function pay({ url, method = "GET", body, headers = {}, who = {}, approved = null, quoteOnly = false, stage = null, paymentRequired = null, signal } = {}) {
+    signal?.throwIfAborted();
+    const requestSignal = (ms) => {
+      const timeout = AbortSignal.timeout(ms);
+      return signal ? AbortSignal.any([signal, timeout]) : timeout;
+    };
     if (!/^https?:\/\/\S+$/i.test(String(url || ""))) throw Error("Give a full address starting with https://.");
     method = String(method || "GET").toUpperCase();
-    const agentInfo = ensureAgent(who);
+    if (method !== "GET" && method !== "POST") throw Error("Choose GET or POST.");
+    let agentInfo = ensureAgent(who);
     if (agentInfo && approved?.address && String(approved.address).toLowerCase() !== agentInfo.budget.address.toLowerCase()) throw Error("The approved wallet address changed, so nothing was paid.");
-    const init = { method, redirect: "error", headers: { ...headers }, ...(body != null && method !== "GET" ? { body: typeof body === "string" ? body : JSON.stringify(body) } : {}) };
-    if (body != null && typeof body !== "string" && method !== "GET") init.headers["content-type"] ??= "application/json";
-    const first = await fetchImpl(url, { ...init, signal: AbortSignal.timeout(30000) });
-    if (first.status !== 402) return { status: first.status, paid: 0, body: clip(await first.text(), 6000) };
-    const http = new x402HTTPClient(new x402Client()); let bodyJson; try { bodyJson = await first.clone().json(); } catch { bodyJson = undefined; }
-    const required = http.getPaymentRequiredResponse((h) => first.headers.get(h), bodyJson);
+    let intentKey;
+    if (method === "POST") {
+      const target = new URL(url);
+      if (target.username || target.password || target.hash || target.href.length > 2048)
+        throw Error("Use a POST address without credentials or a fragment, up to 2,048 characters.");
+      if ((body != null && (typeof body !== "string" || body.length > 16000)) || Object.keys(headers).length)
+        throw Error("Give at most 16,000 characters of POST text and no custom headers.");
+      intentKey = crypto.createHash("sha256").update(JSON.stringify([target.href, body ?? null])).digest("hex");
+      if (stage !== postRequest && stage !== postCharge) {
+        const existing = (getState().mcpConnectors?.pending || []).find(row => row.intentKey === intentKey &&
+          (["running", "unknown"].includes(row.status) || (row.status === "waiting" && !approvalExpired(row, now()))));
+        if (existing?.status === "waiting" && existing.conversationId === who.conversationId && existing.agentId === (who.agentId || null))
+          return { paid: 0, needsApproval: true, pendingId: existing.id, message: "This POST already has an approval card." };
+        if (existing?.status === "waiting") return { paid: 0, refused: "This POST already has an approval in another conversation." };
+        if (existing) return { paid: 0, effectStatus: "unknown", message: "This POST has an unresolved outcome. Check Desktop before retrying." };
+        const pendingId = queueApproval({ serverId: "builtin:x402", serverName: "Wallet", tool: "request",
+          args: { url, method, body: body ?? null }, intentKey, agentId: who.agentId, agentName: who.agentName, conversationId: who.conversationId });
+        if (!pendingId) throw Error("A POST requires an explicit request approval in Desktop.");
+        return { paid: 0, needsApproval: true, pendingId, message: "Approve this POST in Desktop before the address receives the request. Any requested charge will ask separately." };
+      }
+    }
+    const init = { method, redirect: "error", headers: { ...headers }, ...(method === "POST" && body != null ? { body } : {}) };
+    let required = paymentRequired;
+    if (stage !== postCharge) {
+      let first;
+      try {
+        first = await fetchImpl(url, { ...init, signal: requestSignal(30000) });
+        signal?.throwIfAborted();
+        if (first.status !== 402) {
+          const responseBody = clip(await first.text(), 6000);
+          signal?.throwIfAborted();
+          return { status: first.status, paid: 0, body: responseBody };
+        }
+      } catch (error) {
+        if (stage === postRequest) throw Object.assign(Error("The POST outcome is unknown. Check the destination before retrying."), { effectStatus: "unknown" });
+        throw error;
+      }
+      try {
+        const http = new x402HTTPClient(new x402Client());
+        let bodyJson; try { bodyJson = await first.clone().json(); } catch { bodyJson = undefined; }
+        signal?.throwIfAborted();
+        required = http.getPaymentRequiredResponse((h) => first.headers.get(h), bodyJson);
+        if (stage === postRequest && (!Array.isArray(required?.accepts) ||
+            required.accepts.some(term => !term || typeof term !== "object" || Array.isArray(term))))
+          throw Error("Invalid payment offer.");
+      } catch (error) {
+        if (stage === postRequest)
+          throw Object.assign(Error("The POST was sent, but the payment request could not be read. Check the destination before retrying."), { effectStatus: "unknown" });
+        throw error;
+      }
+    }
     const pick = choose(required); if (!pick) return { status: 402, paid: 0, refused: "This asks for a payment Desktop can't make: only nonzero USDC on Base is supported." };
     if (agentInfo && pick.network !== agentInfo.budget.chain) return { status: 402, paid: 0, ...pick, refused: "This agent's wallet budget does not match the requested network." };
     const connectedForOffer = wallet?.signer?.(pick.network);
@@ -120,12 +174,29 @@ function createX402({ wallet, getState, updateState, trustCheck = async () => nu
       let approvedMicros; try { approvedMicros = microsFromUsd(approved.amountUsd, "approved amount"); } catch { throw Error("The approval amount is invalid."); }
       if (!validAddress(approved.payTo) || !USDC[approved.network] || pick.payTo.toLowerCase() !== approved.payTo.toLowerCase() || pick.network !== approved.network || pick.amountMicros !== approvedMicros) throw Error("The price or recipient changed after approval (including the approved network or amount), so nothing was paid.");
     } else {
-      const decision = await trustCheck({ conversationId: who.conversationId, agentId: who.agentId, agentName: who.agentName, app: "Wallet", tool: "pay", description: "Pay $" + pick.amountUsd.toFixed(4) + " USDC to " + pick.payTo + " for " + url, args: { url, method, amount_usd: pick.amountUsd, pay_to: pick.payTo, network: NETWORK_NAMES[pick.network] } }).catch(() => null);
+      const decision = stage !== postRequest && await trustCheck({ conversationId: who.conversationId, agentId: who.agentId, agentName: who.agentName, app: "Wallet", tool: "pay", description: "Pay $" + pick.amountUsd.toFixed(4) + " USDC to " + pick.payTo + " for " + url, args: { url, method, amount_usd: pick.amountUsd, pay_to: pick.payTo, network: NETWORK_NAMES[pick.network] }, signal }).catch(() => null);
+      signal?.throwIfAborted();
       if (decision?.decision !== "allow") {
-        const pendingId = queueApproval({ serverId: "builtin:x402", serverName: "Wallet", tool: "pay", args: { url, method, body: body ?? null, amountUsd: pick.amountUsd, payTo: pick.payTo, network: pick.network, networkName: NETWORK_NAMES[pick.network], agentId: who.agentId || null, address: agentInfo?.budget?.address || (validAddress(connectedAddress) ? connectedAddress : null) }, agentId: who.agentId, agentName: who.agentName, conversationId: who.conversationId, why: decision?.reason || "" });
-        return { status: 402, paid: 0, ...offer, needsApproval: true, pendingId, message: "This costs $" + pick.amountUsd.toFixed(4) + ". An approval card was added; after approval, your wallet app asks you to sign." };
+        const terms = stage === postRequest ? { ...required, accepts: [pick.req] } : null;
+        let pendingId;
+        try {
+          if (terms && JSON.stringify(terms).length > 12000) throw Error("The payment offer is too large to approve.");
+          pendingId = queueApproval({ serverId: "builtin:x402", serverName: "Wallet", tool: "pay",
+            args: { url, method, body: body ?? null, amountUsd: pick.amountUsd, payTo: pick.payTo, network: pick.network,
+              networkName: NETWORK_NAMES[pick.network], agentId: who.agentId || null,
+              address: agentInfo?.budget?.address || (validAddress(connectedAddress) ? connectedAddress : null),
+              ...(terms ? { paymentRequired: terms, requestApprovalId: who.approvalId } : {}) }, intentKey,
+            agentId: who.agentId, agentName: who.agentName, conversationId: who.conversationId, why: decision?.reason || "" });
+          if (!pendingId && terms) throw Error("The charge approval could not be queued.");
+        } catch (error) {
+          if (terms) throw Object.assign(Error("The POST was sent, but Desktop could not record its charge approval. Check the destination before retrying."), { effectStatus: "unknown" });
+          throw error;
+        }
+        return { status: 402, paid: 0, ...offer, needsApproval: true, pendingId, message: "A charge approval card was added. After approval, your wallet app asks you to sign." };
       }
     }
+    signal?.throwIfAborted();
+    agentInfo = ensureAgent(who);
     const signer = wallet?.signer?.(pick.network); if (!signer) throw Error("Connect your wallet in Settings → Wallet first.");
     const address = String(signer.address || "");
     if (!validAddress(address) || (agentInfo && (address.toLowerCase() !== agentInfo.budget.address.toLowerCase() || pick.network !== agentInfo.budget.chain))) return { status: 402, paid: 0, ...offer, refused: "The connected wallet does not match this agent's configured budget." };
@@ -139,12 +210,14 @@ function createX402({ wallet, getState, updateState, trustCheck = async () => nu
     updateReservation(reservationId, { status: "submitted", submittedAt: new Date(now()).toISOString() });
     let secondDispatched = false;
     try {
+      signal?.throwIfAborted();
       if (agentInfo && !isAllowed(agentInfo.agentId)) { updateReservation(reservationId, { status: "unknown", outcome: "unknown" }); return { status: 402, paid: 0, ...offer, outcome: "unknown", receipt_id: reservationId, message: "Agent wallet permission was revoked before signing." }; }
       const client = new x402Client().register("eip155:*", new ExactEvmScheme(signer)).registerV1("base", new ExactEvmSchemeV1(signer)).registerV1("base-sepolia", new ExactEvmSchemeV1(signer));
       // Keep SDK spend controls enabled and bind its cap to this already checked exact offer.
       // The SDK's implicit $1 default otherwise contradicts an explicitly configured larger budget.
       client.setSpendControls({ maxAmountPerPayment: pick.amountUsd });
       const payload = await client.createPaymentPayload({ ...required, accepts: [pick.req] });
+      signal?.throwIfAborted();
       let current = null;
       if (agentInfo) {
         try { current = ensureAgent(who); }
@@ -158,8 +231,9 @@ function createX402({ wallet, getState, updateState, trustCheck = async () => nu
       const currentMonthly = limitMicros(limits().monthlyUsd, "monthly limit", 1000, true);
       if ((current && (current.budget.address.toLowerCase() !== address.toLowerCase() || current.budget.chain !== pick.network)) || !validAddress(currentAddress) || currentAddress.toLowerCase() !== address.toLowerCase() || pick.amountMicros > currentPer || spentMicros(month(), null, reservationId) + pick.amountMicros > currentMonthly || (current && spentMicros(month(), current.agentId, reservationId) + pick.amountMicros > limitMicros(current.budget.monthlyUsd, "monthly budget", 1000, true))) { updateReservation(reservationId, { status: "unknown", outcome: "unknown" }); return { status: 402, paid: 0, ...offer, outcome: "unknown", receipt_id: reservationId, message: "Wallet permission, budget, or account changed after signing; delivery was not attempted." }; }
       const paidHeaders = new x402HTTPClient(client).encodePaymentSignatureHeader(payload);
+      signal?.throwIfAborted();
       secondDispatched = true;
-      const second = await fetchImpl(url, { ...init, headers: { ...init.headers, ...paidHeaders }, signal: AbortSignal.timeout(60000) });
+      const second = await fetchImpl(url, { ...init, headers: { ...init.headers, ...paidHeaders }, signal: requestSignal(60000) });
       let settle = null; try { settle = new x402HTTPClient(client).getPaymentSettleResponse((h) => second.headers.get(h)); } catch {}
       const settlementValid = settle?.success === true && settle.network === pick.network && validAddress(settle.payer) && String(settle.payer).toLowerCase() === address.toLowerCase() && txHash(settle.transaction);
       const outcome = settlementValid ? "paid" : "unknown";
@@ -170,11 +244,38 @@ function createX402({ wallet, getState, updateState, trustCheck = async () => nu
     } catch (error) {
       const refused = !secondDispatched && (error?.code === 4001 || /user (?:rejected|denied|cancelled|canceled)|signature (?:rejected|denied)|rejected (?:the )?request/i.test(String(error?.message || "")));
       updateReservation(reservationId, { status: refused ? "released" : "unknown", outcome: refused ? "released" : "unknown", error: clip(error?.message, 200) });
+      if (approved && !refused)
+        throw Object.assign(Error("The payment outcome is unknown. Check wallet receipt " + reservationId + " before retrying."), { effectStatus: "unknown" });
       throw error;
     }
   }
-  function tools(who) { return [{ wire: "wallet_paid_fetch", label: "Wallet · paid request", description: "Open a web address that may ask for a small exact-USDC payment within this agent's configured wallet budget. Approval and wallet-app signing are required.", parameters: { type: "object", properties: { url: { type: "string" }, method: { type: "string", enum: ["GET", "POST"] }, body: { type: "string" } }, required: ["url"] }, execute: (a) => pay({ url: a.url, method: a.method, body: a.body, who }) }]; }
-  async function runApproved(tool, args, who = {}) { if (tool !== "pay") throw Error("Unknown wallet step."); const r = await pay({ url: args.url, method: args.method, body: args.body, who, approved: { payTo: args.payTo, network: args.network, amountUsd: args.amountUsd, address: args.address } }); return r.refused || (r.outcome === "unknown" ? "Payment outcome is unknown; do not retry automatically. Receipt " + r.receipt_id + "." : "Paid $" + Number(r.paid).toFixed(4) + (r.tx ? " (transaction " + r.tx + ")" : "") + ". The page answered " + r.status + ":\n" + r.body); }
+  function tools(who) { return [{ wire: "wallet_paid_fetch", label: "Wallet · paid request", description: "Open a web address that may ask for a small exact-USDC payment within this agent's configured wallet budget. POST needs request approval before it is sent. A payment requires wallet-app signing.", parameters: { type: "object", properties: { url: { type: "string" }, method: { type: "string", enum: ["GET", "POST"] }, body: { type: "string" } }, required: ["url"] }, execute: (a, signal) => pay({ url: a.url, method: a.method, body: a.body, who, signal }) }]; }
+  async function runApproved(tool, args, who = {}) {
+    const { url, method, body } = args;
+    if (tool === "request" && method === "POST") {
+      const r = await pay({ url, method, body, who, stage: postRequest });
+      if (r.needsApproval) return "Sent the approved POST. The service requested a payment. Review the separate charge approval before resending.";
+      return r.refused || "The approved POST received HTTP " + r.status + ". No charge was made.\n" + r.body;
+    }
+    if (tool !== "pay") throw Error("Unknown wallet step.");
+    const isPost = String(method || "GET").toUpperCase() === "POST";
+    if (isPost) {
+      if (!args.paymentRequired || !args.requestApprovalId)
+        throw Error("This POST approval has no initial request receipt. Request a new approval.");
+      const parent = (getState().mcpConnectors?.pending || []).find(row => row.id === args.requestApprovalId);
+      if (!parent || parent.status !== "completed" || parent.serverId !== "builtin:x402" || parent.tool !== "request" ||
+        parent.agentId !== (who.agentId || null) || parent.conversationId !== (who.conversationId || null) ||
+        parent.args?.method !== "POST" || parent.args.url !== url || parent.args.body !== body)
+        throw Error("The initial POST has no matching completed request receipt. Check the destination before retrying.");
+    }
+    const approved = { payTo: args.payTo, network: args.network, amountUsd: args.amountUsd, address: args.address };
+    const r = await pay({ url, method, body, who, approved, ...(isPost ? { stage: postCharge, paymentRequired: args.paymentRequired } : {}) });
+    if (r.outcome === "unknown") {
+      const message = r.refused || "Payment outcome is unknown; do not retry automatically. Receipt " + r.receipt_id + ".";
+      return { effectStatus: "unknown", message };
+    }
+    return r.refused || "Paid $" + Number(r.paid).toFixed(4) + (r.tx ? " (transaction " + r.tx + ")" : "") + ". The page answered " + r.status + ":\n" + r.body;
+  }
   async function rpc(action, p = {}) {
     if (action === "limits") return limits();
     if (action === "setLimits") { const per = limitMicros(p.perPaymentUsd, "per-payment limit", 100, true); const monthly = limitMicros(p.monthlyUsd, "monthly limit", 1000, true); if (per > monthly) throw Error("The per-payment limit cannot exceed the monthly limit."); persist((w) => { w.limits = { perPaymentUsd: usdFromMicros(per), monthlyUsd: usdFromMicros(monthly) }; }); return limits(); }

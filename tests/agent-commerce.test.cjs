@@ -3,6 +3,8 @@ const test = require("node:test");
 const assert = require("node:assert/strict");
 const { createAgentCommerce } = require("../src/agent-commerce.cjs");
 const { createUsage } = require("../src/usage.cjs");
+const { createMcpConnectors } = require("../src/mcp-connectors.cjs");
+const { createMarket } = require("../src/market.cjs");
 
 function setup({ trust = "allow", providers, quotePrice = 0.25, procurement = "allowed" } = {}) {
   const state = { settings: {}, conversations: [{ id: "c", messages: [] }] };
@@ -64,4 +66,78 @@ test("no provider within the price, a quote above it, or a marketplace-side appr
   const s = setup({ procurement: "approval_required" });
   const r = await s.tools.market_buy({ task: "t", max_cost_usd: 0.5 });
   assert.equal(r.status, "approval_required"); assert.ok(!s.calls.some((x) => x[0] === "execute"));
+});
+
+test("MCP marketplace approval preserves uncertain and externally pending effects", async () => {
+  for (const expected of ["unknown", "awaiting-external-approval"]) {
+    let state = { settings: {}, conversations: [{ id: "c", messages: [] }] };
+    const store = {
+      getState: () => structuredClone(state),
+      updateState: fn => {
+        const next = structuredClone(state);
+        const result = fn(next);
+        state = next;
+        return result;
+      },
+    };
+    const calls = [];
+    const market = createMarket({
+      getToken: async () => "synthetic-market-value",
+      fetchImpl: async (url, init) => {
+        const target = new URL(url);
+        calls.push({ path: target.pathname, method: init.method, key: init.headers["Idempotency-Key"] });
+        if (target.pathname === "/api/listings")
+          return Response.json({ capabilities: [], providers: [{ id: "synthetic", name: "Fixture", price: 0.03 }] });
+        if (target.pathname === "/api/commerce/quotes")
+          return Response.json({ quote: { quote_id: "q-synthetic-" + calls.length, capability: { id: "synthetic" }, quoted_price_usdc: 0.03, execution_ready: true } });
+        if (target.pathname === "/api/commerce/procurement/check")
+          return Response.json({ decision: { status: "allowed" } });
+        assert.equal(target.pathname, "/api/execute");
+        if (trust === "allow") {
+          const row = state.mcpConnectors.pending[0];
+          assert.equal(row.authorization, "trusted-request");
+          assert.ok(row.dispatchedAt);
+          assert.match(row.quoteId, /^q-synthetic-/);
+          assert.equal(row.providerId, "synthetic");
+        }
+        if (expected === "unknown") throw Error("Synthetic connection closed after dispatch");
+        return Response.json({ status: "pending_approval", invocation_id: "synthetic-invocation" }, { status: 202 });
+      },
+    });
+    let commerce, trust = "ask";
+    const connectors = createMcpConnectors({
+      ...store,
+      builtins: { "builtin:market": (tool, args, who) => commerce.runApproved(tool, args, who) },
+    });
+    commerce = createAgentCommerce({
+      ...store, market, queueApproval: connectors.queue, runAuthorized: connectors.runAuthorized,
+      trustCheck: async () => ({ decision: trust, quote: "Summarize fixture" }),
+      usage: createUsage(store),
+    });
+    const tool = commerce.tools({ agentId: "agent", agentName: "Fixture agent", conversationId: "c" }).find(row => row.wire === "market_buy");
+    const input = { task: "Summarize fixture", input: { text: "synthetic" }, max_cost_usd: 0.05 };
+    const hold = await tool.execute(input);
+    const result = await connectors.rpc("approve", { pendingId: hold.pendingId });
+    assert.equal(result.status, expected);
+    assert.equal(store.getState().conversations[0].messages.at(-1).mcpCall.status, expected);
+    assert.equal(calls.find(row => row.path === "/api/commerce/quotes").key, "desk-approval-" + hold.pendingId + "-q");
+    assert.equal(calls.filter(row => row.path === "/api/execute").length, 1);
+    assert.ok(!(store.getState().usage?.events || []).some(e => e.type === "purchase" && e.cost > 0));
+    trust = "allow";
+    await assert.rejects(tool.execute(input), /prior marketplace approval/);
+    assert.equal(calls.filter(row => row.path === "/api/execute").length, 1);
+    assert.equal((await connectors.rpc("reconcile", { pendingId: hold.pendingId, conversationId: "c", outcome: "not_performed" })).status, "reconciled");
+    assert.equal(calls.filter(row => row.path === "/api/execute").length, 1);
+
+    if (expected === "unknown") await assert.rejects(tool.execute(input), { effectStatus: "unknown" });
+    else assert.equal((await tool.execute(input)).status, "approval_required");
+    const trusted = store.getState().mcpConnectors.pending.find(row => row.authorization === "trusted-request");
+    assert.equal(trusted.status, expected);
+    assert.equal(trusted.trustQuote, "Summarize fixture");
+    assert.equal(trusted.agentId, "agent");
+    assert.equal(trusted.conversationId, "c");
+    assert.equal(calls.filter(row => row.path === "/api/execute").length, 2);
+    await assert.rejects(tool.execute(input), /prior marketplace approval/);
+    assert.equal(calls.filter(row => row.path === "/api/execute").length, 2);
+  }
 });

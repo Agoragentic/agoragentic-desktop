@@ -23,7 +23,7 @@ test("waiting schedule is persisted before inference and cancellation leaves no 
   const send=f.chat("send",{id:"c",text:"Check chosen sources",scheduled:"s"});
   await waiting;
   assert.equal(f.state.chatSchedules[0].lastRun.result,"waiting-memory");assert.equal(f.state.conversations[0].inFlight.resourceWait.phase,"before-inference");
-  await f.chat("cancel",{id:"c"}); await assert.rejects(send,/Cancelled/);
+  await f.chat("cancel",{id:"c"}); await assert.rejects(send,{ name: "AbortError" });
   assert.equal(f.state.conversations[0].messages.length,0);assert.equal(f.state.conversations[0].inFlight,undefined);finish();
 });
 test("memory-waiting schedule resumes same run after restart, never a running write",async()=>{

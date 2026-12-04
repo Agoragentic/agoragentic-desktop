@@ -1,4 +1,5 @@
 "use strict";
+const { readSmokeWorkspace } = require("./smoke-workspace-storage.cjs");
 
 // True Electron UI/backend rehearsal. The only synthetic boundary is remote
 // HTTP: an Undici MockAgent is installed inside this isolated Electron main
@@ -23,7 +24,7 @@ let repo = { fullName: "fixture-owner/source-project", url: "https://github.com/
 let modelServer, desktop;
 
 function seed(endpoint) {
-  const live=liveSeed?JSON.parse(fs.readFileSync(path.join(liveSeed,"workspace.json"),"utf8")):null;
+  const live=liveSeed?readSmokeWorkspace(liveSeed):null;
   const selected=live?.conversations.find(c=>c.githubRepo)?.githubRepo;
   if(live && (!selected || selected.repo.private || !live.accounts.github.cliLinked)) throw Error("A public GitHub CLI smoke profile is required.");
   if(selected)repo=selected.repo;

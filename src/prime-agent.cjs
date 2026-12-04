@@ -56,7 +56,7 @@ function createPrimeAgent({resources,spawn=defaultSpawn,requestTimeoutSeconds=12
         persistence=persistence.then(()=>input.onProgress?.(snapshot));
         return persistence;
       };
-      const abort=()=>finish(Error("Prime Agent cancelled."));
+      const abort=()=>finish(Object.assign(Error("Prime Agent cancelled."),{name:"AbortError"}));
       const timer=setTimeout(()=>finish(Error("Prime Agent timed out.")),(requestTimeoutSeconds+30)*1000);
       const watchdog=setInterval(()=>{if(progress.checkIdle())finish(Error("Prime Agent stopped after an idle progress timeout."));},250);
       timer.unref?.();

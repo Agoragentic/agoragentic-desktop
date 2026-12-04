@@ -4,6 +4,8 @@ const {answerFormatGuidance,answerPreview,generateAnswerSurface,estimateInputs}=
 const { randomUUID } = require("node:crypto");
 const primePersistence=require("./prime-persistence.cjs");
 const { cleanActivity } = require("./tool-activity.cjs");
+const { waitingSchedule } = require("./chat-schedules.cjs");
+const { isCompletionStream, readCompletionStream } = require("./inference-stream.cjs");
 
 function normalizeEndpoint(value) {
   let url;
@@ -31,7 +33,17 @@ function normalizeEndpoint(value) {
   return url.href;
 }
 
-async function query(endpoint, route, options, timeout, fetchImpl) {
+function normalizeRuntimeEndpoint(value, runtime = "prime") {
+  const endpoint = normalizeEndpoint(value);
+  if (runtime === "prime" || runtime === "pi") {
+    const url = new URL(endpoint);
+    if (url.protocol !== "http:" || !["localhost", "127.0.0.1"].includes(url.hostname))
+      throw Error("Prime and Pi require an HTTP localhost or 127.0.0.1 model server. Choose Desktop runtime for HTTPS or IPv6 loopback.");
+  }
+  return endpoint;
+}
+
+async function query(endpoint, route, options, timeout, fetchImpl, onText) {
   let response;
   try {
     response = await fetchImpl(endpoint + route, {
@@ -56,7 +68,9 @@ async function query(endpoint, route, options, timeout, fetchImpl) {
           : ""),
     );
   }
-  return response.json();
+  return onText && isCompletionStream(response)
+    ? readCompletionStream(response, { signal: options.signal, onText })
+    : response.json();
 }
 
 function localPresentation(config, messages, signal, schema, fetchImpl) {
@@ -89,6 +103,7 @@ function recordPrimeFailure(conversation, error, progress) {
 }
 function createChat({
   getState,
+  readState = (selector) => selector(getState()),
   updateState,
   engine,
   providers,
@@ -107,6 +122,8 @@ function createChat({
   primeTurn,
   agentContext,
   agentCommand,
+  onText,
+  cancelScheduledWait = () => false,
   confirmTransfer = async () => false,
   fetchImpl = fetch, lanes = null, workRouting = null, subscriptions = null, agentModel = null, usage = null, backupRunner = null, ownerMemory = null, guides = null, onActivity = null, acquireResourceLease = null, beginLocal = null }) {
   const busy = new Set();
@@ -152,14 +169,13 @@ function createChat({
   });
   // The Messages list: each chat with pinned, unread, working (a reply in progress) and failed (its last run failed).
   const list = () =>
-    getState()
-      .conversations.map(({ id, title, updated, messages, pinned, lastRead, agentId, roomId, inFlight, lastFailure }) => {
+    readState(state => state.conversations.map(({ id, title, updated, messages, pinned, lastRead, agentId, roomId, inFlight, lastFailure }) => {
         const last = messages?.at(-1);
         const failed = Boolean(lastFailure && (!last?.created || lastFailure.at >= last.created)) || last?.mcpCall?.status === "failed";
         return { id, title, updated, preview: answerPreview(last), pinned: !!pinned, agentId: agentId || null, roomId: roomId || null,
           working: busy.has(id) || !!inFlight, failed, unread: last?.role === "assistant" && (!lastRead || lastRead < (last.created || updated)) };
       })
-      .sort((a, b) => b.updated.localeCompare(a.updated));
+      .sort((a, b) => b.updated.localeCompare(a.updated)));
   function find(state, id) {
     const item = state.conversations.find((x) => x.id === id);
     if (!item) throw new Error("Conversation does not exist.");
@@ -198,7 +214,20 @@ function createChat({
   async function chat(action, input = {}) {
     if (action === "list") return list();
     if (action === "models") return models(input.endpoint);
-    if (action === "get") return find(getState(), input.id);
+    if (action === "get") return readState(state => {
+      const conversation = find(state, input.id);
+      const waiting = waitingSchedule(state, input.id);
+      const scheduledWait = waiting && {
+        scheduleId: waiting.id, runId: waiting.lastRun.runId, at: waiting.lastRun.at,
+        reason: waiting.lastRun.resourceWait.reason || "Waiting for local memory",
+      };
+      const view = scheduledWait ? { ...conversation, scheduledWait } : conversation;
+      if (input.tail === undefined) return view;
+      if (!Number.isSafeInteger(input.tail) || input.tail < 1) throw Error("Choose a positive message history size.");
+      const totalMessages = conversation.messages.length;
+      const messageOffset = Math.max(0, totalMessages - input.tail);
+      return { ...view, messages: conversation.messages.slice(messageOffset), totalMessages, messageOffset };
+    });
     if (action === "pin") return updateState((s) => { const c = find(s, input.id); if (input.on === false) delete c.pinned; else c.pinned = true; return { id: c.id, pinned: !!c.pinned }; });
     if (action === "markRead") return updateState((s) => { const c = find(s, input.id); c.lastRead = new Date().toISOString(); delete c.lastFailure; return { id: c.id }; });
     if (action === "acknowledgePrimeOutcome") return updateState(state => {
@@ -234,7 +263,11 @@ function createChat({
         return { index: input.index, reactions: m.reactions || [] };
       });
     }
-    if (action === "cancel") { cancellations.get(input.id)?.abort(); return { cancelled: cancellations.has(input.id) }; }
+    if (action === "cancel") {
+      const current = cancellations.get(input.id);
+      if (current) { current.abort(); return { cancelled: true }; }
+      return { cancelled: Boolean(cancelScheduledWait(input.id)) };
+    }
     if (action !== "send") throw new Error("Unknown conversation action.");
     const attachmentIds = input.attachmentIds ?? [];
     const mentions = input.mentions ?? {agents:[],skills:[]};
@@ -247,6 +280,19 @@ function createChat({
       throw new Error("Enter a message of 1 to 6,000 characters.");
     let state = getState();
     const conversation = find(state, input.id);
+    if (conversation.restoredFrom) throw Error("Restored history is read-only. Start a new chat to request new work.");
+    const scheduledRun = input.scheduled && input.scheduleRunId && state.chatSchedules?.find(item =>
+      item.id === input.scheduled && item.conversationId === input.id &&
+      item.lastRun?.runId === input.scheduleRunId && ["running", "waiting-memory"].includes(item.lastRun.result));
+    if (input.scheduleRunId && !scheduledRun) throw Error("This scheduled run no longer owns the conversation request.");
+    if (input.scheduled) {
+      const blocked = require("./chat-schedules.cjs").scheduleConversationBlock(conversation);
+      if (blocked) throw Object.assign(Error(blocked), { scheduledOutcome: "unsupported" });
+    }
+    const scheduleReceipt = scheduledRun && {
+      scheduleId: scheduledRun.id, scheduleRunId: input.scheduleRunId,
+      scheduleSlot: scheduledRun.lastRun.slot ?? input.scheduleSlot ?? null,
+    };
     // An agent with its own model answers with it (Linger's per-agent runtime); others use the default chat model.
     const ownModel = agentModel ? agentModel(conversation) : null;
     if (ownModel) state = { ...state, settings: { ...state.settings, ...ownModel } };
@@ -265,10 +311,28 @@ function createChat({
       }
     });
     // Usage: every request you make is in the ledger; "what did you do today?" answers from it.
-    if (usage && !input.replaceLast) usage.request({ text: message, conversationId: input.id });
+    if (usage && !input.replaceLast && !input.scheduled) usage.request({ text: message, conversationId: input.id });
+    const writeReply = (mutate) => updateState(next => {
+      if (!scheduleReceipt) return mutate(next);
+      const current = next.chatSchedules?.find(item => item.id === scheduleReceipt.scheduleId);
+      const run = current?.lastRun;
+      if (run?.runId !== scheduleReceipt.scheduleRunId || !["running", "waiting-memory"].includes(run.result))
+        throw Error("This scheduled run was removed or changed before delivery.");
+      if (run.result === "waiting-memory") {
+        run.result = "running";
+        delete run.resourceWait;
+      }
+      const dest = find(next, input.id), start = dest.messages.length;
+      const result = mutate(next);
+      for (const m of dest.messages.slice(start)) {
+        if (m.role === "user") Object.assign(m, { kind: "scheduled", ...scheduleReceipt });
+        if (m.role === "assistant") Object.assign(m, scheduleReceipt);
+      }
+      return result;
+    });
     if (usage && !conversation.roomId && !input.sourceRef && !hasMaterials) {
       const date = askedWhatYouDid(message);
-      if (date !== null) return updateState((next) => {
+      if (date !== null) return writeReply((next) => {
         const dest = find(next, input.id); dest.updated = new Date().toISOString();
         if (!dest.messages.length) dest.title = message.slice(0, 62);
         dest.messages.push({ role: "user", content: message, created: dest.updated }, { role: "assistant", kind: "usage-summary", content: usage.describe(date || undefined), created: dest.updated });
@@ -278,10 +342,52 @@ function createChat({
     busy.add(input.id);
     const controller = new AbortController();
     cancellations.set(input.id, controller);
-    updateState((next) => { const c = next.conversations?.find((x) => x.id === input.id); if (c) c.inFlight = { text: message, ...(modelRouting?.automatic ? { modelRouting } : {}), at: new Date().toISOString(), ...(input.scheduled ? { scheduled: true } : {}) }; });
+    const signal = controller.signal;
+    const checkCancelled = () => {
+      if (signal.aborted) throw Object.assign(Error("Reply cancelled."), { name: "AbortError", scheduledOutcome: "cancelled" });
+    };
+    const turnSignal = () => AbortSignal.any([signal, AbortSignal.timeout(180000)]);
+    const turnId = typeof onText === "function" && !input.scheduled ? randomUUID() : null;
+    let textBuffer = "", textRevision = 0, textTimer, streamed = false;
+    const flushText = () => {
+      clearTimeout(textTimer);
+      textTimer = undefined;
+      const textDelta = textBuffer;
+      textBuffer = "";
+      if (!textDelta || signal.aborted || cancellations.get(input.id) !== controller) return;
+      try { onText({ conversationId: input.id, turnId, revision: ++textRevision, textDelta }); } catch {}
+    };
+    const streamText = turnId ? textDelta => {
+      if (!textDelta || signal.aborted || cancellations.get(input.id) !== controller) return;
+      streamed = true;
+      textBuffer += textDelta;
+      if (!textRevision) flushText();
+      else textTimer ||= setTimeout(flushText, 40);
+    } : undefined;
+    let inFlightSaved = false, waitReason;
+    let primeProgress = null, primeStarted = false;
+    const startInFlight = () => {
+      if (inFlightSaved) return;
+      updateState(next => {
+        const c = find(next, input.id);
+        const run = scheduledRun && next.chatSchedules?.find(item => item.id === scheduledRun.id)?.lastRun;
+        if (scheduledRun && (!run || run.runId !== scheduleReceipt.scheduleRunId || !["running", "waiting-memory"].includes(run.result)))
+          throw Error("This scheduled run was removed or changed before execution.");
+        c.inFlight = {
+          text: message, ...(modelRouting?.automatic ? { modelRouting } : {}), at: new Date().toISOString(),
+          ...(input.scheduled ? { scheduled: true } : {}), ...(scheduleReceipt || {}),
+        };
+        if (run?.result === "waiting-memory") {
+          run.result = "running";
+          delete run.resourceWait;
+        }
+      });
+      inFlightSaved = true;
+    };
     let releaseResourceLease = null;
     let localSession = null;
     try {
+      if (!scheduledRun) startInFlight();
       const local = state.settings.provider === "starter";
       const hosted = !["starter", "server", "library"].includes(
         state.settings.provider,
@@ -289,15 +395,15 @@ function createChat({
       const desktop=state.settings.provider==="desktop-inference";
       const subscription=state.settings.provider==="subscription";
       const destination=desktop?inferenceIdentity(state):subscription?"subscription:"+state.settings.runtime:state.settings.provider;
-      const memoryReply = agentCommand && conversation.agentId && !input.sourceRef ? agentCommand(conversation, message) : null;
-      if (memoryReply) return updateState((next) => {
+      const memoryReply = !input.scheduled && agentCommand && conversation.agentId && !input.sourceRef ? agentCommand(conversation, message) : null;
+      if (memoryReply) return writeReply((next) => {
         const dest = find(next, input.id); dest.updated = new Date().toISOString();
         dest.messages.push({ role: "user", content: message, created: dest.updated }, { role: "assistant", content: memoryReply, kind: "agent-memory", created: dest.updated, agentId: conversation.agentId, agentName: dest.title });
         return dest;
       });
       // "remember that …" outside an agent's chat: a confirmed memory note, quoted from your words.
-      const remembered = ownerMemory && !conversation.agentId && !conversation.roomId && !input.sourceRef ? ownerMemory.rememberCommand(conversation.id, message) : null;
-      if (remembered) return updateState((next) => {
+      const remembered = !input.scheduled && ownerMemory && !conversation.agentId && !conversation.roomId && !input.sourceRef ? ownerMemory.rememberCommand(conversation.id, message) : null;
+      if (remembered) return writeReply((next) => {
         const dest = find(next, input.id); dest.updated = new Date().toISOString();
         if (!dest.messages.length) dest.title = message.slice(0, 62);
         dest.messages.push({ role: "user", content: message, created: dest.updated }, { role: "assistant", content: remembered.reply, kind: "owner-memory", created: dest.updated });
@@ -305,10 +411,12 @@ function createChat({
       });
       const agentCtx = agentContext && conversation.agentId ? agentContext(conversation, { hosted }) : null;
       const goal=message.match(/^\/goal\s+([\s\S]+)$/i);
-      if(goal && startChatGoal && !conversation.roomId && !conversation.agentInbox){
+      if(!input.scheduled && goal && startChatGoal && !conversation.roomId && !conversation.agentInbox){
         if(input.sourceRef)throw Error("Remove the attached source before starting a workspace goal.");
-        const row=await startChatGoal(goal[1].trim());
-        return updateState(next=>{
+        startInFlight();
+        const row=await startChatGoal(goal[1].trim(), { signal });
+        checkCancelled();
+        return writeReply(next=>{
           const dest=find(next,input.id);dest.updated=new Date().toISOString();
           if(!dest.messages.length)dest.title=row.goal.slice(0,62);
           dest.messages.push({role:"user",content:message,created:dest.updated},{role:"assistant",content:"Started your local goal.",kind:"goal-started",goalId:row.id,created:dest.updated});
@@ -316,13 +424,17 @@ function createChat({
         });
       }
       if (handleRepoMessage && conversation.githubRepo && !conversation.roomId) {
-        const handled = await handleRepoMessage(conversation.id, message);
+        startInFlight();
+        const handled = await handleRepoMessage(conversation.id, message, { signal });
+        checkCancelled();
         if (handled) return handled;
       }
       if (roomSend && conversation.roomId && (!input.sourceRef || hasMaterials)) {
         const source=input.sourceRef ? getSource(input.sourceRef) : null;
         if (source && !String(source.excerpt||"").trim()) throw Error("The selected source has no text.");
-        const handled=await roomSend(conversation.id,message,{attachmentIds,mentions,source});
+        startInFlight();
+        const handled=await roomSend(conversation.id,message,{attachmentIds,mentions,source,signal});
+        checkCancelled();
         if(handled)return handled;
       }
       if (hasMaterials) throw Error("Add an agent to this room to handle the message.");
@@ -346,16 +458,18 @@ function createChat({
       // Model lanes: simple messages get an instant answer from the Talk model; the rest go on to the Work model below.
       let laneInfo = null;
       const privateMemory = Boolean(agentCtx?.privateMemory);
-      if (lanes?.enabled() && !modelRouting?.automatic && !conversation.roomId && !conversation.githubRepo && !conversation.agentInbox && !attached) {
-        const decision = input.lane === "quick" || input.lane === "work" ? { lane: input.lane, reason: "you chose it", by: "you", ms: 0 } : await lanes.route(message);
+      if (!input.scheduled && lanes?.enabled() && !modelRouting?.automatic && !conversation.roomId && !conversation.githubRepo && !conversation.agentInbox && !attached) {
+        const decision = input.lane === "quick" || input.lane === "work" ? { lane: input.lane, reason: "you chose it", by: "you", ms: 0 } : await lanes.route(message, { signal });
+        checkCancelled();
         laneInfo = { lane: decision.lane, laneReason: decision.reason, routeMs: decision.ms };
         if (decision.lane === "quick") {
           const recent = [];
           for (const entry of conversation.messages.slice(-8)) if (!entry.privateWork && (!entry.privateMemory || !hosted && privateMemory) && entry.content) recent.push({ role: entry.role, content: String(entry.content).slice(0, 1500) });
           const system = (agentCtx ? agentCtx.system + "\n" : "") + "You are the assistant in Agoragentic Desktop, answering quickly. Be brief and friendly. If the request needs careful work, tools or the user's data, say so in one line and suggest the user press Go deeper.";
           let quick;
-          try { quick = await lanes.quickReply([{ role: "system", content: system }, ...recent, { role: "user", content: message }]); }
-          catch (e) { quick = null; laneInfo = { lane: "work", laneReason: "the fast model wasn't available", routeMs: decision.ms }; lanes.log({ lane: "work", reason: "fast model failed: " + String(e?.message || e).slice(0, 160) }); }
+          try { quick = await lanes.quickReply([{ role: "system", content: system }, ...recent, { role: "user", content: message }], { signal }); }
+          catch (e) { checkCancelled(); quick = null; laneInfo = { lane: "work", laneReason: "the fast model wasn't available", routeMs: decision.ms }; lanes.log({ lane: "work", reason: "fast model failed: " + String(e?.message || e).slice(0, 160) }); }
+          checkCancelled();
           if (quick) {
             lanes.log({ lane: "quick", reason: decision.reason, by: decision.by, ms: decision.ms + quick.ms });
             usage?.model({ provider: "local", model: quick.model, inTokens: quick.usage?.prompt_tokens, outTokens: quick.usage?.completion_tokens, ms: quick.ms });
@@ -374,26 +488,36 @@ function createChat({
       }
       if (beginLocal && (local || state.settings.provider === "library")) {
         const resourceState = (waiting, meta = {}) => {
+          const reason = waiting ? meta.reason || "Waiting for local memory" : null;
+          if (waitReason === reason || (waitReason === undefined && !waiting)) return;
+          waitReason = reason;
+          if (scheduledRun && !inFlightSaved &&
+              (!waiting || scheduledRun.lastRun.result === "waiting-memory" && scheduledRun.lastRun.resourceWait?.reason === reason)) return;
           updateState(next => {
             const c = next.conversations?.find(x => x.id === input.id);
             if (c?.inFlight) {
-              if (waiting) c.inFlight.resourceWait = { phase: "before-inference", reason: meta.reason || "Waiting for local memory", at: c.inFlight.resourceWait?.at || new Date().toISOString() };
+              if (waiting) c.inFlight.resourceWait = { phase: "before-inference", reason, at: c.inFlight.resourceWait?.at || new Date().toISOString() };
               else delete c.inFlight.resourceWait;
             }
             const schedule = input.scheduled && next.chatSchedules?.find(x => x.id === input.scheduled);
-            if (schedule?.lastRun) {
+            if (schedule?.lastRun && (!scheduledRun || schedule.lastRun.runId === scheduleReceipt.scheduleRunId)) {
               schedule.lastRun.result = waiting ? "waiting-memory" : "running";
-              if (waiting) schedule.lastRun.resourceWait = { phase: "before-inference", reason: meta.reason || "Waiting for local memory" };
+              if (waiting) schedule.lastRun.resourceWait = { phase: "before-inference", reason };
               else delete schedule.lastRun.resourceWait;
             }
           });
           onActivity?.(input.id);
         };
-        localSession = await beginLocal(state.settings, { kind: input.scheduled ? "background" : "foreground", signal: controller.signal, onWait: meta => resourceState(true, meta), onReady: () => resourceState(false) });
+        localSession = await beginLocal(state.settings, {
+          kind: input.scheduled ? "background" : "foreground", signal, deferIfWaiting: Boolean(scheduledRun && !inFlightSaved),
+          onWait: meta => resourceState(true, meta), onReady: () => resourceState(false),
+        });
         releaseResourceLease = localSession.release;
       } else if (acquireResourceLease && (local || state.settings.provider === "library")) {
         releaseResourceLease = await acquireResourceLease("work", input.scheduled ? "background" : "foreground", controller.signal, local ? "ram" : "all");
       }
+      const usePi = !hosted && !conversation.roomId && state.agentRuntime === "pi" && piTurn;
+      const usePrime = !hosted && (state.agentRuntime || "prime") === "prime" && primeTurn;
       const config = localSession?.config || (
         state.settings.provider === "library"
           ? await connectLibrary(state.settings.model || undefined)
@@ -402,9 +526,11 @@ function createChat({
             : {
                 endpoint: hosted
                   ? null
-                  : normalizeEndpoint(state.settings.endpoint),
+                  : normalizeRuntimeEndpoint(state.settings.endpoint, usePrime ? "prime" : usePi ? "pi" : "desktop"),
                 model: state.settings.model,
               });
+      checkCancelled();
+      startInFlight();
       if (
         hosted &&
         conversation.messages.length &&
@@ -427,13 +553,12 @@ function createChat({
       }
       const localProfile = !hosted && getProfile && !conversation.roomId ? await getProfile() : "";
       const room = !hosted && conversation.roomId && roomContext ? await roomContext(conversation.id) : "";
-      const usePi = !hosted && !conversation.roomId && state.agentRuntime === "pi" && piTurn;
-      const usePrime = !hosted && (state.agentRuntime || "prime") === "prime" && primeTurn;
+      checkCancelled();
       const standaloneEstimate = !hosted && !attached && !conversation.roomId && !conversation.agentInbox &&
         (estimateInputs(message).length >= 2 || (/\bcompare\b/i.test(message) && /\b(?:supplied|provided|following)\b/i.test(message))) &&
         !/\b(?:search|read|fetch|look up|repository|source|github|gmail|notion|tool)\b/i.test(message);
       const tool = !agentCtx && !standaloneEstimate && !hosted && routeTools && !conversation.roomId
-        ? await routeTools(message, {explicitOnly:Boolean(usePi || usePrime)}) : null;
+        ? await routeTools(message, {explicitOnly:Boolean(usePi || usePrime), signal}) : null;
       const toolText = tool ? JSON.stringify(tool.result).slice(0,6000) : "";
       const memoryNotes = !hosted && !subscription && ownerMemory && !conversation.roomId ? ownerMemory.context() : "";
       // Guides: only names in the prompt; the full steps of the guide this message needs.
@@ -464,7 +589,7 @@ function createChat({
       };
       const headers = { "Content-Type": "application/json" };
       if (config.token) headers.Authorization = "Bearer " + config.token;
-      let reply, piTools = [],toolReceipts=[],turnProgress=null,primeProgress=null,primeStarted=false,usedBackup=null;
+      let reply, piTools = [],toolReceipts=[],turnProgress=null,usedBackup=null;
       const primeRunId = randomUUID();
       const reservePrimeTool = ({identity,name,callId,readOnly}) => {
         return updateState(next => primePersistence.reserveTool(next,primeRunId,{identity,name,callId,readOnly}));
@@ -478,47 +603,54 @@ function createChat({
         });
       };
       try {
+        checkCancelled();
         if(tool?.name==="prime.goal")reply="Started your goal. Follow its progress and child-agent receipts in Prime goals.\n\n"+tool.result.goal;
         else if ((usePi || usePrime) && !tool) {
           primeStarted=usePrime;
-          const turn = await (usePrime?primeTurn:piTurn)({...config, messages:body.messages, allowTools:!conversation.roomId && !standaloneEstimate, ...(agentCtx?{allowTools:!conversation.roomId,agentTools:{builtin:agentCtx.builtin,extra:agentCtx.extra}}:{}), ...(usePrime?{onProgress:persistPrimeProgress,reserveTool:reservePrimeTool}:{}), onToolActivity:event=>observeActivity(input.id,event), activityRunId:primeRunId, signal:AbortSignal.any([controller.signal, AbortSignal.timeout(180000)])});
+          const turn = await (usePrime?primeTurn:piTurn)({...config, messages:body.messages, allowTools:!conversation.roomId && !standaloneEstimate, ...(agentCtx?{allowTools:!conversation.roomId,agentTools:{builtin:agentCtx.builtin,extra:agentCtx.extra}}:{}), ...(usePrime?{onProgress:persistPrimeProgress,reserveTool:reservePrimeTool}:{}), onToolActivity:event=>observeActivity(input.id,event), activityRunId:primeRunId, signal:turnSignal()});
           reply = turn.text;
           piTools = turn.tools || [];
           toolReceipts=turn.receipts || [];
           turnProgress=turn.progress||null;
+          if (usePrime && turnProgress) primeProgress=turnProgress;
         } else if(subscription){
           if(!subscriptions)throw Error("Subscription runtimes are unavailable.");
-          reply=(await subscriptions.complete({runtime:state.settings.runtime,model:state.settings.model,effort:state.settings.effort,messages:body.messages})).text;
+          reply=(await subscriptions.complete({runtime:state.settings.runtime,model:state.settings.model,effort:state.settings.effort,messages:body.messages,signal})).text;
         } else if(desktop){
           const t0=Date.now();
-          reply=await desktopInference.complete(body.messages,AbortSignal.timeout(180000),destination);
+          reply=await desktopInference.complete(body.messages,turnSignal(),destination,{onText:streamText});
           usage?.model({provider:"desktop-inference",model:config.model||destination,ms:Date.now()-t0});
         } else reply = hosted
         ? await providers.complete({
             provider: state.settings.provider,
             model: config.model,
             messages: body.messages,
+            signal,
+            onText: streamText,
           })
         : (
             await (async () => {
               const t0 = Date.now();
-              const data = await query(config.endpoint, "/chat/completions", { method: "POST", headers, body: JSON.stringify(body), signal: AbortSignal.any([controller.signal, AbortSignal.timeout(180000)]) }, 180000, fetchImpl);
+              const onLocalText = tool ? undefined : streamText;
+              const data = await query(config.endpoint, "/chat/completions", {
+                method: "POST", headers, body: JSON.stringify({ ...body, stream: Boolean(onLocalText) }), signal: turnSignal(),
+              }, 180000, fetchImpl, onLocalText);
               usage?.model({ provider: state.settings.provider === "server" ? "server" : "local", model: config.model, inTokens: data?.usage?.prompt_tokens, outTokens: data?.usage?.completion_tokens, ms: Date.now() - t0 });
               return data;
             })()
           ).choices?.[0]?.message?.content;
       } catch(error){
-        if (controller.signal.aborted) throw Object.assign(new Error("Reply cancelled."), {name:"AbortError"});
-        if(primeStarted){
-          primeProgress=error.primeProgress||primeProgress;
-          updateState((next)=>{const c=next.conversations?.find((x)=>x.id===input.id);if(c)recordPrimeFailure(c,String(error.message||error).slice(0,240),primeProgress||null);});
-          throw error;
-        }
+        if (primeStarted) primeProgress=error.primeProgress||primeProgress;
+        checkCancelled();
+        if (primeStarted || streamed) throw error;
         // A backup model on this computer takes over when the hosted model, subscription or Desktop inference fails.
         const backup=!tool && (hosted||subscription||desktop) && backupRunner ? await backupRunner().catch(()=>null) : null;
-        if(backup){ reply=await backup.complete(body.messages,AbortSignal.timeout(180000)); usedBackup={model:backup.model,reason:String(error.message||error).slice(0,200)}; }
+        checkCancelled();
+        if(backup){ reply=await backup.complete(body.messages,turnSignal()); usedBackup={model:backup.model,reason:String(error.message||error).slice(0,200)}; }
         else if(!tool)throw error;
       }
+      checkCancelled();
+      flushText();
       if(tool && !reply?.trim())reply = tool.name+" returned:\n"+toolText;
       if (typeof reply !== "string" || !reply.trim())
         throw new Error(
@@ -527,9 +659,10 @@ function createChat({
       let surface;
       if (!hosted && !conversation.roomId && !tool && !piTools.length && !toolReceipts.length) {
         const complete = (messages, signal, schema) => localPresentation(config, messages, signal, schema, fetchImpl);
-        surface = await generateAnswerSurface({ request: message, answer: reply, complete });
+        surface = await generateAnswerSurface({ request: message, answer: reply, complete, signal });
       }
-      return updateState((next) => {
+      checkCancelled();
+      return writeReply((next) => {
         const dest = find(next, input.id);
         if (!dest.messages.length) dest.title = message.slice(0, 62);
         dest.lastProvider = destination;
@@ -550,15 +683,29 @@ function createChat({
         delete dest.inFlight;
         return dest;
       });
+    } catch (error) {
+      if (primeStarted && (!signal.aborted || primeProgress?.receipts?.length)) updateState(next => {
+        const c = next.conversations?.find(x => x.id === input.id);
+        if (!c) return;
+        recordPrimeFailure(c, String(error.message || error).slice(0, 240), primeProgress);
+        if (scheduleReceipt && primeProgress) Object.assign(c.messages.at(-1), scheduleReceipt);
+      });
+      if (signal.aborted) error = Object.assign(Error("Reply cancelled."), { name: "AbortError", scheduledOutcome: "cancelled" });
+      if (scheduledRun && primeProgress?.receipts?.some(row => ["requested", "unknown"].includes(row.state))) {
+        error.scheduledOutcome = "unconfirmed";
+      }
+      throw error;
     } finally {
+      clearTimeout(textTimer);
       releaseResourceLease?.();
       cancellations.delete(input.id);
       busy.delete(input.id);
-      updateState((next) => { const c = next.conversations?.find((x) => x.id === input.id); if (c) delete c.inFlight; });
+      if (inFlightSaved && readState(state => state.conversations?.find(x => x.id === input.id)?.inFlight))
+        updateState((next) => { const c = next.conversations?.find((x) => x.id === input.id); if (c) delete c.inFlight; });
     }
   }
   // Live activity only: persisted inFlight records can survive an interrupted process.
   chat.activeCount = () => busy.size;
   return chat;
 }
-module.exports = { createChat, normalizeEndpoint, query, localPresentation, REACTIONS, messageFingerprint };
+module.exports = { createChat, normalizeEndpoint, normalizeRuntimeEndpoint, query, localPresentation, REACTIONS, messageFingerprint };

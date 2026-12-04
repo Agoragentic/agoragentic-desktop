@@ -65,6 +65,7 @@ function harness({ query = async () => ({ choices: [{ message: { content: "Ready
       finally { active--; }
     },
     normalizeEndpoint: value => String(value || "").replace(/\/$/, ""),
+    normalizeRuntimeEndpoint: require("../src/chat.cjs").normalizeRuntimeEndpoint,
     query: async (...args) => { queryCalls++; return query(...args, { active, acquireAttempts, queryCalls }); },
     fetch: globalThis.fetch,
     autopilot: null,

@@ -1,4 +1,5 @@
 "use strict";
+const { readSmokeWorkspace } = require("./smoke-workspace-storage.cjs");
 const { _electron } = require("playwright-core");
 const assert = require("node:assert/strict");
 const fs = require("node:fs");
@@ -468,7 +469,7 @@ async function main() {
       if (Date.now() - started > 15000) throw Error("Gmail write did not reach the fixture");
       await new Promise((r) => setTimeout(r, 100));
     }
-    const reserved = JSON.parse(fs.readFileSync(stateFile, "utf8"))
+    const reserved = readSmokeWorkspace(profile)
       .conversations.find((c) => c.id === chatId)
       .messages.find((m) => m.plan?.id === waiting.id).plan.steps[0].delivery;
     assert.equal(reserved.status, "sending");

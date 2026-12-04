@@ -1,4 +1,5 @@
 "use strict";
+const { readSmokeWorkspace } = require("./smoke-workspace-storage.cjs");
 // Real renderer/main IPC and restart checks in a new, isolated profile.
 const { _electron } = require("playwright-core");
 const assert = require("node:assert/strict");
@@ -18,7 +19,7 @@ fs.writeFileSync(path.join(profile, "workspace.json"), JSON.stringify({
 }));
 const report = { executablePath, profile, checks: {}, rendererErrors: [] };
 let desktop, page;
-const state = () => JSON.parse(fs.readFileSync(path.join(profile, "workspace.json"), "utf8"));
+const state = () => readSmokeWorkspace(profile);
 async function launch() {
   desktop = await _electron.launch({ executablePath, args: process.argv[2] ? [] : [root], timeout: 60000,
     env: { ...process.env, AGORAGENTIC_DESKTOP_DATA: profile, AGORAGENTIC_DESKTOP_TEST: "1", ELECTRON_RUN_AS_NODE: undefined } });
