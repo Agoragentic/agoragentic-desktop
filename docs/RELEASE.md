@@ -1,18 +1,12 @@
-# Agoragentic Desktop 0.19.12
+# Agoragentic Desktop 0.19.13
 
-This update focuses on dependable execution, local privacy and workspace recovery.
+This update improves local-model setup recovery and wallet connection feedback.
 
-- Scheduled work keeps a durable run identity across restart. Interrupted, uncertain and approval-waiting actions pause for review. Generic chat schedules pause if a chat becomes a repository conversation or room; use repository watches or room scheduled skills there.
-- Cancel stops reply publication, including answers that arrive late. Supported local and OpenAI-compatible models show incremental text while they work.
-- The Work view brings running jobs, schedules and attention items together with their owner, recorded model, last activity and next check.
-- Profile learning and proactive triage stay on embedded models, including fallback. General hosted model settings cannot silently change their destination.
-- Model changes preserve unrelated preferences, such as UI scale and idle timeout.
-- Transactional SQLite replaces repeated full-workspace JSON writes. Long chat history loads in pages and the UI listens for state changes.
-- Encrypted backup export, preview and history import are available in Privacy & data. Corruption recovery opens historical chats and receipts in a fresh profile without reactivating old approvals, jobs or accounts.
-- Action receipts preserve uncertain outcomes. Required package dependencies are verified before launch, and native packaging includes chat, cancellation, restart and recovery checks.
+- Setup explains when it cannot confirm enough free RAM or GPU memory, and distinguishes unavailable telemetry from a failed memory-fit check.
+- Retry tests the same model without downloading it again. You can explicitly choose the included starter, return to the recommendation, or open Codex, Claude and API setup. Desktop does not silently switch models or send the test to a hosted provider.
+- Wallet pairing keeps its QR code visible when another setting refreshes the screen. Cancel appears only during a pending connection, and failed or declined connections leave an actionable retry button.
+- WalletConnect project changes wait until the pending connection is canceled. Connection and budget settings still do not grant an agent permission to spend.
 
-Google and other account connections remain optional. The Google publisher setup is still undergoing transport, retention and account verification work; this release does not promise new public Google access. Local use does not require Google sign-in.
+Updates preserve the existing workspace. Use **Restart to Update** when Desktop offers the update; uninstalling is unnecessary. See [reliability and recovery](RELIABILITY-AND-RECOVERY.md) before downgrading or restoring an older build.
 
-Backups cover workspace data; models, attachments and browser profiles are separate. After migration, older JSON-only builds do not see later SQLite work. See [reliability and recovery](RELIABILITY-AND-RECOVERY.md) before downgrading or restoring.
-
-Windows remains unsigned unless a verified publisher certificate is configured. Stable Mac publication requires Developer ID signing and notarization. Signed update manifests and native upgrade acceptance remain required before stable promotion. Scheduled work runs while Desktop and the computer are running.
+Windows remains unsigned. Stable Mac publication requires Developer ID signing and notarization; stable updates require signed manifests and native Windows/Mac upgrade acceptance. Google connections remain optional, and public Google onboarding qualification is still separate from this update.

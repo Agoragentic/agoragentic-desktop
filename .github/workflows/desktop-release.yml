@@ -101,6 +101,9 @@ jobs:
       - name: Native wallet pairing, funding, encryption and restart fixture
         shell: pwsh
         run: |
+          $env:AG_SETUP_RECOVERY_SMOKE_DIR = Join-Path (Get-Location).Path '.smoke-setup-recovery'
+          node scripts/smoke-setup-recovery.cjs
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
           $env:AG_FUNDING_SMOKE_DIR = Join-Path (Get-Location).Path '.smoke-wallet-funding'
           node scripts/smoke-wallet-funding.cjs
           if ($LASTEXITCODE) { exit $LASTEXITCODE }
@@ -132,6 +135,17 @@ jobs:
             ${{ needs.prepare.outputs.project }}/.smoke-wallet-*/**/receipt.json
             ${{ needs.prepare.outputs.project }}/.smoke-wallet-*/*.png
             ${{ needs.prepare.outputs.project }}/.smoke-wallet-*/failure.txt
+          include-hidden-files: true
+          retention-days: 7
+      - name: Retain Windows setup recovery qualification
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: setup-recovery-windows
+          path: |
+            ${{ needs.prepare.outputs.project }}/.smoke-setup-recovery/receipt.json
+            ${{ needs.prepare.outputs.project }}/.smoke-setup-recovery/*.png
+            ${{ needs.prepare.outputs.project }}/.smoke-setup-recovery/failure.txt
           include-hidden-files: true
           retention-days: 7
       - name: Retain Windows reliability qualification
@@ -202,6 +216,7 @@ jobs:
           tests/mac-minimum-os.test.cjs tests/setup-managed-resources.test.cjs tests/resource-telemetry.test.cjs tests/resource-plan.test.cjs
       - name: Native wallet pairing, funding, encryption and restart fixture
         run: |
+          AG_SETUP_RECOVERY_SMOKE_DIR="$PWD/.smoke-setup-recovery" node scripts/smoke-setup-recovery.cjs
           export AG_FUNDING_SMOKE_DIR="$PWD/.smoke-wallet-funding"
           node scripts/smoke-wallet-funding.cjs
           AG_WALLET_RELAY_DIR="$PWD/.smoke-wallet-relay" node scripts/smoke-wallet-relay.cjs
@@ -259,6 +274,17 @@ jobs:
             ${{ needs.prepare.outputs.project }}/.smoke-wallet-*/**/receipt.json
             ${{ needs.prepare.outputs.project }}/.smoke-wallet-*/*.png
             ${{ needs.prepare.outputs.project }}/.smoke-wallet-*/failure.txt
+          include-hidden-files: true
+          retention-days: 7
+      - name: Retain Mac setup recovery qualification
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: setup-recovery-macos
+          path: |
+            ${{ needs.prepare.outputs.project }}/.smoke-setup-recovery/receipt.json
+            ${{ needs.prepare.outputs.project }}/.smoke-setup-recovery/*.png
+            ${{ needs.prepare.outputs.project }}/.smoke-setup-recovery/failure.txt
           include-hidden-files: true
           retention-days: 7
       - name: Retain Mac reliability qualification
