@@ -14,6 +14,18 @@ const { openStore } = require("../src/store.cjs");
 globalThis.fetch = async () => { throw Error("Unexpected network request in chat reliability test"); };
 
 const createConversation = (id = "c") => ({ id, messages: [] });
+
+test("legacy chats without updated timestamps remain listable beside newly seeded chats", async t => {
+  const directory = fs.mkdtempSync(path.join(os.tmpdir(), "agoragentic-undated-chat-"));
+  t.after(() => fs.rmSync(directory, { recursive: true, force: true }));
+  fs.writeFileSync(path.join(directory, "workspace.json"), JSON.stringify({ version: 1, settings: { provider: "starter" },
+    conversations: [{ id: "legacy", title: "Preserved", messages: [{ role: "user", content: "An old note" }] },
+      { id: "new", title: "Prime", updated: "2026-12-04T12:00:00.000Z", messages: [] }] }));
+  const store = openStore(directory), chat = createChat(store);
+  assert.deepEqual((await chat("list")).map(row => row.id), ["new", "legacy"]);
+  assert.equal(store.getState().conversations[0].messages[0].content, "An old note");
+  assert.equal(store.getState().conversations[0].messages[0].created, undefined);
+});
 function memory(initial, beforeCommit = () => {}) {
   let state = initial;
   return {

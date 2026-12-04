@@ -175,7 +175,7 @@ function createChat({
         return { id, title, updated, preview: answerPreview(last), pinned: !!pinned, agentId: agentId || null, roomId: roomId || null,
           working: busy.has(id) || !!inFlight, failed, unread: last?.role === "assistant" && (!lastRead || lastRead < (last.created || updated)) };
       })
-      .sort((a, b) => b.updated.localeCompare(a.updated)));
+      .sort((a, b) => (typeof b.updated === "string" ? b.updated : "").localeCompare(typeof a.updated === "string" ? a.updated : "") || a.id.localeCompare(b.id)));
   function find(state, id) {
     const item = state.conversations.find((x) => x.id === id);
     if (!item) throw new Error("Conversation does not exist.");
