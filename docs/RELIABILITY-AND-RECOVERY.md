@@ -1,6 +1,6 @@
-# Reliability and recovery candidate
+# Reliability and recovery
 
-This describes the unreleased reliability candidate based on Desktop 0.19.10, not a published update.
+This describes the reliability changes introduced in Desktop 0.19.11. Publication and qualification status are recorded separately on the [release page](https://github.com/Agoragentic/agoragentic-desktop/releases).
 
 ## Optional connections and privacy
 
