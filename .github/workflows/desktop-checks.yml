@@ -28,7 +28,7 @@ jobs:
       - name: Check main process and UI syntax
         run: node scripts/check-source-syntax.cjs
       - name: Check proactive privacy and package dependency closure
-        run: node --test tests/proactive.test.cjs tests/package-license.test.cjs
+        run: node --test tests/proactive.test.cjs tests/package-license.test.cjs tests/component-manifest.test.cjs
       - name: Check setup and wallet recovery behavior
         run: node --test tests/setup-managed-resources.test.cjs tests/resource-plan.test.cjs tests/wallet-connect.test.cjs tests/wallet-funding.test.cjs tests/wallet-connect-relay.test.cjs tests/wallet-browser.test.cjs tests/wallet.test.cjs tests/wallet-browser-ui.test.cjs tests/wallet-browser-assets.test.cjs
       - name: Check optional Google access and large chat histories

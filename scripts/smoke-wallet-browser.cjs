@@ -35,7 +35,8 @@ if (process.env.AG_BROWSER_WALLET_SMOKE_CHILD === "1") {
   const sdkBytes = shippedAssets["/sdk.js"].body, client = shippedAssets["/client.js"].body;
   const coreAtStart = fs.readFileSync(path.join(root, "src", "wallet-browser.cjs"));
   const chain = "eip155:84532";
-  const address = "0x8888888888888888888888888888888888888888";
+  // Manufactured fixture identity; never a user wallet or payment destination.
+  const address = "0x" + "8".repeat(40);
   const syntheticSdk = Buffer.from(`(() => { const address = ${JSON.stringify(address)}; const calls = []; const provider = { calls, on() {}, async request(request) { calls.push(request.method); if (request.method === "eth_requestAccounts" || request.method === "eth_accounts") return [address]; if (request.method === "wallet_switchEthereumChain") return null; if (request.method === "eth_chainId") return "0x14a34"; if (request.method === "eth_signTypedData_v4") { window.__syntheticSignCalls = (window.__syntheticSignCalls || 0) + 1; return "0x${"ab".repeat(65)}"; } throw new Error("unexpected provider method"); } }; window.createBaseAccountSDK = () => ({ getProvider: () => provider }); window.__syntheticProviderCalls = calls; })();`);
   function loadBrowserWalletAssets(synthetic = false) { return synthetic ? { ...shippedAssets, "/sdk.js": { type: "text/javascript; charset=utf-8", body: syntheticSdk } } : shippedAssets; }
   let state = {};
