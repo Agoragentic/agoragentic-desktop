@@ -160,6 +160,8 @@ jobs:
             ${{ needs.prepare.outputs.project }}/.build-cache/packages/**/recovery/*.png
             ${{ needs.prepare.outputs.project }}/.build-cache/packages/**/history/receipt.json
             ${{ needs.prepare.outputs.project }}/.build-cache/packages/**/history/*.png
+            ${{ needs.prepare.outputs.project }}/.build-cache/packages/**/google-workspace/receipt.json
+            ${{ needs.prepare.outputs.project }}/.build-cache/packages/**/google-workspace/*.png
           include-hidden-files: true
           if-no-files-found: warn
           retention-days: 7
@@ -299,6 +301,8 @@ jobs:
             ${{ needs.prepare.outputs.project }}/.build-cache/**/recovery/*.png
             ${{ needs.prepare.outputs.project }}/.build-cache/**/history/receipt.json
             ${{ needs.prepare.outputs.project }}/.build-cache/**/history/*.png
+            ${{ needs.prepare.outputs.project }}/.build-cache/**/google-workspace/receipt.json
+            ${{ needs.prepare.outputs.project }}/.build-cache/**/google-workspace/*.png
           include-hidden-files: true
           if-no-files-found: warn
           retention-days: 7

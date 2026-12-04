@@ -601,6 +601,14 @@ export async function mountSettingsPage(root, settings, { app, navigate, notify,
       grid.append(el("dt", "", k), el("dd", "", v));
     }
     card.append(grid, el("p", "muted", "Agoragentic Desktop includes open-source components. Their licences are in the THIRD-PARTY-NOTICES file next to the app."));
+    const supportStatus = el("p", "status");
+    supportStatus.setAttribute("role", "status");
+    card.append(el("h3", "", "Need help?"),
+      el("p", "muted", "Contact support@agoragentic.com. Your email app opens with the version in the subject; no chat, files or diagnostics are attached."),
+      button("Email support", "btn", async () => {
+        try { await app.settings("contactSupport"); supportStatus.textContent = "Email support@agoragentic.com using your email app."; }
+        catch { supportStatus.textContent = "Could not open an email app. Email support@agoragentic.com directly."; }
+      }), supportStatus);
     s.append(card);
     s.append(await updatesCard(app, notify));
   }

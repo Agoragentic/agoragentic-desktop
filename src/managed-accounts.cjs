@@ -2,6 +2,8 @@
 const http = require("node:http"),
   crypto = require("node:crypto");
 const { createComposio, CATALOG } = require("./composio.cjs");
+const { GOOGLE_PILOT_MESSAGE } = require("./connections.cjs");
+const GOOGLE_MANAGED_PROVIDERS = new Set(["gmail", "googledrive", "googlecalendar", "googlemeet"]);
 const labels = {
   gmail: "Gmail",
   github: "GitHub",
@@ -24,6 +26,10 @@ const labels = {
   fal_ai: "fal.ai",
 };
 function createManagedAccounts(io) {
+  const heldForPilot = id => io.googleWorkspacePilot === true && GOOGLE_MANAGED_PROVIDERS.has(id);
+  function requireLegacyAccess(id) {
+    if (heldForPilot(id)) throw Error(GOOGLE_PILOT_MESSAGE);
+  }
   const api = createComposio({
     ...io,
     openExternal: async (value) => {
@@ -111,16 +117,17 @@ function createManagedAccounts(io) {
           id,
           label: labels[id] || id,
           description: item.summary,
-          canRead: !item.authorizationOnly,
+          canRead: !heldForPilot(id) && !item.authorizationOnly,
           connected: !!saved,
           sharingRef: saved ? require("./delegation-policy.cjs").accountKey(saved.id) : null,
           status: pending ? "pending" : saved ? "connected" : "available",
-          error: errors.get(id) || null,
+          error: heldForPilot(id) ? GOOGLE_PILOT_MESSAGE : errors.get(id) || null,
         };
       }),
     };
   }
   async function poll(id) {
+    if (heldForPilot(id)) return;
     if (polls.has(id)) return polls.get(id);
     const work = (async () => {
       const raw = await api("snapshot"),
@@ -161,19 +168,20 @@ function createManagedAccounts(io) {
       if (closed) return;
       try {
         const raw = await api("snapshot");
-        if (!raw.pending.length) {
+        const pending = raw.pending.filter(c => c.userId === account && !heldForPilot(c.provider));
+        if (!pending.length) {
           clearInterval(timer);
           timer = null;
           return;
         }
-        for (const item of raw.pending.filter((c) => c.userId === account))
-          await poll(item.provider);
+        for (const item of pending) await poll(item.provider);
       } catch {}
     }, 4000);
     timer.unref();
   }
   schedule();
   async function read(id, scheduled) {
+    requireLegacyAccess(id);
     const result = await api("read", { provider: id, userId: account });
     const record = {
       id: crypto.randomUUID(),
@@ -218,6 +226,7 @@ function createManagedAccounts(io) {
     if (action === "configure") return api("configure", { apiKey: p.apiKey });
     const id = p.provider;
     if (!Object.hasOwn(CATALOG, id)) throw Error("Unknown connected app.");
+    if (action === "read" || action === "connect") requireLegacyAccess(id);
     if (action === "status") {
       await poll(id);
       return snapshot();
@@ -266,13 +275,16 @@ function createManagedAccounts(io) {
     rpc,
     snapshot,
     read,
-    selectedSource(provider, operation, input) {
+    async selectedSource(provider, operation, input) {
+      requireLegacyAccess(provider);
       return api("selectedSource", {...input,provider,operation,userId:account});
     },
-    events(provider) {
+    async events(provider) {
+      requireLegacyAccess(provider);
       return api("events", { provider, userId: account });
     },
     async profileEvidence(source, signal) {
+      requireLegacyAccess(source.provider);
       const record=io.getState().connections?.records?.find(r=>"connection:"+r.id===source.ref);
       if(!record || !source.accountId || record.provenance?.accountId!==source.accountId || record.provenance.provider!==source.provider)
         throw Error("Profile source account changed.");

@@ -15,11 +15,13 @@ const ENDPOINTS = {
   google: {
     authorize: "https://accounts.google.com/o/oauth2/v2/auth",
     token: "https://oauth2.googleapis.com/token",
+    revoke: "https://oauth2.googleapis.com/revoke",
     user: "https://www.googleapis.com/oauth2/v3/userinfo",
   },
 };
 const GOOGLE_SCOPE =
-  "openid email https://www.googleapis.com/auth/gmail.readonly https://www.googleapis.com/auth/gmail.send https://www.googleapis.com/auth/drive.metadata.readonly https://www.googleapis.com/auth/calendar.readonly";
+  "openid email https://www.googleapis.com/auth/gmail.readonly https://www.googleapis.com/auth/drive.metadata.readonly https://www.googleapis.com/auth/calendar.readonly";
+const GOOGLE_DRIVE_READ_SCOPE = "https://www.googleapis.com/auth/drive.readonly";
 const GITHUB_MAX_OUTPUT = 4 * 1024 * 1024;
 function isGithubReadRoute(route) {
   if (route === "user") return true;
@@ -113,6 +115,7 @@ function createAccountOAuth({
   cli = systemGh({ exe: bundledGh || ghExecutable }),
   env = process.env,
   sleep = wait,
+  onGoogleGrantInvalidated = () => {},
   // The publisher's own OAuth clients, set at build time in package.json "agoragentic"."oauth" (see docs/CONNECTORS.md):
   // with them, people click Connect and sign in with Google or GitHub in the browser, with nothing to paste.
   // A Google "Desktop app" client's secret is not confidential (Google's own guidance), so it may ship in the app.
@@ -128,18 +131,43 @@ function createAccountOAuth({
       s.accounts ??= {};
       s.accounts[p] = { ...(s.accounts[p] || {}), ...data };
     });
+  const clientId = (p, a = read(p)) => a.clientId ||
+    (p === "github" ? build.githubClientId : build.googleClientId) ||
+    env[p === "github" ? "AGORAGENTIC_GITHUB_CLIENT_ID" : "AGORAGENTIC_GOOGLE_CLIENT_ID"] || "";
+  let googleController = null, googleRefresh = null, revokingGoogle = false, closed = false;
+  const googleInstance = crypto.randomUUID();
+
+  function googleBinding(a = read("google")) {
+    if (!a.token || typeof a.account?.id !== "string" || !a.account.id || !a.grantId ||
+        a.grantClientId !== clientId("google", a) || !Array.isArray(a.scopes)) return null;
+    return { accountKey: a.account.id, generation: [a.grantId, googleInstance, generations.google].join(":") };
+  }
+
+  function isGoogleGrantCurrent(proof) {
+    if (closed || sessions.has("google") || proof?.signal?.aborted) return false;
+    const current = googleBinding();
+    return Boolean(current && current.accountKey === proof?.accountKey && current.generation === proof?.generation);
+  }
+
+  function advanceGoogle() {
+    const previous = googleBinding();
+    generations.google++;
+    googleController?.abort();
+    googleController = null;
+    googleRefresh = null;
+    return previous;
+  }
+
+  function notifyGoogle(previous, reason) {
+    if (!previous) return;
+    try { Promise.resolve(onGoogleGrantInvalidated({ ...previous, reason })).catch(() => {}); }
+    catch { /* connection state must not depend on UI listeners */ }
+  }
+
   const config = (p) => {
     const a = read(p);
     return {
-      id:
-        a.clientId ||
-        (p === "github" ? build.githubClientId : build.googleClientId) ||
-        env[
-          p === "github"
-            ? "AGORAGENTIC_GITHUB_CLIENT_ID"
-            : "AGORAGENTIC_GOOGLE_CLIENT_ID"
-        ] ||
-        "",
+      id: clientId(p, a),
       secret: a.clientSecret
         ? decrypt(a.clientSecret)
         : p === "google"
@@ -150,8 +178,8 @@ function createAccountOAuth({
   function status(p) {
     const a = read(p),
       pending = sessions.get(p),
-      connected = !!(a.token || a.cliLinked),
-      configured = !!config(p).id || (p === "github" && !!cli);
+      connected = p === "google" ? !pending && !!a.token : !!(a.token || a.cliLinked),
+      configured = !!clientId(p, a) || (p === "github" && !!cli);
     return {
       provider: p,
       configured,
@@ -171,7 +199,7 @@ function createAccountOAuth({
           : p === "github"
             ? "GitHub device sign-in"
             : "Google desktop sign-in",
-      account: a.account || null,
+      account: connected ? a.account || null : null,
       userCode: pending?.code || null,
       error: errors.get(p) || null,
     };
@@ -186,12 +214,15 @@ function createAccountOAuth({
   }
   function begin(p) {
     end(p);
+    const previous = p === "google" ? advanceGoogle() : null;
+    if (p !== "google") generations[p]++;
     const s = {
-      generation: ++generations[p],
+      generation: generations[p],
       controller: new AbortController(),
     };
     errors.delete(p);
     sessions.set(p, s);
+    notifyGoogle(previous, "connect");
     s.timer = setTimeout(() => {
       if (sessions.get(p) === s) {
         errors.set(p, "Sign-in expired. Connect again.");
@@ -205,7 +236,7 @@ function createAccountOAuth({
     if (s.generation !== generations[p] || s.controller.signal.aborted)
       throw Error("Sign-in cancelled.");
   }
-  async function fetchJson(url, init = {}, signal) {
+  async function fetchJson(url, init = {}, signal, googleRefresh = false) {
     const res = await fetchImpl(url, {
       ...init,
       redirect: "error",
@@ -213,7 +244,14 @@ function createAccountOAuth({
         ? AbortSignal.any([signal, AbortSignal.timeout(15000)])
         : AbortSignal.timeout(15000),
     });
-    if (!res.ok) throw Error("Provider returned HTTP " + res.status + ".");
+    if (!res.ok) {
+      if (googleRefresh && res.status === 400) {
+        const error = await res.json().catch(() => null);
+        if (error?.error === "invalid_grant")
+          throw Object.assign(Error("Google authorization expired. Connect again."), { code: "GOOGLE_GRANT_EXPIRED" });
+      }
+      throw Error("Provider returned HTTP " + res.status + ".");
+    }
     const json = await res.json();
     if (json == null || typeof json !== "object")
       throw Error("Provider returned an invalid response.");
@@ -252,9 +290,49 @@ function createAccountOAuth({
       cliLinked: false,
     });
   }
-  async function google(s, c) {
+  function googleScopes(value, fallback = []) {
+    if (value === undefined) return [...fallback];
+    if (typeof value !== "string" || value.length > 8192)
+      throw Error("Google returned invalid access scopes.");
+    return [...new Set(value.split(/\s+/).filter(Boolean))].sort();
+  }
+
+  function googleGrantedScopes(scope, authorized = []) {
+    // Existing consent cannot add Drive content access to a narrower connection.
+    return googleScopes(scope, authorized).filter(value =>
+      value !== GOOGLE_DRIVE_READ_SCOPE || authorized.includes(value));
+  }
+
+  function googleTokenFields(token) {
+    if (typeof token.access_token !== "string" || !token.access_token || /[\r\n]/.test(token.access_token))
+      throw Error("Google did not issue a usable token.");
+    const seconds = Number(token.expires_in);
+    return {
+      token: encrypt(token.access_token),
+      expiresAt: Number.isFinite(seconds) && seconds > 0 ? Date.now() + seconds * 1000 : null,
+    };
+  }
+
+  function saveGoogleConnection(token, profile, session, client) {
+    current("google", session);
+    if (typeof profile.sub !== "string" || !profile.sub || profile.sub.length > 256)
+      throw Error("Google did not provide a valid account identity.");
+    save("google", {
+      ...googleTokenFields(token),
+      // A fresh authorization never inherits the previous account's refresh token.
+      refreshToken: token.refresh_token ? encrypt(token.refresh_token) : null,
+      scopes: googleGrantedScopes(token.scope, session.requestedScopes),
+      grantId: crypto.randomUUID(),
+      grantClientId: client.id,
+      account: { id: profile.sub, email: typeof profile.email === "string" ? profile.email : "" },
+      cliLinked: false,
+    });
+  }
+
+  async function google(s, c, driveReadAccess) {
     s.state = crypto.randomBytes(32).toString("base64url");
     s.verifier = crypto.randomBytes(48).toString("base64url");
+    s.requestedScopes = googleScopes(driveReadAccess ? GOOGLE_SCOPE + " " + GOOGLE_DRIVE_READ_SCOPE : GOOGLE_SCOPE);
     const server = http.createServer(async (req, res) => {
       const u = new URL(req.url, "http://127.0.0.1");
       const out = (n, msg) => {
@@ -297,16 +375,10 @@ function createAccountOAuth({
           authHeaders(t.access_token),
           s.controller.signal,
         );
-        current("google", s);
-        storeTokens(
-          "google",
-          t,
-          { id: profile.sub, email: profile.email },
-          s.generation,
-        );
+        saveGoogleConnection(t, profile, s, c);
         out(200, "Google is connected. Return to Agoragentic Desktop.");
-      } catch (e) {
-        if (sessions.get("google") === s) errors.set("google", e.message);
+      } catch {
+        if (sessions.get("google") === s) errors.set("google", "Google sign-in did not finish. Connect again.");
         out(400, "Sign-in did not finish. Return to Agoragentic Desktop.");
       } finally {
         if (sessions.get("google") === s) end("google");
@@ -325,7 +397,7 @@ function createAccountOAuth({
       client_id: c.id,
       redirect_uri: s.redirect,
       response_type: "code",
-      scope: GOOGLE_SCOPE,
+      scope: s.requestedScopes.join(" "),
       code_challenge_method: "S256",
       code_challenge: crypto
         .createHash("sha256")
@@ -407,8 +479,90 @@ function createAccountOAuth({
     }
     throw Error("GitHub sign-in expired.");
   }
+  function activeGoogleSignal() {
+    googleController ||= new AbortController();
+    return googleController.signal;
+  }
+
+  function googleAccessToken(a, generation, signal) {
+    if (a.expiresAt == null || a.expiresAt > Date.now() + 60_000)
+      return Promise.resolve(decrypt(a.token));
+    if (!a.refreshToken) throw Error("Reconnect Google to renew access.");
+    if (googleRefresh?.generation === generation) return googleRefresh.promise;
+    const refresh = { generation };
+    const proof = googleBinding(a);
+    const c = config("google");
+    googleRefresh = refresh;
+    refresh.promise = (async () => {
+      try {
+        const token = await fetchJson(ENDPOINTS.google.token, form({
+          client_id: c.id, client_secret: c.secret, grant_type: "refresh_token",
+          refresh_token: decrypt(a.refreshToken),
+        }), signal, true);
+        signal.throwIfAborted();
+        if (generation !== generations.google || sessions.has("google") || read("google").token !== a.token)
+          throw Error("Google account connection changed.");
+        const fields = googleTokenFields(token), scopes = googleGrantedScopes(token.scope, a.scopes);
+        const scopesChanged = Array.isArray(a.scopes) && scopes.join(" ") !== [...a.scopes].sort().join(" ");
+        const previous = scopesChanged ? advanceGoogle() : null;
+        save("google", {
+          ...fields,
+          ...(a.grantId ? { scopes } : {}),
+          ...(token.refresh_token ? { refreshToken: encrypt(token.refresh_token) } : {}),
+        });
+        notifyGoogle(previous, "scopes");
+        return token.access_token;
+      } catch (error) {
+        if (proof && error.code === "GOOGLE_GRANT_EXPIRED") invalidateGoogleGrant(proof);
+        throw error;
+      } finally {
+        if (googleRefresh === refresh) googleRefresh = null;
+      }
+    })();
+    return refresh.promise;
+  }
+
+  async function acquireGoogleGrant(taskSignal) {
+    taskSignal?.throwIfAborted();
+    const a = read("google"), proof = googleBinding(a);
+    if (!isGoogleGrantCurrent(proof)) throw Error("Connect Google Workspace before starting this task.");
+    const signal = activeGoogleSignal();
+    const refresh = googleAccessToken(a, generations.google, signal);
+    // A caller can leave without aborting a refresh shared with another active task.
+    const accessToken = await (taskSignal ? new Promise((resolve, reject) => {
+      const abort = () => reject(taskSignal.reason);
+      taskSignal.addEventListener("abort", abort, { once: true });
+      if (taskSignal.aborted) abort();
+      refresh.then(resolve, reject).finally(() => taskSignal.removeEventListener("abort", abort));
+    }) : refresh);
+    taskSignal?.throwIfAborted();
+    if (!isGoogleGrantCurrent({ ...proof, signal })) throw Error("Google account connection changed.");
+    return { ...proof, signal, accessToken, scopes: [...read("google").scopes] };
+  }
+
+  function invalidateGoogleGrant(proof) {
+    if (!isGoogleGrantCurrent(proof)) return false;
+    const previous = advanceGoogle();
+    updateState((s) => {
+      const a = s.accounts.google;
+      for (const key of ["token", "refreshToken", "expiresAt", "account", "grantId", "grantClientId", "scopes"])
+        delete a[key];
+    });
+    errors.set("google", "Google Workspace authorization expired or was revoked. Connect again.");
+    notifyGoogle(previous, "unauthorized");
+    return true;
+  }
+
   async function token(p) {
-    if (!Object.hasOwn(ENDPOINTS, p)) return "";
+    if (!Object.hasOwn(ENDPOINTS, p) || closed) return "";
+    if (p === "google") {
+      const a = read(p);
+      if (sessions.has(p) || !a.token || a.grantClientId && a.grantClientId !== clientId(p, a)) return "";
+      const signal = activeGoogleSignal();
+      const access = await googleAccessToken(a, generations.google, signal);
+      signal.throwIfAborted();
+      return access;
+    }
     const a = read(p);
     if (!a.token) return "";
     if (!a.expiresAt || a.expiresAt > Date.now() + 60000)
@@ -436,8 +590,9 @@ function createAccountOAuth({
     }
     return refreshes.get(p);
   }
-  async function disconnect(p) {
-    generations[p]++;
+  function disconnectLocal(p, reason = "disconnect") {
+    const previous = p === "google" ? advanceGoogle() : null;
+    if (p !== "google") generations[p]++;
     end(p);
     errors.delete(p);
     updateState((s) => {
@@ -452,7 +607,35 @@ function createAccountOAuth({
         }
       }
     });
-    return status(p);
+    notifyGoogle(previous, reason);
+  }
+
+  async function disconnect(p) {
+    const a = p === "google" ? read(p) : null;
+    const credential = a?.refreshToken || a?.token;
+    const revoke = Boolean(credential && !revokingGoogle);
+    if (revoke) revokingGoogle = true;
+    try {
+      disconnectLocal(p);
+      if (revoke) {
+        const generation = generations[p];
+        try {
+          const response = await fetchImpl(ENDPOINTS.google.revoke, {
+            ...form({ token: decrypt(credential) }),
+            redirect: "error",
+            signal: AbortSignal.timeout(10_000),
+          });
+          void response.body?.cancel().catch(() => {});
+          if (!response.ok) throw Error("Google did not confirm revocation.");
+        } catch {
+          if (generation === generations[p])
+            errors.set(p, "Google was disconnected on this device, but remote revocation could not be confirmed. Check Google Account permissions.");
+        }
+      }
+      return status(p);
+    } finally {
+      if (revoke) revokingGoogle = false;
+    }
   }
   async function rpc(action, p = {}) {
     if (action === "snapshot")
@@ -463,9 +646,11 @@ function createAccountOAuth({
     if (action === "status") return status(provider);
     if (action === "disconnect") return disconnect(provider);
     if (action === "cancel") {
-      generations[provider]++;
+      const previous = provider === "google" ? advanceGoogle() : null;
+      if (provider !== "google") generations[provider]++;
       end(provider);
       errors.delete(provider);
+      notifyGoogle(previous, "cancel");
       return status(provider);
     }
     if (action === "configure") {
@@ -489,7 +674,7 @@ function createAccountOAuth({
         !/^[\x21-\x7e]{1,1024}$/.test(conf.client_secret)
       )
         throw Error("Invalid OAuth client secret.");
-      await disconnect(provider);
+      disconnectLocal(provider, "configure");
       save(provider, {
         clientId: conf.client_id,
         ...(conf.client_secret
@@ -499,6 +684,12 @@ function createAccountOAuth({
       return status(provider);
     }
     if (action === "connect") {
+      const hasDriveOption = Object.hasOwn(p, "driveReadAccess");
+      if (hasDriveOption && (provider !== "google" || typeof p.driveReadAccess !== "boolean"))
+        throw Error("Drive read access must be a Boolean Google sign-in option.");
+      if (closed) throw Error("Account sign-in is closed.");
+      if (provider === "google" && revokingGoogle)
+        throw Error("Wait for Google disconnect to finish before connecting again.");
       if (sessions.has(provider)) return status(provider);
       const c = config(provider);
       if (!c.id && !(provider === "github" && cli))
@@ -514,9 +705,9 @@ function createAccountOAuth({
           });
       } else {
         try {
-          await google(s, c);
+          await google(s, c, hasDriveOption && p.driveReadAccess === true);
         } catch (e) {
-          end(provider);
+          if (sessions.get(provider) === s) end(provider);
           throw e;
         }
       }
@@ -546,6 +737,9 @@ function createAccountOAuth({
     rpc,
     token,
     disconnect,
+    acquireGoogleGrant,
+    isGoogleGrantCurrent,
+    invalidateGoogleGrant,
     githubRepos,
     githubApi,
     async githubApprovalToken(expectedAccount,signal){
@@ -557,10 +751,12 @@ function createAccountOAuth({
     },
     cliLinked: () => !!read("github").cliLinked,
     close() {
-      for (const p of Object.keys(ENDPOINTS)) {
-        generations[p]++;
-        end(p);
-      }
+      if (closed) return;
+      closed = true;
+      const previous = advanceGoogle();
+      generations.github++;
+      for (const p of Object.keys(ENDPOINTS)) end(p);
+      notifyGoogle(previous, "close");
     },
   };
 }

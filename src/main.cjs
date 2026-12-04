@@ -964,11 +964,23 @@ async function start() {
   };
   managed = require("./managed-accounts.cjs").createManagedAccounts({
     ...oauthIO,
+    googleWorkspacePilot: true,
     onReturn: show,
     onConnected:(id)=>{autopilot?.wake("Account connected");profileLearning?.connected(id);},
   });
-  const nativeAccounts = createAccountOAuth({...oauthIO,build:(require("../package.json").agoragentic||{}).oauth||{},bundledGh:path.join(nativeResources,"github-cli",platform.exe("gh"))}),
+  let googleWorkspace;
+  const nativeAccounts = createAccountOAuth({...oauthIO,build:(require("../package.json").agoragentic||{}).oauth||{},bundledGh:path.join(nativeResources,"github-cli",platform.exe("gh")),
+    onGoogleGrantInvalidated:()=>googleWorkspace?.close()}),
     notion = createNotionHosted(oauthIO);
+  const googleTransport = require("./google-workspace-mcp.cjs").createGoogleWorkspaceMcp({
+    acquireGrant:nativeAccounts.acquireGoogleGrant,isGrantCurrent:nativeAccounts.isGoogleGrantCurrent,
+    onUnauthorized:nativeAccounts.invalidateGoogleGrant,clientVersion:app.getVersion(),
+  });
+  googleWorkspace = require("./google-workspace-viewer.cjs").createGoogleWorkspaceViewer({
+    transport:googleTransport,acquireGrant:nativeAccounts.acquireGoogleGrant,
+    onClosed:payload=>{if(mainWindow&&!mainWindow.isDestroyed())mainWindow.webContents.send("desk:google-workspace-closed",payload);},
+  });
+  app.once("before-quit",()=>googleWorkspace.close());
   accounts = {
     token: (provider) =>
       provider === "notion" ? null : nativeAccounts.token(provider),
@@ -994,7 +1006,7 @@ async function start() {
       throw Error("Notion uses automatic client registration.");
     },
   };
-  const workAdapters=require("./selected-source-adapters.cjs").createSelectedSourceAdapters({managed,nativeAccounts,notion,
+  const workAdapters=require("./selected-source-adapters.cjs").createSelectedSourceAdapters({managed,nativeAccounts,notion,googleWorkspacePilot:true,
     getCredential:provider=>{
       const key=store.getState().connectorKeys?.[provider];
       return key?safeStorage.decryptString(Buffer.from(key,"base64")):null;
@@ -1056,6 +1068,7 @@ async function start() {
   }
   const basicConnections = createConnections({
     ...projectIO,
+    googleWorkspacePilot: true,
     getCliGithub: () =>
       nativeAccounts.cliLinked() ? nativeAccounts.githubRepos : null,
     async getCredential(provider) {
@@ -1303,8 +1316,12 @@ async function start() {
     allowed:(agentId)=>Boolean(store.getState().personalAgents?.agents?.find((a)=>a.id===agentId)?.tools?.includes("market.use"))});
   // Agent OS: preview and request hosted deployments of a checked project, with your own marketplace key.
   const agentOs=require("./agent-os.cjs").createAgentOs({...store,getToken});
-  // Your own wallet (WalletConnect: Desktop holds no keys) and x402 pay-per-request from it, within your limits.
-  const wallet=require("./wallet-connect.cjs").createWalletConnect({...store,dataDir:directory,encrypt,decrypt,onChange:()=>{if(mainWindow&&!mainWindow.isDestroyed())mainWindow.webContents.send("desk:wallet");}});
+  // Wallet keys stay with the provider; both transports use the same budgets and receipts.
+  const wallet=require("./wallet.cjs").createWallet({...store,dataDir:directory,encrypt,decrypt,
+    assets:()=>require("./wallet-browser-assets.cjs").loadBrowserWalletAssets(),
+    openExternal:url=>shell.openExternal(url),
+    onChange:()=>{if(mainWindow&&!mainWindow.isDestroyed())mainWindow.webContents.send("desk:wallet");}});
+  app.once("before-quit",()=>void wallet.dispose().catch(()=>{}));
   const walletFunding=require("./wallet-funding.cjs").createWalletFunding({...store,wallet});
   const x402=require("./x402-pay.cjs").createX402({...store,wallet,usage,
     allowed:(agentId)=>Boolean(store.getState().personalAgents?.agents?.find((a)=>a.id===agentId)?.tools?.includes("wallet.pay")),
@@ -1359,7 +1376,9 @@ async function start() {
   const memoryAgentTimer=setInterval(()=>{if(store.getState().memoryAgent?.enabled)void agentMemory.memoryRpc("refreshGithub").catch(()=>{});},15*60*1000);
   memoryAgentTimer.unref();
   app.once("before-quit",()=>clearInterval(memoryAgentTimer));
-  const userProfile=require("./profile-local.cjs").createLocalProfile({store,localRunner:getLocalRunner, readEvidence:(source,signal)=>managed.profileEvidence(source,signal)});
+  const userProfile=require("./profile-local.cjs").createLocalProfile({store,localRunner:getLocalRunner,
+    allowSource:require("./user-profile.cjs").allowGooglePilotProfileSource,
+    readEvidence:(source,signal)=>managed.profileEvidence(source,signal)});
   // A file for your profile (a CV, bio or work sample), chosen by you.
   async function pickProfileFile(extra={}){
     const picked=await dialog.showOpenDialog(mainWindow,{title:"Add a file to your profile",properties:["openFile"],filters:[{name:"Documents",extensions:["pdf","docx","txt","md"]}]});
@@ -1466,11 +1485,16 @@ async function start() {
   app.once("before-quit",()=>{clearInterval(goalTimer);goalRoutines.close();primeGoals.close();});
   const webSearch=require("./web-search.cjs").createWebSearch({...store,encrypt,decrypt});
   // Getting to know you (Linger's AnotherMe setup cards in Prime's chat), then automatic profile and wiki learning.
-  const LEARN_APPS=new Set(["gmail","outlook","googlecalendar","github","notion"]);
+  const LEARN_APPS=new Set(["outlook","github","notion"]);
   const learnableApps=async()=>(await managed.snapshot()).providers.filter(x=>x.connected&&x.canRead!==false&&LEARN_APPS.has(x.id)).map(x=>({id:x.id,label:x.label}));
+  const setupConnectedApps=async()=>{
+    const [managedStatus,directStatus]=await Promise.all([managed.snapshot(),accounts.rpc("snapshot")]);
+    return require("./profile-setup.cjs").profileSetupConnectedApps(managedStatus,directStatus);
+  };
   profileSetup=require("./profile-setup.cjs").createProfileSetup({...store,
+    googleWorkspacePilot:true,
     openPrime:async()=>{const snap=await personalAgents.rpc("snapshot");const prime=snap.agents.find(a=>a.primary);return {id:prime.id,name:prime.name,conversationId:await personalAgents.rpc("open",{id:prime.id})};},
-    connectedApps:learnableApps,
+    connectedApps:setupConnectedApps,
     readApp:(id)=>managed.read(id,true),
     fetchPage:(url)=>webSearch.open({url}),
     userProfile,
@@ -1744,6 +1768,10 @@ async function start() {
     if (action === "checkUpdates") return updater ? updater.check({ manual: true }) : null;
     if (action === "restartToUpdate") return updater ? updater.restartToUpdate() : null;
     if (action === "cancelUpdate") return updater ? updater.cancelWaiting() : null;
+    if (action === "contactSupport") {
+      const subject = encodeURIComponent("Agoragentic Desktop " + app.getVersion() + " support");
+      return shell.openExternal("mailto:support@agoragentic.com?subject=" + subject).then(() => true);
+    }
     // An update this copy can't install itself (portable copy, read-only app folder): open its release page.
     if (action === "openUpdatePage") {
       const url = updater?.status().url;
@@ -2036,6 +2064,7 @@ async function start() {
     assistantTools:(a,p)=>{if(a==="catalog")return assistantTools.catalog();if(a==="execute")return assistantTools.execute(p.name,p.input||p);throw Error("Unknown assistant tools action.");},
     autopilot: agentControl,
     accounts: accounts.rpc,
+    googleWorkspace: googleWorkspace.rpc,
     managed: managed.rpc,
     platforms,
     market: (a, p) => market(a, p),
@@ -2131,6 +2160,9 @@ async function start() {
   mainWindow.on("hide", voice.cancel);
   mainWindow.on("hide", () => voiceLive?.end("window hidden"));
   mainWindow.webContents.on("render-process-gone", voice.cancel);
+  mainWindow.webContents.on("render-process-gone",()=>googleWorkspace.close());
+  mainWindow.webContents.on("did-start-navigation",(details)=>{if(details.isMainFrame)googleWorkspace.close();});
+  mainWindow.once("closed",()=>googleWorkspace.close());
   mainWindow.webContents.on("did-start-navigation", (details) => { if (details.isMainFrame) voice.cancel(); });
   if (installed) {
     tray = require("./desktop-tray.cjs").createDesktopTray({

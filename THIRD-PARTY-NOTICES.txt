@@ -1,5 +1,10 @@
 Agoragentic Desktop includes these components in its Windows distribution.
 
+Base Account SDK (@base-org/account) 2.6.0
+https://github.com/base/account-sdk
+Apache License 2.0. The pinned browser bundle and its LICENSE are included
+under node_modules/@base-org/account in the application archive.
+
 WalletConnect Sign Client 2.26.1 and its WalletConnect dependencies
 https://github.com/WalletConnect/walletconnect-monorepo
 WalletConnect Community License (20 August 2025), not Apache-2.0.

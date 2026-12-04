@@ -1,3 +1,4 @@
+import { mountGoogleWorkspace } from "./google-workspace.js";
 const PROVIDERS = [
   {
     id: "notion",
@@ -17,8 +18,8 @@ const PROVIDERS = [
     id: "google",
     label: "Google",
     method: "Desktop OAuth + PKCE",
-    scopes: "Profile, Gmail read and send, Drive metadata and Calendar read-only",
-    help: "Sending email still requires approval in Desktop. Advanced setup accepts your own Google Desktop OAuth client.",
+    scopes: "Profile, Gmail read-only, Drive metadata read-only and Calendar read-only",
+    help: "Optional read-only Workspace viewer for Gmail, Drive metadata and Calendar. Nothing is sent or copied into chat.",
   },
 ];
 const make = (tag, className, text) => {
@@ -35,7 +36,7 @@ function field(label, name, type = "text") {
   wrapper.append(input);
   return { wrapper, input };
 }
-export async function mountAccountOnboarding(root, app, { onConnected } = {}) {
+export async function mountAccountOnboarding(root, app, { onConnected, onGoogleWorkspace } = {}) {
   root.replaceChildren();
   const panel = make("section", "panel account-onboarding");
   panel.append(
@@ -47,11 +48,21 @@ export async function mountAccountOnboarding(root, app, { onConnected } = {}) {
     ),
   );
   const cards = make("div", "account-cards");
+  const workspaceHost = make("div", "google-workspace-host");
+  workspaceHost.hidden = true;
   panel.append(cards);
+  panel.append(workspaceHost);
   root.append(panel);
   let timer;
   let refreshing = false;
   const controls = new Map();
+  let workspaceViewer = null;
+  const openWorkspace = () => {
+    if (onGoogleWorkspace) return onGoogleWorkspace();
+    workspaceViewer?.dispose();
+    cards.hidden = true; workspaceHost.hidden = false;
+    workspaceViewer = mountGoogleWorkspace(workspaceHost, app, { onClose: () => { workspaceViewer = null; workspaceHost.hidden = true; cards.hidden = false; } });
+  };
   const call = (action, payload) => {
     if (typeof app.accounts !== "function")
       return Promise.reject(new Error("Account connections are unavailable."));
@@ -75,6 +86,7 @@ export async function mountAccountOnboarding(root, app, { onConnected } = {}) {
     if (unavailable) item.status.textContent = "Google sign-in is unavailable in this build: publisher setup is not configured. Advanced users can supply a Google Desktop OAuth client below.";
     item.disconnect.hidden = !connected && !pending;
     item.cancel.hidden = !pending;
+    item.workspace.hidden = provider.id !== "google" || !connected;
     item.connect.textContent = connected
       ? "Reconnect"
       : provider.id === "notion"
@@ -108,7 +120,7 @@ export async function mountAccountOnboarding(root, app, { onConnected } = {}) {
     details.append(
       make("dt", "", "Method"),
       make("dd", "", provider.method),
-      make("dt", "", "Scopes"),
+      make("dt", "", provider.id === "google" ? "Workspace viewer scope" : "Scopes"),
       make("dd", "", provider.scopes),
     );
     card.append(details);
@@ -158,7 +170,11 @@ export async function mountAccountOnboarding(root, app, { onConnected } = {}) {
     cancel.type = "button";
     const disconnect = make("button", "btn", "Disconnect");
     disconnect.type = "button";
-    actions.append(connect, cancel, disconnect);
+    const workspace = make("button", "btn", "Open read-only Workspace");
+    workspace.type = "button";
+    workspace.hidden = true;
+    workspace.addEventListener("click", openWorkspace);
+    actions.append(connect, cancel, disconnect, workspace);
     card.append(actions);
     cards.append(card);
     controls.set(provider.id, {
@@ -166,6 +182,7 @@ export async function mountAccountOnboarding(root, app, { onConnected } = {}) {
       connect,
       cancel,
       disconnect,
+      workspace,
       cliHint,
       clientId: client.input,
     });
@@ -203,8 +220,8 @@ export async function mountAccountOnboarding(root, app, { onConnected } = {}) {
   }
   await refresh();
   timer = setInterval(() => {
-    if (!root.isConnected) return clearInterval(timer);
+    if (!root.isConnected) { workspaceViewer?.dispose(); return clearInterval(timer); }
     refresh().catch(() => {});
   }, 2500);
-  return { refresh: () => refresh(), close: () => clearInterval(timer) };
+  return { refresh: () => refresh(), close: () => { clearInterval(timer); workspaceViewer?.dispose(); } };
 }

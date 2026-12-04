@@ -1,7 +1,7 @@
 {
   "name": "agoragentic-desktop",
   "productName": "Agoragentic Desktop",
-  "version": "0.19.13",
+  "version": "0.19.14",
   "private": true,
   "license": "Apache-2.0",
   "description": "A local workspace for conversations, Marketplace capabilities, and agent handoffs.",
@@ -208,6 +208,7 @@
     "artifactName": "Agoragentic-Desktop-${version}-Windows-${arch}.${ext}"
   },
   "dependencies": {
+    "@base-org/account": "2.6.0",
     "@earendil-works/pi-agent-core": "1.5.2",
     "@earendil-works/pi-ai": "1.5.2",
     "@modelcontextprotocol/sdk": "1.32.2",

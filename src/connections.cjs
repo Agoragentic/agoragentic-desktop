@@ -6,6 +6,7 @@ const crypto = require("node:crypto");
 
 const OFFICIAL_ORIGIN = "https://agoragentic.com";
 const GITHUB_ORIGIN = "https://api.github.com";
+const GOOGLE_PILOT_MESSAGE = "Use the read-only Workspace viewer; Google automation is unavailable during the pilot.";
 const ACCOUNT_ORIGINS = Object.freeze({
   github: GITHUB_ORIGIN,
   slack: "https://slack.com",
@@ -257,6 +258,7 @@ function createConnections({
   getCredential,
   getCliGithub,
   clearCredential,
+  googleWorkspacePilot = false,
 } = {}) {
   if (typeof getState !== "function" || typeof updateState !== "function")
     throw new TypeError("getState and updateState are required");
@@ -264,6 +266,8 @@ function createConnections({
     throw new TypeError("fetchImpl must be a function");
   ensure(getState());
   return async function connections(action, payload = {}) {
+    if (googleWorkspacePilot && (action === "readGmail" || action === "readGoogleDrive"))
+      throw Error(GOOGLE_PILOT_MESSAGE);
     const state = getState();
     const store = ensure(state);
     if (action === "snapshot") return safeRecord(store);
@@ -610,6 +614,12 @@ function createConnections({
     }
     if (action === "accountStatus") {
       const provider = safeAccountProvider(payload.provider);
+      if (googleWorkspacePilot && provider === "google") return {
+        provider,
+        connected: Boolean(state.accounts?.google?.token || state.connectorKeys?.google),
+        canRead: false,
+        reason: GOOGLE_PILOT_MESSAGE,
+      };
       if (typeof getCredential !== "function")
         return { provider, connected: false, reason: "host vault unavailable" };
       const credential = await getCredential(provider);
@@ -966,5 +976,6 @@ module.exports = {
   scanFolder,
   OFFICIAL_ORIGIN,
   GITHUB_ORIGIN,
+  GOOGLE_PILOT_MESSAGE,
   ECOSYSTEM_SOURCES,
 };

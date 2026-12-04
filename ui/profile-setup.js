@@ -20,35 +20,66 @@ export function appendProfileSetupCard(article, app, message) {
   article.append(card);
   if (message.setupResult) { card.append(el("p", "profile-setup-result", "✓ " + message.setupResult)); return; }
   const status = el("p", "status"); status.setAttribute("role", "status");
-  let timer = null, drawn = false;
+  let timer = null, drawn = false, disposed = false, renderRevision = 0, unsubscribe = null;
   card.append(status);
   const fail = (e) => { status.textContent = e.message; };
   async function render() {
+    const revision = ++renderRevision;
     clearTimeout(timer);
+    if (disposed || !card.isConnected) { disposed = true; unsubscribe?.(); return; }
     // The chat attaches the message after this card is built, so only a later refresh stops when it is gone.
     if (drawn && !card.isConnected) return;
     drawn = true;
     let st;
     try { st = await app.profileSetup("status"); } catch (e) { return fail(e); }
+    if (revision !== renderRevision || disposed || !card.isConnected) return;
+    const direct = {};
+    if (typeof app.accounts === "function") {
+      for (const provider of ["google", "github"]) {
+        try { direct[provider] = await app.accounts("status", { provider }); } catch { direct[provider] = null; }
+      }
+    }
+    if (revision !== renderRevision || disposed || !card.isConnected) return;
     if (st.stage !== message.setup) { card.replaceChildren(el("p", "profile-setup-result", "✓ " + ((message.setup === "apps" ? st.appsResult : st.sourcesResult) || "Answered"))); return; }
     const body = el("div", "profile-setup-body");
     if (message.setup === "apps") {
-      const connected = new Set(st.connected.map((c) => c.id));
+      const live = new Map((st.connected || []).map((c) => [c.id, { ...c, status: c.status || "connected", connected: c.connected !== false }]));
+      const mergeDirect = (provider, ids) => {
+        const snapshot = direct[provider];
+        if (!snapshot || !["connected", "pending", "error"].includes(snapshot.status)) return;
+        for (const id of ids) live.set(id, { id, label: LABELS[id] || id, status: snapshot.status, error: snapshot.error || null, direct: provider, canLearn: false });
+      };
+      mergeDirect("google", ["gmail", "googlecalendar"]);
+      mergeDirect("github", ["github"]);
+      const connected = new Set([...live].filter(([, item]) => item.status === "connected" || item.connected === true).map(([id]) => id));
       const row = (ids) => {
         const list = el("div", "profile-setup-apps");
         for (const id of ids) {
-          const item = el("div", "profile-setup-app" + (connected.has(id) ? " is-connected" : ""));
+          const current = live.get(id), isConnected = connected.has(id), pending = current?.status === "pending" || current?.status === "authorizing";
+          const viewerOnly = current?.direct === "google" || (st.viewerOnlyApps || []).includes(id);
+          const item = el("div", "profile-setup-app" + (isConnected ? " is-connected" : pending ? " is-pending" : ""));
           item.append(el("strong", "", LABELS[id] || id));
-          if (connected.has(id)) item.append(el("span", "mcp-state is-ok", "Connected"));
-          else item.append(button("Connect", async () => {
+          if (isConnected) item.append(el("span", "mcp-state is-ok", viewerOnly ? "Connected · viewer only" : "Connected"));
+          else if (pending) item.append(el("span", "mcp-state", "Connecting…"));
+          else {
+            if (current?.error) item.append(el("span", "mcp-state is-error", "Connection failed — retry"));
+            item.append(button(current?.error ? "Retry" : "Connect", async (event) => {
+            event.currentTarget.disabled = true;
             status.textContent = "Opening " + (LABELS[id] || id) + "…";
             try {
-              const snap = await app.managed("snapshot");
-              if (!snap.configured) { status.textContent = "Add your Composio key in Connections first, then connect here."; app.openConnections?.(); return; }
-              await app.managed("connect", { provider: id });
+              const directProvider = id === "gmail" || id === "googlecalendar" ? "google" : id === "github" ? "github" : null;
+              if (directProvider && typeof app.accounts === "function" && direct[directProvider]?.configured) await app.accounts("connect", { provider: directProvider });
+              else {
+                const snap = await app.managed("snapshot");
+                if (!snap.configured) { status.textContent = "Add your Composio key in Connections first, then connect here."; app.openConnections?.(); return; }
+                await app.managed("connect", { provider: id });
+              }
               status.textContent = "Finish signing in in your browser. This card updates when it's connected.";
-            } catch (e) { fail(e); }
-          }));
+            } catch (e) { fail(e); event.currentTarget.disabled = false; }
+            }));
+          }
+          if (viewerOnly) item.append(el("p", "muted", "Read-only Workspace view; not used for profile learning."));
+          if (current?.error && !isConnected && !pending) item.append(el("p", "status error", current.error));
           list.append(item);
         }
         return list;
@@ -56,7 +87,7 @@ export function appendProfileSetupCard(article, app, message) {
       body.append(row(st.apps), el("p", "muted", "More options"), row(st.moreApps));
       const actions = el("div", "agent-card-actions");
       const done = button("Done", async () => { done.disabled = true; try { await app.profileSetup("apps", { decision: "done" }); await render(); } catch (e) { fail(e); done.disabled = false; } }, "btn primary");
-      done.disabled = !connected.size;
+      done.disabled = connected.size === 0;
       actions.append(done, button("Skip for now", async () => { try { await app.profileSetup("apps", { decision: "skipped" }); await render(); } catch (e) { fail(e); } }));
       body.append(actions);
       timer = setTimeout(render, 4000);
@@ -81,5 +112,6 @@ export function appendProfileSetupCard(article, app, message) {
     }
     card.replaceChildren(body, status);
   }
+  if (typeof app.onState === "function") unsubscribe = app.onState(() => { void render(); });
   setTimeout(() => void render(), 0);
 }

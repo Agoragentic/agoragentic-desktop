@@ -174,3 +174,29 @@ test("actual disk store preserves scans, sources, receipts and pause state acros
   assert.equal((await restored.tick()).length, 0);
   // Keep isolated evidence on D: for inspection; never touch a real user's profile.
 });
+
+test("actual store list uses projected reads and preserves live heartbeat freshness", async t => {
+  const dir = fs.mkdtempSync(path.join(__dirname, "../.smoke-scan-projection-"));
+  t.after(() => fs.rmSync(dir, { recursive: true, force: true }));
+  const store = openStore(dir);
+  store.updateState(state => {
+    state.conversations.push({ id: "c", messages: Array.from({ length: 4000 }, (_, i) => ({ role: "user", content: "unrelated " + i })) });
+    state.personalAgents = { agents: [{ id: "a", name: "Prime", conversationId: "c" }] };
+    state.agentScans = [];
+  });
+  let fullReads = 0, projectedReads = 0;
+  const scheduler = createScanScheduler({
+    ...store,
+    getState: () => { fullReads++; return store.getState(); },
+    readState: selector => { projectedReads++; return store.readState(selector); },
+    search: async () => ({ results: [] }), open: async () => ({ text: "" }),
+  });
+  await scheduler.rpc("list");
+  assert.equal(fullReads, 0, "list must not clone the full workspace");
+  assert.ok(projectedReads >= 2, "list projects scans and personal agents separately");
+  await scheduler.tick();
+  const snapshot = await scheduler.rpc("list");
+  assert.equal(snapshot.runtime.status, "running");
+  assert.ok(snapshot.runtime.lastTickAt, "heartbeat freshness remains visible after projected reads");
+  assert.equal(fullReads, 0);
+});

@@ -1,0 +1,32 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width,initial-scale=1">
+  <meta name="referrer" content="no-referrer">
+  <title>Connect your wallet · Agoragentic Desktop</title>
+  <link rel="stylesheet" href="/browser-wallet/client.css">
+  <script defer src="/browser-wallet/client.js"></script>
+</head>
+<body>
+  <main>
+    <a class="brand" aria-label="Agoragentic Desktop">agoragentic <span>desktop</span></a>
+    <p class="eyebrow">YOUR WALLET, YOUR CONTROL</p>
+    <h1>Connect with Coinbase</h1>
+    <p class="intro">Use your existing Base account or Coinbase Wallet. This connection shares your public address with Desktop. It does not move funds or authorize spending.</p>
+    <div class="network" id="network"></div>
+    <button id="connect" disabled>Loading wallet…</button>
+    <p id="status" role="status" aria-live="polite">Preparing a private connection to Desktop…</p>
+    <p id="account" class="address"></p>
+    <section id="request" hidden aria-label="Wallet signature request">
+      <p class="eyebrow">REVIEW BEFORE SIGNING</p>
+      <h2>Desktop is requesting a signature</h2>
+      <p>A signature can authorize a payment. Review the network and every field below, then confirm the same request in your wallet.</p>
+      <pre id="details"></pre>
+      <div class="actions"><button id="sign">Review in wallet</button><button id="reject" class="secondary">Reject request</button></div>
+    </section>
+    <button id="disconnect" class="secondary">Cancel connection</button>
+    <footer>Keep this page open while using the wallet. Closing it, changing accounts or restarting Desktop requires a fresh connection. Your password and recovery phrase stay with your wallet.</footer>
+  </main>
+</body>
+</html>

@@ -7,18 +7,40 @@
 const { randomUUID } = require("node:crypto");
 
 const APPS_PROMPT = "Before I help with replies and follow-ups, I'd like to get to know you. The quickest way is to let me see where you talk about work — one account is enough.";
+const PILOT_APPS_PROMPT = "Connect a supported work account to help me learn your preferences, or share links and files in the next step. Google Workspace is available for read-only viewing during the pilot.";
 const SOURCES_PROMPT = "Do you have a personal website or portfolio? Paste a link, or upload your resume and work samples.";
 const APPS = ["gmail", "outlook", "googlecalendar"], MORE_APPS = ["github", "notion"];
 const MAX_LINKS = 5, MAX_FILES = 5;
+
+// Only connections represented by this card count toward completing its step.
+// A legacy managed Google link does not establish a grant for the native viewer.
+function profileSetupConnectedApps(managed = {}, direct = {}) {
+  const learnable = new Set(["outlook", "github", "notion"]);
+  const rows = new Map((managed.providers || [])
+    .filter(app => app.connected && learnable.has(app.id))
+    .map(app => [app.id, { id: app.id, label: app.label, canLearn: app.canRead !== false }]));
+  const connected = account => account?.connected || account?.status === "connected";
+  if (connected(direct.google)) {
+    for (const [id, label] of [["gmail", "Gmail"], ["googlecalendar", "Google Calendar"]])
+      rows.set(id, { id, label, canLearn: false });
+  }
+  if (connected(direct.github) && !rows.has("github"))
+    rows.set("github", { id: "github", label: "GitHub", canLearn: false });
+  return [...rows.values()];
+}
 
 function validLink(link) {
   if (typeof link !== "string" || !link || link.length > 2048 || /\s/.test(link)) return false;
   try { const u = new URL(link); return (u.protocol === "http:" || u.protocol === "https:") && !!u.host; } catch { return false; }
 }
 
-function createProfileSetup({ getState, updateState, openPrime, connectedApps = async () => [], readApp = async () => null, fetchPage, userProfile, notify = () => {}, now = () => Date.now() }) {
+function createProfileSetup({ getState, updateState, openPrime, connectedApps = async () => [], readApp = async () => null, fetchPage, userProfile, googleWorkspacePilot = false, notify = () => {}, now = () => Date.now() }) {
   const read = () => getState().profileSetup || null;
   const stamp = () => new Date(now()).toISOString();
+  const viewerOnlyApps = googleWorkspacePilot ? ["gmail", "googlecalendar"] : [];
+  const appsPrompt = googleWorkspacePilot ? PILOT_APPS_PROMPT : APPS_PROMPT;
+  const connectedAccounts = async () => (await connectedApps().catch(() => [])).map(app =>
+    viewerOnlyApps.includes(app.id) ? { ...app, canLearn: false } : app);
   async function post(fields) {
     const prime = await openPrime();
     const id = randomUUID();
@@ -49,7 +71,7 @@ function createProfileSetup({ getState, updateState, openPrime, connectedApps = 
     }
     updateState((x) => { x.profileSetup = { stage: "posting", at: stamp() }; });
     try {
-      const card = await post({ kind: "profile-setup", setup: "apps", content: APPS_PROMPT, apps: APPS, moreApps: MORE_APPS });
+      const card = await post({ kind: "profile-setup", setup: "apps", content: appsPrompt, apps: APPS, moreApps: MORE_APPS });
       updateState((x) => { x.profileSetup = { stage: "apps", conversationId: card.conversationId, appsMessageId: card.id, links: [], files: [], at: stamp() }; });
       return true;
     } catch (e) { updateState((x) => { delete x.profileSetup; }); throw e; }
@@ -57,15 +79,15 @@ function createProfileSetup({ getState, updateState, openPrime, connectedApps = 
 
   async function status() {
     const v = read();
-    const connected = await connectedApps().catch(() => []);
-    return { ...(v || { stage: "none" }), connected, apps: APPS, moreApps: MORE_APPS, maxLinks: MAX_LINKS, maxFiles: MAX_FILES };
+    const connected = await connectedAccounts();
+    return { ...(v || { stage: "none" }), connected, apps: APPS, moreApps: MORE_APPS, viewerOnlyApps: [...viewerOnlyApps], maxLinks: MAX_LINKS, maxFiles: MAX_FILES };
   }
 
   async function answerApps(decision) {
     const v = read();
     if (v?.stage !== "apps") throw Error("This setup step is already answered.");
     if (!["done", "skipped"].includes(decision)) throw Error("Unknown answer.");
-    const connected = await connectedApps().catch(() => []);
+    const connected = await connectedAccounts();
     const result = decision === "skipped" ? "Skip for now" : connected.length ? "Connected" : "Skip for now";
     answerCard(v.appsMessageId, result);
     updateState((s) => { s.profileSetup.stage = "sources"; s.profileSetup.appsResult = result; });
@@ -101,7 +123,7 @@ function createProfileSetup({ getState, updateState, openPrime, connectedApps = 
     const shared = (v.links || []).length + (v.files || []).length;
     const result = decision === "skipped" && !shared ? "Skip" : "That's all";
     answerCard(v.sourcesMessageId, result);
-    const connected = await connectedApps().catch(() => []);
+    const connected = (await connectedAccounts()).filter(app => app.canLearn !== false);
     updateState((s) => { s.profileSetup.stage = "done"; s.profileSetup.sourcesResult = result; s.profileSetup.finishedAt = stamp(); });
     if (!connected.length && !shared) {
       await post({ content: "No problem. I'll get to know you as we talk, and you can connect apps anytime in Connections." });
@@ -146,4 +168,4 @@ function createProfileSetup({ getState, updateState, openPrime, connectedApps = 
   return { rpc, ensure, addedFile, status, APPS_PROMPT, SOURCES_PROMPT };
 }
 
-module.exports = { createProfileSetup, APPS_PROMPT, SOURCES_PROMPT, validLink };
+module.exports = { createProfileSetup, profileSetupConnectedApps, APPS_PROMPT, SOURCES_PROMPT, validLink };

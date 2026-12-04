@@ -15,7 +15,7 @@ test("component manifest is deterministic and current", () => {
   assert.equal(result.status, 0, result.stderr);
   const manifest = JSON.parse(fs.readFileSync(manifestPath, "utf8"));
   assert.equal(manifest.schema, "agoragentic.desktop.component-manifest.v1");
-  assert.equal(manifest.productionPackageCount, 325);
+  assert.equal(manifest.productionPackageCount, 402);
   assert.ok(manifest.productionPackages.some((entry) => entry.optional));
   assert.ok(manifest.productionPackages.every((entry) => entry.version && entry.license && (entry.location === "." || entry.integrity)));
   assert.ok(manifest.productionPackages.filter((entry) => entry.optional).every((entry) => Array.isArray(entry.os) || Array.isArray(entry.cpu) || Array.isArray(entry.libc) || entry.name === "undici"));

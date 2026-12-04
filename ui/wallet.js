@@ -14,6 +14,7 @@ export async function mountWallet(host, app) {
   let pairingLink = null;
   let pairingMessage = null;
   let statusMessage = null;
+  let selectedNetwork = "eip155:8453";
   const setStatus = (message) => { statusMessage = message || ""; status.textContent = statusMessage; };
   async function render() {
     const version = ++renderVersion;
@@ -46,13 +47,21 @@ export async function mountWallet(host, app) {
         try { await app.wallet("disconnect"); } catch (e) { setStatus(e.message || String(e)); }
         await render();
       });
-      const go = btn(pairing ? "Waiting for your wallet…" : "Connect wallet", "btn primary", async () => {
+      const network = el("select"); network.setAttribute("aria-label", "Coinbase wallet network");
+      for (const [value, label] of [["eip155:8453", "Base"], ["eip155:84532", "Base Sepolia · test network"]]) {
+        const option = el("option", "", label); option.value = value; network.append(option);
+      }
+      network.value = selectedNetwork;
+      network.onchange = () => { if (pairingPhase === "idle") selectedNetwork = network.value; };
+      network.disabled = pairing;
+      const beginConnection = async (method, chain) => {
         const attempt = ++pairingAttempt;
         pairingPhase = "starting";
         pairingVisible = true;
+        network.disabled = true;
         pairingLink = null;
         statusMessage = null;
-        pairingMessage = "Pairing is pending. Cancel connection before changing WalletConnect project settings.";
+        pairingMessage = method === "connectBrowser" ? "Continue in your browser with Coinbase. Keep the wallet page open after connecting." : "Pairing is pending. Cancel connection before changing WalletConnect project settings.";
         for (const control of conn.querySelectorAll("details input, details button")) control.disabled = true;
         try { await render(); } catch (e) {
           if (attempt === pairingAttempt) {
@@ -64,11 +73,11 @@ export async function mountWallet(host, app) {
         }
         if (attempt !== pairingAttempt || !pairingVisible) return;
         try {
-          const { uri, qrSvg } = await app.wallet("connect");
+          const { uri, qrSvg } = await app.wallet(method, chain ? { chain } : {});
           if (attempt !== pairingAttempt || !pairingVisible) return;
           pairingPhase = "awaiting";
-          pairingLink = { uri, qrSvg };
-          pairingMessage = null;
+          pairingLink = uri ? { uri, qrSvg } : null;
+          if (method !== "connectBrowser") pairingMessage = null;
           await render();
         } catch (e) {
           if (attempt !== pairingAttempt) return;
@@ -79,7 +88,9 @@ export async function mountWallet(host, app) {
           setStatus(e.message || String(e));
           await render();
         }
-      });
+      };
+      const go = btn(pairing ? "Waiting for your wallet…" : "Other wallets · QR", "btn", () => beginConnection("connect"));
+      const coinbase = btn("Coinbase / Base account", "btn primary", () => beginConnection("connectBrowser", network.value));
       function renderQr() {
         qrBox.replaceChildren();
         if (!pairingLink) return;
@@ -93,7 +104,9 @@ export async function mountWallet(host, app) {
         qrBox.append(el("p", "muted", "Scan with your wallet app, or copy it into a desktop wallet. Approve the connection there."), copy);
       }
       go.disabled = pairing;
-      conn.append(el("p", "muted", w.usingDefaultProjectId ? "Ready to connect. Desktop includes a publishable Agoragentic WalletConnect project; no setup is required." : "Project ID override saved. Connect with a wallet app (MetaMask, Coinbase Wallet, Rainbow and others)."), go, qrBox);
+      coinbase.disabled = pairing;
+      conn.append(el("p", "muted", "Coinbase uses its browser and passkey connection. Choose the network, then continue with your existing account. Other compatible wallets can scan a WalletConnect QR code."), network, coinbase, go, qrBox);
+      conn.append(el("p", "muted", w.usingDefaultProjectId ? "WalletConnect is ready to use; no project setup is required." : "A custom WalletConnect project is configured."));
       renderQr();
       if (pairing) conn.append(cancel);
       const advanced = document.createElement("details");

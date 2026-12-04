@@ -146,6 +146,11 @@ function verifyPackage(appDir,source,{signed=false}={}) {
     if(installed.version!==dependency.version)throw Error("Packaged dependency differs from locked compatibility version: "+dependency.name);
   }
   const dependencyPackages=verifyDependencyClosure(file);
+  // The Coinbase UI loads this exact pinned browser artifact rather than a CDN.
+  for(const relative of ["node_modules/@base-org/account/dist/base-account.min.js","node_modules/@base-org/account/LICENSE"]){
+    if(!asar.extractFile(file,relative.split("/").join(path.sep)).equals(fs.readFileSync(path.join(source,relative))))
+      throw Error("Coinbase browser asset differs from packaged source: "+relative);
+  }
   for(const [dir,executable] of runtimeFiles(mac)){
     const packaged=fs.readFileSync(path.join(resources,dir,executable));
       if(mac&&signed&&executable!=="LICENSE"){
