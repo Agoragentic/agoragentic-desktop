@@ -27,6 +27,10 @@ jobs:
         run: node --test tests/release-oauth.test.cjs tests/workspace-recovery.test.cjs tests/workspace-backups.test.cjs tests/reply-stream.test.cjs tests/chat-reliability.test.cjs tests/personal-agents.test.cjs tests/inference-stream.test.cjs tests/work-overview.test.cjs tests/work-overview-ui.test.cjs tests/smoke-workspace-storage.test.cjs tests/workspace-transactions.test.cjs tests/profile-local.test.cjs tests/profile-auto-learning.test.cjs tests/chat.test.cjs tests/chat-schedules.test.cjs tests/chat-managed-resources.test.cjs tests/scheduled-specialist-reliability.test.cjs tests/github-repo-watch.test.cjs tests/conversation-work-sources.test.cjs tests/trust-check.test.cjs tests/prime-turn-progress.test.cjs tests/scheduled-chat.test.cjs tests/mcp-connectors.test.cjs tests/mcp-approvals-ui.test.cjs tests/agent-browser.test.cjs tests/agent-commerce.test.cjs tests/spend-assurance.test.cjs tests/x402-pay.test.cjs tests/x402-budget.test.cjs tests/providers.test.cjs tests/subscription-runtimes.test.cjs tests/room-plans.test.cjs tests/room-agents.test.cjs
       - name: Check main process and UI syntax
         run: node scripts/check-source-syntax.cjs
+      - name: Check workspace parity and generated capability inventory
+        run: |
+          node scripts/generate-capability-inventory.cjs --check
+          node --test tests/runtime-capabilities.test.cjs tests/capability-inventory.test.cjs tests/remote-workspace.test.cjs tests/messaging-gateways.test.cjs tests/messaging-replies.test.cjs tests/messaging-service.test.cjs
       - name: Check proactive privacy and package dependency closure
         run: node --test tests/proactive.test.cjs tests/package-license.test.cjs tests/component-manifest.test.cjs
       - name: Check setup and wallet recovery behavior
@@ -55,6 +59,7 @@ jobs:
           AG_GOOGLE_SMOKE_DIR: ${{ runner.temp }}/desktop-google-workspace
           AG_BROWSER_WALLET_SMOKE_DIR: ${{ runner.temp }}/desktop-browser-wallet
           AG_INSTALLED_WALLET_SMOKE_DIR: ${{ runner.temp }}/desktop-wallet-main
+          AG_PARITY_SMOKE_DIR: ${{ runner.temp }}/desktop-parity
         shell: bash
         run: |
           set -euo pipefail
@@ -63,6 +68,7 @@ jobs:
           node scripts/smoke-google-workspace.cjs
           node scripts/smoke-wallet-browser.cjs
           node scripts/smoke-wallet-installed.cjs
+          node scripts/smoke-parity.cjs
       - name: Retain native recovery evidence
         if: always()
         uses: actions/upload-artifact@v4
@@ -82,5 +88,8 @@ jobs:
             ${{ runner.temp }}/desktop-wallet-main/receipt.json
             ${{ runner.temp }}/desktop-wallet-main/*.png
             ${{ runner.temp }}/desktop-wallet-main/failure.txt
+            ${{ runner.temp }}/desktop-parity/receipt.json
+            ${{ runner.temp }}/desktop-parity/*.png
+            ${{ runner.temp }}/desktop-parity/failure.txt
           include-hidden-files: true
           retention-days: 7

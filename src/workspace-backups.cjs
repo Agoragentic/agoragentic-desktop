@@ -1,27 +1,58 @@
 "use strict";
 const fs=require("node:fs"),path=require("node:path"),crypto=require("node:crypto"),zlib=require("node:zlib"),{promisify}=require("node:util");
 const {validate,atomic}=require("./store.cjs");
+const {version:appVersion}=require("../package.json");
 const scrypt=promisify(crypto.scrypt),gzip=promisify(zlib.gzip),gunzip=promisify(zlib.gunzip);
 const MAX=256*1024*1024, MAGIC=Buffer.from("AGBACKUP1\n");
+const RECEIPT_LIMIT=32, PREVIEW_LIFETIME_MS=10*60*1000;
 function password(value){if(typeof value!=="string"||value.length<12||value.length>1024)throw Error("Use a backup passphrase of 12 to 1024 characters.");return value;}
 function historyArchive(archive){
  validate(archive.workspace);
  if(typeof archive.created!=="string"||!Number.isFinite(Date.parse(archive.created))||archive.workspace.conversations.some(c=>(c.messages||[]).some(m=>!m||typeof m!=="object"||Array.isArray(m))||(c.actionReceipts!==undefined&&!Array.isArray(c.actionReceipts))))throw Error("The backup contains unsupported history records. No data was changed.");
  return archive;
 }
-function importHistory(store,archive,now=Date.now){
- historyArchive(archive);const ids=[];
- store.updateState(state=>{
+function appendHistory(state,archive,now){
+ const ids=[];
   for(const original of archive.workspace.conversations){
    const id=crypto.randomUUID();ids.push(id);
    const messages=(original.messages||[]).map(message=>({role:message.role==="user"?"user":"assistant",kind:"restored-history",privateWork:true,content:typeof message.content==="string"&&message.content?message.content:"Restored record\n"+JSON.stringify(message,null,2),created:typeof message.created==="string"?message.created:archive.created,restoredRecord:message}));
    if(original.actionReceipts?.length)messages.push({role:"assistant",kind:"restored-history",privateWork:true,content:"Restored receipts (historical; no action will be replayed)\n"+JSON.stringify(original.actionReceipts,null,2),restoredRecord:{actionReceipts:original.actionReceipts}});
    state.conversations.push({id,title:"Restored · "+(typeof original.title==="string"?original.title:"Conversation").slice(0,140),messages,created:new Date(now()).toISOString(),updated:new Date(now()).toISOString(),restoredFrom:{created:archive.created,conversationId:original.id}});
   }
- });return {restored:ids.length,conversationIds:ids};
+ return {restored:ids.length,conversationIds:ids};
+}
+function importHistory(store,archive,now=Date.now){
+ historyArchive(archive);
+ return store.updateState(state=>appendHistory(state,archive,now));
+}
+function sourceProfileLabel(state){
+ const id=state.desktopProfile?.id;
+ return id ? crypto.createHash("sha256").update("agoragentic-backup-source-v1\0").update(id).digest("hex").slice(0,16) : null;
+}
+function archiveProvenance(archive,bytes){
+ const label=archive.provenance?.sourceProfile;
+ return {
+  format:archive.format,
+  appVersion:archive.provenance?.appVersion??null,
+  sourceProfile:label ? "Workspace "+label : null,
+  sha256:crypto.createHash("sha256").update(bytes).digest("hex"),
+ };
+}
+function validateProvenance(archive){
+ const metadata=archive.provenance;
+ if(metadata===undefined)return; // Archives from older versions have no provenance fields.
+ if(!metadata||typeof metadata.appVersion!=="string"||metadata.appVersion.length>80||
+    !/^\d+\.\d+\.\d+(?:-[\w.-]+)?(?:\+[\w.-]+)?$/.test(metadata.appVersion)||
+    metadata.sourceProfile!==sourceProfileLabel(archive.workspace))throw Error("provenance");
+}
+function appendReceipt(state,receipt){
+ const previous=Array.isArray(state.backupProvenanceReceipts)?state.backupProvenanceReceipts:[];
+ state.backupProvenanceReceipts=[receipt,...previous.slice(0,RECEIPT_LIMIT-1)];
 }
 async function seal(state,passphrase){
- validate(state);const raw=Buffer.from(JSON.stringify({format:1,created:new Date().toISOString(),workspace:state}));
+ validate(state);
+ const provenance={appVersion,sourceProfile:sourceProfileLabel(state)};
+ const raw=Buffer.from(JSON.stringify({format:1,created:new Date().toISOString(),provenance,workspace:state}));
  if(raw.length>MAX)throw Error("Workspace exceeds the 256 MB portable backup limit.");
  const salt=crypto.randomBytes(16),iv=crypto.randomBytes(12),key=await scrypt(password(passphrase),salt,32),cipher=crypto.createCipheriv("aes-256-gcm",key,iv);
  try{cipher.setAAD(MAGIC);const compressed=await gzip(raw);const body=Buffer.concat([cipher.update(compressed),cipher.final()]);return Buffer.concat([MAGIC,salt,iv,cipher.getAuthTag(),body]);}finally{key.fill(0);raw.fill(0);}
@@ -32,11 +63,12 @@ async function unseal(bytes,passphrase){
   const offset=MAGIC.length;key=await scrypt(password(passphrase),bytes.subarray(offset,offset+16),32);
   const decipher=crypto.createDecipheriv("aes-256-gcm",key,bytes.subarray(offset+16,offset+28));decipher.setAAD(MAGIC);decipher.setAuthTag(bytes.subarray(offset+28,offset+44));
   const compressed=Buffer.concat([decipher.update(bytes.subarray(offset+44)),decipher.final()]);plain=await gunzip(compressed,{maxOutputLength:MAX});
-  const result=JSON.parse(plain.toString("utf8"));if(result.format!==1)throw Error("format");validate(result.workspace);return result;
+  const result=JSON.parse(plain.toString("utf8"));if(result.format!==1)throw Error("format");validate(result.workspace);validateProvenance(result);return result;
  }catch{throw Error("Backup could not be verified. Check the passphrase and file; no workspace data was changed.");}finally{key?.fill(0);plain?.fill(0);}
 }
 function createWorkspaceBackups({store,directory,now=Date.now}){
  const folder=path.join(directory,"backups");let pending=null,busy=null,dirty=true,lastError=null,lastBackup=null;
+ let previewRevision=0,closed=false;
  const unsubscribe=store.subscribe?.(()=>{dirty=true;});
  async function checkpoint(){
   if(busy)return busy;if(!dirty)return lastBackup;dirty=false;
@@ -49,7 +81,8 @@ function createWorkspaceBackups({store,directory,now=Date.now}){
  }
  return {
   checkpoint,
-  status:()=>({lastBackup,lastError,scope:"Workspace database only. Models, attachments and browser profiles are separate."}),
+  status:()=>({lastBackup,lastError,scope:"Workspace database only. Models, attachments and browser profiles are separate.",
+   receipts:store.readState(state=>Array.isArray(state.backupProvenanceReceipts)?state.backupProvenanceReceipts.slice(0,RECEIPT_LIMIT):[])}),
   async exportTo(file,passphrase){
    if(path.extname(file).toLowerCase()!==".agbackup")throw Error("Use an .agbackup file so workspace database files cannot be overwritten.");
    if(fs.existsSync(file)&&!fs.lstatSync(file).isFile())throw Error("Choose a regular backup file.");
@@ -57,18 +90,39 @@ function createWorkspaceBackups({store,directory,now=Date.now}){
    const bytes=await seal(store.getState(),passphrase);atomic(file,bytes);return {saved:true,path:file};
   },
   async preview(file,passphrase){
+   if(closed)throw Error("The workspace backup manager is closed.");
+   const revision=++previewRevision;
    pending=null;if(fs.statSync(file).size>MAX)throw Error("Backup file exceeds the supported size.");
-   const archive=await unseal(fs.readFileSync(file),passphrase),token=crypto.randomUUID();
+   const bytes=fs.readFileSync(file),archive=await unseal(bytes,passphrase);
+   if(revision!==previewRevision)throw Error("This backup preview was replaced. Preview the backup again.");
    historyArchive(archive);
-   pending={archive,token,expires:now()+10*60*1000};
-   return {token,created:archive.created,conversations:archive.workspace.conversations.length,messages:archive.workspace.conversations.reduce((n,c)=>n+(c.messages?.length||0),0),
+   const at=now(),token=crypto.randomUUID(),provenance=archiveProvenance(archive,bytes);
+   const counts={
+    conversations:archive.workspace.conversations.length,
+    messages:archive.workspace.conversations.reduce((n,c)=>n+(c.messages?.length||0),0),
+    actionReceipts:archive.workspace.conversations.reduce((n,c)=>n+(c.actionReceipts?.length||0),0),
+   };
+   const receipt={id:crypto.randomUUID(),outcome:"previewed",at:new Date(at).toISOString(),created:archive.created,provenance,...counts};
+   store.updateState(state=>appendReceipt(state,receipt));
+   pending={archive,token,expires:at+PREVIEW_LIFETIME_MS,receipt};
+   return {token,created:archive.created,provenance,receipt,...counts,
     explanation:"Restores chat history and receipts as read-only records. Existing work stays intact. Connections, wallets, approvals, schedules and running jobs are not activated. Reconnect accounts on a different computer. Models and attached files are not in this backup."};
   },
   restore(token){
-   if(!pending||pending.token!==token||now()>pending.expires)throw Error("Preview the backup again before restoring it.");
-   const result=importHistory(store,pending.archive,now);pending=null;return result;
+   const at=now();
+   if(pending&&at>=pending.expires)pending=null;
+   if(!pending||pending.token!==token)throw Error("Preview the backup again before restoring it.");
+   const {archive,receipt:preview}=pending;
+   const receipt={...preview,id:crypto.randomUUID(),previewId:preview.id,outcome:"restored",at:new Date(at).toISOString()};
+   const result=store.updateState(state=>{
+    const imported=appendHistory(state,archive,()=>at);
+    appendReceipt(state,receipt);
+    return imported;
+   });
+   pending=null;
+   return {...result,receipt};
   },
-  close(){unsubscribe?.();pending=null;},
+  close(){unsubscribe?.();closed=true;previewRevision++;pending=null;},
  };
 }
 module.exports={createWorkspaceBackups,seal,unseal,historyArchive,importHistory};

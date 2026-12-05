@@ -1277,6 +1277,18 @@ async function start() {
   app.once("before-quit",()=>mcpConnectors.close());
   // The agent's own browser (Nod's "own computer"): a separate Chromium profile; changing steps go through the trust check.
   const vault=require("./vault.cjs").createVault({...store,encrypt,decrypt});
+  const remoteWorkspaces = require("./remote-workspace.cjs").createRemoteWorkspaces({...store,encrypt,decrypt});
+  app.once("before-quit",()=>{void remoteWorkspaces.close();});
+  const messagingGateways = require("./messaging-service.cjs").createMessagingService({
+    ...store, encrypt, decrypt, localRunner:getLocalRunner, providers, notify:notifyConversation,
+  });
+  // Restored unresolved posts become reviewable receipts, never automatic retries.
+  void messagingGateways.start().catch(error => console.error("Messaging recovery:", error.message));
+  const messagingTimer = setInterval(() => {
+    void messagingGateways.rpc("tick").catch(error => console.error("Messaging gateways:", error.message));
+  }, 60000);
+  messagingTimer.unref();
+  app.once("before-quit", () => { clearInterval(messagingTimer); void messagingGateways.close(); });
   // Telegram (Nod): your paired Telegram chat talks to Prime.
   const telegram=require("./telegram.cjs").createTelegram({...store,encrypt,decrypt,
     approvalReview:{
@@ -1666,7 +1678,34 @@ async function start() {
       const snapshot = input.snapshot ? await subscriptions.rpc("snapshot") : null;
       const subs = snapshot ? snapshot.list : await subscriptions.rpc("list", { refresh: !!input.refresh });
       const hosted = Object.entries(PROVIDERS).map(([id, p]) => ({ id, label: p.label, hasKey: !!s.providerKeys?.[id] }));
-      return { current: { provider: s.settings.provider, model: s.settings.model || "", runtime: s.settings.runtime || null, effort: s.settings.effort || null }, local, subscriptions: subs, subscriptionsChecking: snapshot?.checking || false, hosted, workRouting: workRouting.snapshot() };
+      const inference = desktopInference.snapshot();
+      const primePresent = fs.existsSync(path.join(nativeResources,"prime-agent",platform.exe("agoragentic-pa-runner")));
+      const piPresent = fs.existsSync(path.join(__dirname,"..","node_modules","@earendil-works","pi-agent-core","dist","index.js"));
+      const loadedModels = [engine.current()?.model, talkEngine.current()?.model].filter(Boolean);
+      const directModel = s.settings.provider === "starter" ? "agoragentic-starter" :
+        s.settings.provider === "library" ? s.settings.model || s.modelLibrary?.selected : null;
+      const directReady = loadedModels.includes(directModel);
+      const inferenceApi = inference.provider === "api";
+      const inferenceAvailable = inferenceApi ? !!(inference.endpoint && inference.model) : inference.detected[inference.provider] === true;
+      const inferenceSignedIn = !inferenceApi && inference.authenticated[inference.provider] === true;
+      const capabilities = require("./runtime-capabilities.cjs").buildRuntimeCapabilities({
+        local, subscriptions:subs, hosted, localReady:loadedModels.length > 0,
+        selectedAgentRuntime:s.agentRuntime || "prime",
+        agentRuntimes:{
+          prime:{available:primePresent,status:primePresent?"unknown":"not_installed",reason:primePresent?"Bundled tool loop is installed. Desktop checks inference when work starts.":"Prime runner is missing from this installation."},
+          pi:{available:piPresent,status:piPresent?"unknown":"not_installed",reason:piPresent?"Pi is installed. Its bounded read tools require a local model.":"Pi runtime is missing from this installation."},
+          desktop:{available:true,status:directReady?"ready":"unknown",modelSelection:true,reason:directReady?"The selected local model is loaded.":"Desktop checks the selected model or model server when it sends a reply."},
+          "desktop-inference":{
+            available:inferenceAvailable, status:!inferenceAvailable?(inferenceApi?"not_configured":"not_installed"):inferenceSignedIn?"ready":"unknown",
+            provider:inference.provider,streaming:inferenceApi&&/\/chat\/completions\/?$/.test(inference.endpoint),
+            reason:inferenceApi?(inferenceAvailable?"The API is configured. Desktop checks connectivity when you send a request.":"Configure an API endpoint and model first."):
+              !inferenceAvailable?"Install the configured CLI first.":inferenceSignedIn?"The last authentication check found a signed-in CLI.":"CLI sign-in has not been confirmed. Check the provider in Settings.",
+          },
+          ...Object.fromEntries(subs.map(row=>[row.id,{status:row.status,reason:row.message}])),
+          remote:{available:s.settings.provider==="server",status:s.settings.provider==="server"?"unknown":"not_configured",reason:"This row describes model server inference. Remote workspace access uses its own connection."},
+        },
+      });
+      return { current: { provider: s.settings.provider, model: s.settings.model || "", runtime: s.settings.runtime || null, effort: s.settings.effort || null }, local, subscriptions: subs, subscriptionsChecking: snapshot?.checking || false, hosted, capabilities, workRouting: workRouting.snapshot() };
     }
     // Free marketplace sign-up from Settings: the new key is saved encrypted here and never sent to the page.
     if (action === "marketQuickstart") {
@@ -1709,6 +1748,7 @@ async function start() {
   });
   app.once("before-quit", () => { void openset.stop().catch(() => {}); });
   function settings(action, input) {
+    if (action === "capabilityInventory") return require("./capability-inventory.json");
     if (action === "backupStatus") return workspaceBackups.status();
     if (action === "exportBackup") return (async()=>{
       const chosen=await dialog.showSaveDialog(mainWindow,{title:"Save encrypted workspace backup",defaultPath:"Agoragentic-backup.agbackup",filters:[{name:"Encrypted Desktop backup",extensions:["agbackup"]}]});
@@ -2048,6 +2088,8 @@ async function start() {
     commerce:(a,p)=>agentCommerce.rpc(a,p),
     projectContext:(a,p)=>projectContext.rpc(a,p),
     telegram:(a,p)=>telegram.rpc(a,p),
+    remoteWorkspaces:(a,p)=>remoteWorkspaces.rpc(a,p),
+    messagingGateways:(a,p)=>messagingGateways.rpc(a,p),
     eventTriggers:(a,p)=>eventTriggers.rpc(a,p),
     personalAgents:async(a,p)=>a==="setModel"?personalAgents.rpc(a,{id:p?.id,model:p?.choice?.kind==="default"?null:await resolveModelChoice(p?.choice||{})}):personalAgents.rpc(a,p),
     diagrams:(a,p)=>diagrams.rpc(a,p),

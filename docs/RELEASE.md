@@ -1,13 +1,13 @@
-# Agoragentic Desktop 0.19.14
+# Agoragentic Desktop 0.19.15
 
-This candidate improves connection feedback, optional Google pilot isolation, and responsiveness with large conversations. Release publication and native acceptance are recorded separately on the GitHub release.
+This candidate makes runtime support clearer, adds selected remote workspace reads and durable backup receipts, and introduces opt-in Slack and Discord replies. Release publication and native acceptance are recorded separately on the GitHub release.
 
-- Prime setup updates each connection button after sign-in, failure, cancellation and disconnect. Google connections are labeled viewer-only; they do not enable agent learning or scheduled work.
-- An opt-in Google Workspace pilot offers a temporary read-only viewer. Results clear on close, expiry and navigation. Revocation and account changes invalidate unfinished work. Google imports, sending, monitoring and profile learning are unavailable during the pilot.
-- Drive title searches use Google's structured query format. An insufficient-scope error offers a separate, disclosed Drive read-access opt-in; normal Google sign-in keeps the narrower permissions.
-- Chat submission and scan heartbeats read the state they need instead of copying entire conversations. Mounted chat views reuse accepted activity state and avoid redundant polling.
-- Settings → About includes Email support at support@agoragentic.com, with only the app version in the prepared subject.
-- Required PR checks cover behavioral tests on Windows, macOS and Linux, plus native Windows/Mac recovery fixtures. Package checks also exercise support IPC and the synthetic Google viewer.
+- The chat model picker separates readiness from runtime capabilities. Direct model, Prime, Pi, custom inference and subscription routes describe their actual tool, progress, streaming and cancellation boundaries.
+- Share selected conversations with another Desktop through an explicit access key and pinned host identity. HTTPS and SSH readers can inspect shared sessions, bounded messages, models and schedules. Sharing starts off; revocation and navigation cancel pending reads. This does not grant remote execution authority.
+- Encrypted backup previews show authenticated provenance and an archive fingerprint. Preview and inert history-restore receipts survive restart; restoring history never restores active connector, wallet, schedule or agent authority.
+- Optional Slack and Discord owner-channel gateways answer new `/agora` messages. The enable grant pins one model destination. Reply contexts exclude personal history, private memory and Desktop tools. Delivery receipts remain in chat, and uncertain posts pause without automatic resending. Live Slack/Discord account qualification remains pending.
+- Technical connections include a searchable generated capability inventory. It distinguishes built-in tools, optional setup, authorization-only connections, catalog references and historical live-test limits, with source and test bindings.
+- Required PR and package checks exercise native Windows/Mac workspace pairing, cancellation, backup recovery and messaging receipt rendering alongside existing Google and wallet fixtures.
 
 Google remains optional and its publisher project is in Testing. The packaged Windows pilot completed bounded Gmail and Calendar reads. After explicit additional permission, the Windows source app's Drive title search returned five matching records and disconnected; this resolves the observed metadata-only HTTP 403 for that test account. Final packaged Drive and live Mac account tests remain pending, and public Google onboarding remains unqualified. The [connection guide](CONNECTORS.md) describes these limits and custom-client setup.
 

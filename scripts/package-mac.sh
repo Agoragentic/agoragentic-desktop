@@ -31,6 +31,7 @@ for tool in node npm cargo rustup curl shasum tar ditto codesign xcrun file; do
   command -v "$tool" >/dev/null || { echo "Missing $tool. Install Xcode Command Line Tools (xcode-select --install), Node.js 22+ and Rust (rustup)." >&2; exit 1; }
 done
 [ -d node_modules/electron-builder ] || { echo "Run npm ci first." >&2; exit 1; }
+node scripts/generate-capability-inventory.cjs --check
 
 # The app icon for macOS 26 and later (Tahoe, Golden Gate) is the Icon Composer project build/agoragentic.icon, which
 # electron-builder compiles with Xcode 26's actool into Assets.car. Without it macOS shows the icon shrunk on a light
@@ -230,6 +231,7 @@ for ARCH in "${ARCHES[@]}"; do
     node scripts/smoke-model-discovery.cjs "$APP/Contents/MacOS/$PRODUCT" || { echo "The verified app failed responsive model discovery checks." >&2; exit 1; }
     node scripts/smoke-wallet-installed.cjs "$APP/Contents/MacOS/$PRODUCT" || { echo "The verified app failed wallet onboarding and restart checks." >&2; exit 1; }
     AG_GOOGLE_SMOKE_DIR="$BUILD/google-workspace" node scripts/smoke-google-workspace.cjs "$APP/Contents/MacOS/$PRODUCT" || { echo "The verified app failed support IPC or synthetic Google viewer checks." >&2; exit 1; }
+    AG_PARITY_SMOKE_DIR="$BUILD/parity" node scripts/smoke-parity.cjs "$APP/Contents/MacOS/$PRODUCT" || { echo "The verified app failed capability, remote workspace or backup provenance checks." >&2; exit 1; }
   fi
 
   # 6. dmg and .app.tar.gz from the verified app. With your Developer ID electron-builder signs with the hardened

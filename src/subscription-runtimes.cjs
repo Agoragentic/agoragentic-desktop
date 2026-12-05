@@ -3,8 +3,9 @@
 // ChatGPT) and Claude Code (signed in with Claude) run the request with your plan. For each runtime we find the CLI
 // (PATH, npm's folder, and Claude Desktop's own copy), read its version, ask who is signed in, and list the models the
 // plan offers with their reasoning levels. Status is Ready, Update needed, Sign-in required or Not installed.
-// Requests run with no tools and in an empty folder, so the CLI only writes an answer; the text you send goes to that
-// provider, so the chat asks before moving a conversation there.
+// Requests run in an empty folder. Claude disables built-in tools and supplies an empty MCP configuration;
+// Codex uses read-only mode, where CLI tools and user configuration can still apply. Desktop exposes only
+// their answer in this route. The text goes to the provider, so chat asks before moving a conversation there.
 const { spawn, execFile } = require("node:child_process");
 const fs = require("node:fs");
 const os = require("node:os");

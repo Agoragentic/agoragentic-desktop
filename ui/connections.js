@@ -4,6 +4,9 @@ import { mountConnectedApps } from "./connected-apps.js";
 import { mountCustomConnectors } from "./mcp-connectors.js";
 import { mountWebSearch } from "./web-search.js";
 import { integrationDiscovery } from "./integration-discovery.js";
+import { mountRemoteWorkspaces } from "./remote-workspace.js";
+import { mountCapabilityInventory } from "./capability-inventory.js";
+import { mountMessagingGateways } from "./messaging-gateways.js";
 
 export function refreshConnectionStatusNodes(root, statuses) {
   if (!root?.isConnected) return false;
@@ -259,6 +262,21 @@ export function mountConnections(root, app) {
       const host = document.createElement("div");
       technical.append(host);
       void mountAgentPlatforms(host, app);
+    }
+    if (typeof app.remoteWorkspaces === "function") {
+      const host = document.createElement("div");
+      technical.append(host);
+      void mountRemoteWorkspaces(host, app).catch(error => app.notify(error.message));
+    }
+    if (typeof app.messagingGateways === "function") {
+      const host = document.createElement("div"); technical.append(host);
+      void app.personalAgents("snapshot").then(snapshot => mountMessagingGateways(host, app, snapshot.agents || [])).catch(error => app.notify(error.message));
+    }
+    if (typeof app.settings === "function") {
+      const details = document.createElement("details"), label = document.createElement("summary"), host = document.createElement("div");
+      label.textContent = "Capability and testing inventory";
+      details.append(label, host); technical.append(details);
+      void mountCapabilityInventory(host, app).catch(error => app.notify(error.message));
     }
   }
   root.addEventListener("input", (event) => {

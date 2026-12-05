@@ -25,6 +25,11 @@ test("UI reactions and fingerprints match the backend exactly", async () => {
     assert.equal(ui.messageFingerprint(m), backend.messageFingerprint(m));
 });
 
+test("gateway delivery transitions replace the visible prepared card",async()=>{
+ const {timelineKey,timelineDelta}=await load();const prepared={role:"assistant",content:"Reply",kind:"gateway-reply",gatewayDelivery:"prepared"};
+ for(const state of ["confirmed","unknown","skipped"])assert.deepEqual(timelineDelta([timelineKey(prepared)],[timelineKey({...prepared,gatewayDelivery:state})]),{trim:1,appendFrom:0});
+});
+
 test("day labels read Today, Yesterday, then the date", async () => {
   const { dayLabel, dayKey } = await load();
   const now = new Date(2026, 10, 28, 15, 0);

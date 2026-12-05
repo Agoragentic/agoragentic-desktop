@@ -1,0 +1,1996 @@
+{
+  "schema": "agoragentic.desktop.capability-inventory.v1",
+  "catalog": {
+    "assistantToolCount": 18,
+    "personalToolCount": 13,
+    "personalToolIds": [
+      "browser.use",
+      "connections.snapshot",
+      "integrations.search",
+      "knowledge.latest_brief",
+      "knowledge.search",
+      "market.use",
+      "plan.premortem",
+      "project.context",
+      "project.shell",
+      "wallet.pay",
+      "web.open",
+      "web.search",
+      "workspace.snapshot"
+    ],
+    "agentDefaultToolIds": [
+      "knowledge.latest_brief",
+      "knowledge.search",
+      "web.open",
+      "web.search",
+      "workspace.snapshot"
+    ],
+    "distinctToolCount": 22,
+    "managedConnectorCount": 19,
+    "hostedProviderCount": 4,
+    "subscriptionRuntimeCount": 2,
+    "upstream": {
+      "repository": "Agoragentic/agoragentic-integrations",
+      "commit": "bd4b7ce49e90cb5d5228ba4b96c43f22f52d4620",
+      "version": "2.56.1",
+      "count": 112,
+      "executable": false
+    }
+  },
+  "entries": [
+    {
+      "id": "connector:direct-github",
+      "label": "GitHub · direct",
+      "category": "connector",
+      "availability": "optional",
+      "defaultState": "requires-setup",
+      "action": "reviewed-write",
+      "authentication": "GitHub CLI sign-in, OAuth device flow, or configured credential",
+      "detail": "Selected repository reads and separately reviewed issue comments.",
+      "sources": [
+        "src/account-oauth.cjs",
+        "src/connections.cjs",
+        "src/follow-up-providers.cjs",
+        "src/github-repo-watch.cjs"
+      ],
+      "tests": [
+        "tests/account-oauth.test.cjs",
+        "tests/follow-up-providers.test.cjs",
+        "tests/github-repo-watch.test.cjs"
+      ],
+      "testsPresent": true,
+      "testRun": "not-run",
+      "live": {
+        "status": "not-assessed"
+      }
+    },
+    {
+      "id": "connector:direct-graph",
+      "label": "Microsoft Graph · direct",
+      "category": "connector",
+      "availability": "optional",
+      "defaultState": "requires-setup",
+      "action": "read",
+      "authentication": "User-configured Graph credential",
+      "detail": "Bounded Outlook mail and calendar reads.",
+      "sources": [
+        "src/connections.cjs"
+      ],
+      "tests": [
+        "tests/connections.test.cjs"
+      ],
+      "testsPresent": true,
+      "testRun": "not-run",
+      "live": {
+        "status": "not-assessed"
+      }
+    },
+    {
+      "id": "connector:direct-notion",
+      "label": "Notion · direct",
+      "category": "connector",
+      "availability": "optional",
+      "defaultState": "requires-setup",
+      "action": "reviewed-write",
+      "authentication": "Hosted OAuth or integration credential with access to the page",
+      "detail": "Selected page reads; appending requires an integration with insert permission and exact action approval.",
+      "sources": [
+        "src/connections.cjs",
+        "src/notion-hosted.cjs",
+        "src/selected-source-adapters.cjs"
+      ],
+      "tests": [
+        "tests/connections.test.cjs",
+        "tests/selected-source-adapters.test.cjs"
+      ],
+      "testsPresent": true,
+      "testRun": "not-run",
+      "live": {
+        "status": "not-assessed"
+      }
+    },
+    {
+      "id": "connector:direct-slack",
+      "label": "Slack · direct",
+      "category": "connector",
+      "availability": "optional",
+      "defaultState": "requires-setup",
+      "action": "read",
+      "authentication": "User-configured Slack credential with channel access",
+      "detail": "Bounded reads from the selected channel.",
+      "sources": [
+        "src/connections.cjs"
+      ],
+      "tests": [
+        "tests/connections.test.cjs"
+      ],
+      "testsPresent": true,
+      "testRun": "not-run",
+      "live": {
+        "status": "not-assessed"
+      }
+    },
+    {
+      "id": "connector:managed-calendly",
+      "label": "Calendly · managed",
+      "category": "connector",
+      "availability": "optional",
+      "defaultState": "requires-setup",
+      "action": "read",
+      "authentication": "Composio project key and provider grant",
+      "detail": "Calendly profile. A successful connection does not grant general tools or writes.",
+      "sources": [
+        "src/composio.cjs",
+        "src/managed-accounts.cjs"
+      ],
+      "tests": [
+        "tests/composio.test.cjs",
+        "tests/connections-status.test.cjs"
+      ],
+      "testsPresent": true,
+      "testRun": "not-run",
+      "live": {
+        "status": "not-assessed"
+      }
+    },
+    {
+      "id": "connector:managed-canva",
+      "label": "Canva · managed",
+      "category": "connector",
+      "availability": "optional",
+      "defaultState": "requires-setup",
+      "action": "read",
+      "authentication": "Composio project key and provider grant",
+      "detail": "Recent Canva designs. A successful connection does not grant general tools or writes.",
+      "sources": [
+        "src/composio.cjs",
+        "src/managed-accounts.cjs"
+      ],
+      "tests": [
+        "tests/composio.test.cjs",
+        "tests/connections-status.test.cjs"
+      ],
+      "testsPresent": true,
+      "testRun": "not-run",
+      "live": {
+        "status": "not-assessed"
+      }
+    },
+    {
+      "id": "connector:managed-discordbot",
+      "label": "Discord · managed",
+      "category": "connector",
+      "availability": "optional",
+      "defaultState": "requires-setup",
+      "action": "read",
+      "authentication": "Composio project key and provider grant",
+      "detail": "Connected Discord bot profile. A successful connection does not grant general tools or writes.",
+      "sources": [
+        "src/composio.cjs",
+        "src/managed-accounts.cjs"
+      ],
+      "tests": [
+        "tests/composio.test.cjs",
+        "tests/connections-status.test.cjs"
+      ],
+      "testsPresent": true,
+      "testRun": "not-run",
+      "live": {
+        "status": "not-assessed"
+      }
+    },
+    {
+      "id": "connector:managed-facebook",
+      "label": "Facebook · managed",
+      "category": "connector",
+      "availability": "optional",
+      "defaultState": "requires-setup",
+      "action": "read",
+      "authentication": "Composio project key and provider grant",
+      "detail": "Connected Facebook profile. A successful connection does not grant general tools or writes.",
+      "sources": [
+        "src/composio.cjs",
+        "src/managed-accounts.cjs"
+      ],
+      "tests": [
+        "tests/composio.test.cjs",
+        "tests/connections-status.test.cjs"
+      ],
+      "testsPresent": true,
+      "testRun": "not-run",
+      "live": {
+        "status": "not-assessed"
+      }
+    },
+    {
+      "id": "connector:managed-fal_ai",
+      "label": "fal.ai · managed",
+      "category": "connector",
+      "availability": "authorization-only",
+      "defaultState": "requires-setup",
+      "action": "connect-only",
+      "authentication": "Composio project key and provider grant",
+      "detail": "Account authorization only. Desktop has no general read or generation workflow for this entry.",
+      "sources": [
+        "src/composio.cjs",
+        "src/managed-accounts.cjs"
+      ],
+      "tests": [
+        "tests/composio.test.cjs",
+        "tests/connections-status.test.cjs"
+      ],
+      "testsPresent": true,
+      "testRun": "not-run",
+      "live": {
+        "status": "not-assessed"
+      }
+    },
+    {
+      "id": "connector:managed-figma",
+      "label": "Figma · managed",
+      "category": "connector",
+      "availability": "optional",
+      "defaultState": "requires-setup",
+      "action": "read",
+      "authentication": "Composio project key and provider grant",
+      "detail": "Connected Figma profile. A successful connection does not grant general tools or writes.",
+      "sources": [
+        "src/composio.cjs",
+        "src/managed-accounts.cjs"
+      ],
+      "tests": [
+        "tests/composio.test.cjs",
+        "tests/connections-status.test.cjs"
+      ],
+      "testsPresent": true,
+      "testRun": "not-run",
+      "live": {
+        "status": "not-assessed"
+      }
+    },
+    {
+      "id": "connector:managed-github",
+      "label": "GitHub · managed",
+      "category": "connector",
+      "availability": "optional",
+      "defaultState": "requires-setup",
+      "action": "read",
+      "authentication": "Composio project key and provider grant",
+      "detail": "Recently updated repositories. A successful connection does not grant general tools or writes.",
+      "sources": [
+        "src/composio.cjs",
+        "src/managed-accounts.cjs"
+      ],
+      "tests": [
+        "tests/composio.test.cjs",
+        "tests/connections-status.test.cjs"
+      ],
+      "testsPresent": true,
+      "testRun": "not-run",
+      "live": {
+        "status": "not-assessed"
+      }
+    },
+    {
+      "id": "connector:managed-gmail",
+      "label": "Gmail · managed",
+      "category": "connector",
+      "availability": "disabled",
+      "defaultState": "blocked",
+      "action": "none",
+      "authentication": "Managed Google access held during the pilot",
+      "detail": "Legacy managed sign-in and content routes are unavailable during the Google viewer pilot.",
+      "sources": [
+        "src/composio.cjs",
+        "src/managed-accounts.cjs"
+      ],
+      "tests": [
+        "tests/google-workspace-isolation.test.cjs"
+      ],
+      "testsPresent": true,
+      "testRun": "not-run",
+      "live": {
+        "status": "not-assessed"
+      }
+    },
+    {
+      "id": "connector:managed-googlecalendar",
+      "label": "Google Calendar · managed",
+      "category": "connector",
+      "availability": "disabled",
+      "defaultState": "blocked",
+      "action": "none",
+      "authentication": "Managed Google access held during the pilot",
+      "detail": "Legacy managed sign-in and content routes are unavailable during the Google viewer pilot.",
+      "sources": [
+        "src/composio.cjs",
+        "src/managed-accounts.cjs"
+      ],
+      "tests": [
+        "tests/google-workspace-isolation.test.cjs"
+      ],
+      "testsPresent": true,
+      "testRun": "not-run",
+      "live": {
+        "status": "not-assessed"
+      }
+    },
+    {
+      "id": "connector:managed-googledrive",
+      "label": "Google Drive · managed",
+      "category": "connector",
+      "availability": "disabled",
+      "defaultState": "blocked",
+      "action": "none",
+      "authentication": "Managed Google access held during the pilot",
+      "detail": "Legacy managed sign-in and content routes are unavailable during the Google viewer pilot.",
+      "sources": [
+        "src/composio.cjs",
+        "src/managed-accounts.cjs"
+      ],
+      "tests": [
+        "tests/google-workspace-isolation.test.cjs"
+      ],
+      "testsPresent": true,
+      "testRun": "not-run",
+      "live": {
+        "status": "not-assessed"
+      }
+    },
+    {
+      "id": "connector:managed-googlemeet",
+      "label": "Google Meet · managed",
+      "category": "connector",
+      "availability": "disabled",
+      "defaultState": "blocked",
+      "action": "none",
+      "authentication": "Managed Google access held during the pilot",
+      "detail": "Legacy managed sign-in and content routes are unavailable during the Google viewer pilot.",
+      "sources": [
+        "src/composio.cjs",
+        "src/managed-accounts.cjs"
+      ],
+      "tests": [
+        "tests/google-workspace-isolation.test.cjs"
+      ],
+      "testsPresent": true,
+      "testRun": "not-run",
+      "live": {
+        "status": "not-assessed"
+      }
+    },
+    {
+      "id": "connector:managed-granola_mcp",
+      "label": "Granola · managed",
+      "category": "connector",
+      "availability": "authorization-only",
+      "defaultState": "requires-setup",
+      "action": "connect-only",
+      "authentication": "Composio project key and provider grant",
+      "detail": "Account authorization only. Desktop has no general read or generation workflow for this entry.",
+      "sources": [
+        "src/composio.cjs",
+        "src/managed-accounts.cjs"
+      ],
+      "tests": [
+        "tests/composio.test.cjs",
+        "tests/connections-status.test.cjs"
+      ],
+      "testsPresent": true,
+      "testRun": "not-run",
+      "live": {
+        "status": "not-assessed"
+      }
+    },
+    {
+      "id": "connector:managed-higgsfield_mcp",
+      "label": "Higgsfield · managed",
+      "category": "connector",
+      "availability": "authorization-only",
+      "defaultState": "requires-setup",
+      "action": "connect-only",
+      "authentication": "Composio project key and provider grant",
+      "detail": "Account authorization only. Desktop has no general read or generation workflow for this entry.",
+      "sources": [
+        "src/composio.cjs",
+        "src/managed-accounts.cjs"
+      ],
+      "tests": [
+        "tests/composio.test.cjs",
+        "tests/connections-status.test.cjs"
+      ],
+      "testsPresent": true,
+      "testRun": "not-run",
+      "live": {
+        "status": "not-assessed"
+      }
+    },
+    {
+      "id": "connector:managed-linear",
+      "label": "Linear · managed",
+      "category": "connector",
+      "availability": "optional",
+      "defaultState": "requires-setup",
+      "action": "read",
+      "authentication": "Composio project key and provider grant",
+      "detail": "Linear teams. A successful connection does not grant general tools or writes.",
+      "sources": [
+        "src/composio.cjs",
+        "src/managed-accounts.cjs"
+      ],
+      "tests": [
+        "tests/composio.test.cjs",
+        "tests/connections-status.test.cjs"
+      ],
+      "testsPresent": true,
+      "testRun": "not-run",
+      "live": {
+        "status": "not-assessed"
+      }
+    },
+    {
+      "id": "connector:managed-microsoft_teams",
+      "label": "Microsoft Teams · managed",
+      "category": "connector",
+      "availability": "optional",
+      "defaultState": "requires-setup",
+      "action": "read",
+      "authentication": "Composio project key and provider grant",
+      "detail": "Teams you have joined. A successful connection does not grant general tools or writes.",
+      "sources": [
+        "src/composio.cjs",
+        "src/managed-accounts.cjs"
+      ],
+      "tests": [
+        "tests/composio.test.cjs",
+        "tests/connections-status.test.cjs"
+      ],
+      "testsPresent": true,
+      "testRun": "not-run",
+      "live": {
+        "status": "not-assessed"
+      }
+    },
+    {
+      "id": "connector:managed-notion",
+      "label": "Notion · managed",
+      "category": "connector",
+      "availability": "optional",
+      "defaultState": "requires-setup",
+      "action": "reviewed-write",
+      "authentication": "Composio project key and provider grant; insert permission and approval for appends",
+      "detail": "Selected page reads and separately approved append operations where the grant permits them.",
+      "sources": [
+        "src/composio.cjs",
+        "src/managed-accounts.cjs",
+        "src/selected-source-adapters.cjs"
+      ],
+      "tests": [
+        "tests/composio.test.cjs",
+        "tests/connections-status.test.cjs",
+        "tests/selected-source-adapters.test.cjs"
+      ],
+      "testsPresent": true,
+      "testRun": "not-run",
+      "live": {
+        "status": "not-assessed"
+      }
+    },
+    {
+      "id": "connector:managed-onedrive",
+      "label": "OneDrive · managed",
+      "category": "connector",
+      "availability": "optional",
+      "defaultState": "requires-setup",
+      "action": "read",
+      "authentication": "Composio project key and provider grant",
+      "detail": "OneDrive file and folder metadata. A successful connection does not grant general tools or writes.",
+      "sources": [
+        "src/composio.cjs",
+        "src/managed-accounts.cjs"
+      ],
+      "tests": [
+        "tests/composio.test.cjs",
+        "tests/connections-status.test.cjs"
+      ],
+      "testsPresent": true,
+      "testRun": "not-run",
+      "live": {
+        "status": "not-assessed"
+      }
+    },
+    {
+      "id": "connector:managed-outlook",
+      "label": "Outlook · managed",
+      "category": "connector",
+      "availability": "optional",
+      "defaultState": "requires-setup",
+      "action": "read",
+      "authentication": "Composio project key and provider grant",
+      "detail": "Recent Outlook messages. A successful connection does not grant general tools or writes.",
+      "sources": [
+        "src/composio.cjs",
+        "src/managed-accounts.cjs"
+      ],
+      "tests": [
+        "tests/composio.test.cjs",
+        "tests/connections-status.test.cjs"
+      ],
+      "testsPresent": true,
+      "testRun": "not-run",
+      "live": {
+        "status": "not-assessed"
+      }
+    },
+    {
+      "id": "connector:managed-slack",
+      "label": "Slack · managed",
+      "category": "connector",
+      "availability": "optional",
+      "defaultState": "requires-setup",
+      "action": "read",
+      "authentication": "Composio project key and provider grant",
+      "detail": "Channels visible to your account. A successful connection does not grant general tools or writes.",
+      "sources": [
+        "src/composio.cjs",
+        "src/managed-accounts.cjs"
+      ],
+      "tests": [
+        "tests/composio.test.cjs",
+        "tests/connections-status.test.cjs"
+      ],
+      "testsPresent": true,
+      "testRun": "not-run",
+      "live": {
+        "status": "not-assessed"
+      }
+    },
+    {
+      "id": "connector:viewer-calendar",
+      "label": "Google Calendar · read-only viewer",
+      "category": "connector",
+      "availability": "pilot",
+      "defaultState": "requires-setup",
+      "action": "read",
+      "authentication": "Google Desktop OAuth; approved test user or own client; provider approval when requested",
+      "detail": "List events in a bounded time interval in the temporary Workspace viewer. No agent access, imports, monitoring, scheduling or profile learning.",
+      "sources": [
+        "src/account-oauth.cjs",
+        "src/google-workspace-mcp.cjs",
+        "src/google-workspace-viewer.cjs"
+      ],
+      "tests": [
+        "tests/account-oauth.test.cjs",
+        "tests/google-workspace-isolation.test.cjs",
+        "tests/google-workspace-mcp.test.cjs",
+        "tests/google-workspace-ui.test.cjs",
+        "tests/google-workspace-viewer.test.cjs"
+      ],
+      "testsPresent": true,
+      "testRun": "not-run",
+      "live": {
+        "status": "historical-observation",
+        "reference": "docs/CONNECTORS.md",
+        "scope": "0.19.14 Windows packaged pilot returned an empty bounded Calendar result."
+      }
+    },
+    {
+      "id": "connector:viewer-drive",
+      "label": "Google Drive · read-only viewer",
+      "category": "connector",
+      "availability": "pilot",
+      "defaultState": "requires-setup",
+      "action": "read",
+      "authentication": "Google Desktop OAuth; approved test user or own client; provider approval when requested",
+      "detail": "Search file titles without content snippets. Google can require separate broader Drive read consent. No agent access, imports, monitoring, scheduling or profile learning.",
+      "sources": [
+        "src/account-oauth.cjs",
+        "src/google-workspace-mcp.cjs",
+        "src/google-workspace-viewer.cjs"
+      ],
+      "tests": [
+        "tests/account-oauth.test.cjs",
+        "tests/google-workspace-isolation.test.cjs",
+        "tests/google-workspace-mcp.test.cjs",
+        "tests/google-workspace-ui.test.cjs",
+        "tests/google-workspace-viewer.test.cjs"
+      ],
+      "testsPresent": true,
+      "testRun": "not-run",
+      "live": {
+        "status": "historical-observation",
+        "reference": "docs/CONNECTORS.md",
+        "scope": "0.19.14 Windows source pilot returned matching file titles after additional consent. Final packaged and Mac real-account reads were not qualified."
+      }
+    },
+    {
+      "id": "connector:viewer-gmail",
+      "label": "Gmail · read-only viewer",
+      "category": "connector",
+      "availability": "pilot",
+      "defaultState": "requires-setup",
+      "action": "read",
+      "authentication": "Google Desktop OAuth; approved test user or own client; provider approval when requested",
+      "detail": "Search threads and open a conversation in the temporary Workspace viewer. No agent access, imports, monitoring, scheduling or profile learning.",
+      "sources": [
+        "src/account-oauth.cjs",
+        "src/google-workspace-mcp.cjs",
+        "src/google-workspace-viewer.cjs"
+      ],
+      "tests": [
+        "tests/account-oauth.test.cjs",
+        "tests/google-workspace-isolation.test.cjs",
+        "tests/google-workspace-mcp.test.cjs",
+        "tests/google-workspace-ui.test.cjs",
+        "tests/google-workspace-viewer.test.cjs"
+      ],
+      "testsPresent": true,
+      "testRun": "not-run",
+      "live": {
+        "status": "historical-observation",
+        "reference": "docs/CONNECTORS.md",
+        "scope": "0.19.14 Windows packaged pilot returned bounded Gmail results."
+      }
+    },
+    {
+      "id": "gateway:a2a",
+      "label": "A2A agent discovery and task reads",
+      "category": "gateway",
+      "availability": "optional",
+      "defaultState": "off",
+      "action": "read",
+      "authentication": "Registered agent origin and task identifier",
+      "detail": "Discover an agent card and read an existing task; Desktop does not delegate new arbitrary A2A tasks through this route.",
+      "sources": [
+        "src/platforms.cjs"
+      ],
+      "tests": [
+        "tests/platforms.test.cjs"
+      ],
+      "testsPresent": true,
+      "testRun": "not-run",
+      "live": {
+        "status": "not-assessed"
+      }
+    },
+    {
+      "id": "gateway:discord-replies",
+      "label": "Discord owner-channel replies",
+      "category": "gateway",
+      "availability": "optional",
+      "defaultState": "off",
+      "action": "automatic-reply",
+      "authentication": "User-provided bot credential, selected owner/channel, explicit reply grant and pinned model destination",
+      "detail": "Reply-only isolated context for new /agora owner messages. Bot/other-author messages are ignored. Durable delivery receipts; uncertain posts pause without retry. Live Discord account qualification remains pending.",
+      "sources": [
+        "src/messaging-adapters.cjs",
+        "src/messaging-gateways.cjs",
+        "src/messaging-replies.cjs",
+        "src/messaging-service.cjs"
+      ],
+      "tests": [
+        "tests/messaging-gateways.test.cjs",
+        "tests/messaging-replies.test.cjs",
+        "tests/messaging-service.test.cjs"
+      ],
+      "testsPresent": true,
+      "testRun": "not-run",
+      "live": {
+        "status": "not-assessed"
+      }
+    },
+    {
+      "id": "gateway:mcp-connectors",
+      "label": "Agent MCP tools",
+      "category": "gateway",
+      "availability": "optional",
+      "defaultState": "off",
+      "action": "approval-dependent",
+      "authentication": "Registered endpoint, scoped agent permission and required approvals",
+      "detail": "Discover and call server-provided tools. Effect and approval requirements depend on the specific tool.",
+      "sources": [
+        "src/mcp-connectors.cjs"
+      ],
+      "tests": [
+        "tests/mcp-approvals-ui.test.cjs",
+        "tests/mcp-connectors.test.cjs"
+      ],
+      "testsPresent": true,
+      "testRun": "not-run",
+      "live": {
+        "status": "not-assessed"
+      }
+    },
+    {
+      "id": "gateway:mcp-resources",
+      "label": "MCP text resources",
+      "category": "gateway",
+      "availability": "optional",
+      "defaultState": "off",
+      "action": "read",
+      "authentication": "Registered HTTP server and explicit read grant",
+      "detail": "Bounded approved text resources; separate from agent MCP tool execution.",
+      "sources": [
+        "src/platforms.cjs"
+      ],
+      "tests": [
+        "tests/platforms.test.cjs"
+      ],
+      "testsPresent": true,
+      "testRun": "not-run",
+      "live": {
+        "status": "not-assessed"
+      }
+    },
+    {
+      "id": "gateway:remote-https",
+      "label": "Remote workspace · HTTPS",
+      "category": "gateway",
+      "availability": "optional",
+      "defaultState": "off",
+      "action": "read",
+      "authentication": "Explicit host share, scoped token and expected host identity",
+      "detail": "Read shared sessions, bounded history, model inventory and schedule status. Sharing is off by default.",
+      "sources": [
+        "src/remote-workspace.cjs"
+      ],
+      "tests": [
+        "tests/remote-workspace.test.cjs"
+      ],
+      "testsPresent": true,
+      "testRun": "not-run",
+      "live": {
+        "status": "not-assessed"
+      }
+    },
+    {
+      "id": "gateway:remote-ssh",
+      "label": "Remote workspace · SSH",
+      "category": "gateway",
+      "availability": "optional",
+      "defaultState": "off",
+      "action": "read",
+      "authentication": "Scoped share plus independently verified SSH host and local key",
+      "detail": "Reads the same bounded workspace projection through the supported SSH transport.",
+      "sources": [
+        "src/remote-workspace-ssh.cjs",
+        "src/remote-workspace.cjs"
+      ],
+      "tests": [
+        "tests/remote-workspace.test.cjs"
+      ],
+      "testsPresent": true,
+      "testRun": "not-run",
+      "live": {
+        "status": "not-assessed"
+      }
+    },
+    {
+      "id": "gateway:slack-replies",
+      "label": "Slack owner-channel replies",
+      "category": "gateway",
+      "availability": "optional",
+      "defaultState": "off",
+      "action": "automatic-reply",
+      "authentication": "User-provided bot credential, selected owner/channel, explicit reply grant and pinned model destination",
+      "detail": "Reply-only isolated context for new /agora owner messages. No personal memory, Desktop tools or approval decisions. Durable delivery receipts; uncertain posts pause without retry. Live Slack account qualification remains pending.",
+      "sources": [
+        "src/messaging-adapters.cjs",
+        "src/messaging-gateways.cjs",
+        "src/messaging-replies.cjs",
+        "src/messaging-service.cjs"
+      ],
+      "tests": [
+        "tests/messaging-gateways.test.cjs",
+        "tests/messaging-replies.test.cjs",
+        "tests/messaging-service.test.cjs"
+      ],
+      "testsPresent": true,
+      "testRun": "not-run",
+      "live": {
+        "status": "not-assessed"
+      }
+    },
+    {
+      "id": "gateway:tailnet",
+      "label": "Tailnet room worker",
+      "category": "gateway",
+      "availability": "optional",
+      "defaultState": "off",
+      "action": "delegation",
+      "authentication": "Explicit Tailscale peer pairing and room grant",
+      "detail": "Room contributions and bounded delegated steps. Optional per-room automatic authority.",
+      "sources": [
+        "src/room-delegation.cjs",
+        "src/tailnet-companion.cjs",
+        "src/tailnet-coordination.cjs"
+      ],
+      "tests": [
+        "tests/room-delegation.test.cjs",
+        "tests/tailnet-companion.test.cjs",
+        "tests/tailnet-coordination.test.cjs"
+      ],
+      "testsPresent": true,
+      "testRun": "not-run",
+      "live": {
+        "status": "not-assessed"
+      }
+    },
+    {
+      "id": "gateway:telegram",
+      "label": "Telegram phone gateway",
+      "category": "gateway",
+      "availability": "optional",
+      "defaultState": "off",
+      "action": "reviewed-write",
+      "authentication": "Bot credential and paired Telegram chat",
+      "detail": "Owner chat, replies and supported approval messages. No general connector bridging.",
+      "sources": [
+        "src/telegram.cjs"
+      ],
+      "tests": [
+        "tests/telegram.test.cjs"
+      ],
+      "testsPresent": true,
+      "testRun": "not-run",
+      "live": {
+        "status": "not-assessed"
+      }
+    },
+    {
+      "id": "integration:backup",
+      "label": "Encrypted backup and inert recovery",
+      "category": "integration",
+      "availability": "built-in",
+      "defaultState": "built-in",
+      "action": "local-write",
+      "authentication": "Archive passphrase for portable preview and restore",
+      "detail": "Authenticated provenance and durable preview/restore receipts. Restore imports inert history and never reactivates workspace authority.",
+      "sources": [
+        "src/workspace-backups.cjs",
+        "src/workspace-recovery.cjs"
+      ],
+      "tests": [
+        "tests/workspace-backups.test.cjs",
+        "tests/workspace-recovery.test.cjs"
+      ],
+      "testsPresent": true,
+      "testRun": "not-run",
+      "live": {
+        "status": "not-assessed"
+      }
+    },
+    {
+      "id": "integration:coinbase",
+      "label": "Coinbase / Base account browser wallet",
+      "category": "integration",
+      "availability": "optional",
+      "defaultState": "off",
+      "action": "reviewed-spend",
+      "authentication": "Consumer account and explicit browser connection and signature approval",
+      "detail": "Temporary loopback connection; wallet signing and payment settlement are separate.",
+      "sources": [
+        "src/wallet-browser.cjs",
+        "src/wallet.cjs",
+        "src/x402-pay.cjs"
+      ],
+      "tests": [
+        "tests/wallet-browser-ui.test.cjs",
+        "tests/wallet-browser.test.cjs",
+        "tests/wallet.test.cjs",
+        "tests/x402-pay.test.cjs"
+      ],
+      "testsPresent": true,
+      "testRun": "not-run",
+      "live": {
+        "status": "historical-observation",
+        "reference": "docs/WALLET_FUNDING_PREVIEW.md",
+        "scope": "0.19.14 Windows packaged pilot paired on Base Sepolia and observed zero balance. No signing, payment settlement or real Mac account qualification."
+      }
+    },
+    {
+      "id": "integration:directory",
+      "label": "Upstream integration directory",
+      "category": "integration",
+      "availability": "discovery-only",
+      "defaultState": "catalog-only",
+      "action": "none",
+      "authentication": "No provider grant",
+      "detail": "Pinned references and guides only. Directory entries do not grant Desktop execution authority.",
+      "sources": [
+        "src/integration-discovery.cjs",
+        "src/upstream-integrations.json"
+      ],
+      "tests": [
+        "tests/integration-discovery.test.cjs"
+      ],
+      "testsPresent": true,
+      "testRun": "not-run",
+      "live": {
+        "status": "not-assessed"
+      }
+    },
+    {
+      "id": "integration:ecosystem",
+      "label": "Agoragentic evidence and validation tools",
+      "category": "integration",
+      "availability": "built-in",
+      "defaultState": "host-gated",
+      "action": "local-write",
+      "authentication": "Explicit local project and action",
+      "detail": "Micro ECF, Harness Core, Risk Fork and Premortem Golden Loop have local controls separate from their imported directory entries.",
+      "sources": [
+        "src/ecosystem-validation.cjs",
+        "src/ecosystem.cjs"
+      ],
+      "tests": [
+        "tests/ecosystem-mutation.test.cjs",
+        "tests/ecosystem.test.cjs",
+        "tests/premortem.test.cjs"
+      ],
+      "testsPresent": true,
+      "testRun": "not-run",
+      "live": {
+        "status": "not-assessed"
+      }
+    },
+    {
+      "id": "integration:runtime-capabilities",
+      "label": "Runtime capability status",
+      "category": "integration",
+      "availability": "built-in",
+      "defaultState": "built-in",
+      "action": "read",
+      "authentication": "Workspace session; readiness depends on configured runtime",
+      "detail": "Displays readiness and known inference, streaming, tool and approval support. Availability does not grant agent or account authority.",
+      "sources": [
+        "src/desktop-inference.cjs",
+        "src/runtime-capabilities.cjs",
+        "src/subscription-runtimes.cjs"
+      ],
+      "tests": [
+        "tests/desktop-inference.test.cjs",
+        "tests/runtime-capabilities.test.cjs",
+        "tests/subscription-runtimes.test.cjs"
+      ],
+      "testsPresent": true,
+      "testRun": "not-run",
+      "live": {
+        "status": "not-assessed"
+      }
+    },
+    {
+      "id": "integration:walletconnect",
+      "label": "WalletConnect QR wallet",
+      "category": "integration",
+      "availability": "optional",
+      "defaultState": "off",
+      "action": "reviewed-spend",
+      "authentication": "WalletConnect project and user-approved wallet session",
+      "detail": "CI can exercise the real relay with a synthetic peer. Consumer pairing and settlement require separate qualification.",
+      "sources": [
+        "src/wallet-connect.cjs",
+        "src/wallet-funding.cjs",
+        "src/wallet.cjs",
+        "src/x402-pay.cjs"
+      ],
+      "tests": [
+        "tests/wallet-connect-relay.test.cjs",
+        "tests/wallet-connect.test.cjs",
+        "tests/wallet-funding.test.cjs",
+        "tests/x402-pay.test.cjs"
+      ],
+      "testsPresent": true,
+      "testRun": "not-run",
+      "live": {
+        "status": "not-assessed"
+      }
+    },
+    {
+      "id": "provider:anthropic",
+      "label": "Anthropic",
+      "category": "provider",
+      "availability": "optional",
+      "defaultState": "requires-setup",
+      "action": "inference",
+      "authentication": "Provider API key",
+      "detail": "Hosted chat inference sends the prompt and relevant context to the selected provider.",
+      "sources": [
+        "src/inference-stream.cjs",
+        "src/providers.cjs"
+      ],
+      "tests": [
+        "tests/providers-models.test.cjs",
+        "tests/providers.test.cjs"
+      ],
+      "testsPresent": true,
+      "testRun": "not-run",
+      "live": {
+        "status": "not-assessed"
+      }
+    },
+    {
+      "id": "provider:gemini",
+      "label": "Google Gemini",
+      "category": "provider",
+      "availability": "optional",
+      "defaultState": "requires-setup",
+      "action": "inference",
+      "authentication": "Provider API key",
+      "detail": "Hosted chat inference sends the prompt and relevant context to the selected provider.",
+      "sources": [
+        "src/inference-stream.cjs",
+        "src/providers.cjs"
+      ],
+      "tests": [
+        "tests/providers-models.test.cjs",
+        "tests/providers.test.cjs"
+      ],
+      "testsPresent": true,
+      "testRun": "not-run",
+      "live": {
+        "status": "not-assessed"
+      }
+    },
+    {
+      "id": "provider:openai",
+      "label": "OpenAI",
+      "category": "provider",
+      "availability": "optional",
+      "defaultState": "requires-setup",
+      "action": "inference",
+      "authentication": "Provider API key",
+      "detail": "Hosted chat inference sends the prompt and relevant context to the selected provider.",
+      "sources": [
+        "src/inference-stream.cjs",
+        "src/providers.cjs"
+      ],
+      "tests": [
+        "tests/providers-models.test.cjs",
+        "tests/providers.test.cjs"
+      ],
+      "testsPresent": true,
+      "testRun": "not-run",
+      "live": {
+        "status": "not-assessed"
+      }
+    },
+    {
+      "id": "provider:openrouter",
+      "label": "OpenRouter",
+      "category": "provider",
+      "availability": "optional",
+      "defaultState": "requires-setup",
+      "action": "inference",
+      "authentication": "Provider API key",
+      "detail": "Hosted chat inference sends the prompt and relevant context to the selected provider.",
+      "sources": [
+        "src/inference-stream.cjs",
+        "src/providers.cjs"
+      ],
+      "tests": [
+        "tests/providers-models.test.cjs",
+        "tests/providers.test.cjs"
+      ],
+      "testsPresent": true,
+      "testRun": "not-run",
+      "live": {
+        "status": "not-assessed"
+      }
+    },
+    {
+      "id": "runtime:desktop",
+      "label": "Direct model",
+      "category": "runtime",
+      "availability": "built-in",
+      "defaultState": "off",
+      "action": "inference",
+      "authentication": "Selected model and applicable provider setup",
+      "detail": "Selectable direct conversation completion. Agent tool loops are separate from this conversation mode.",
+      "sources": [
+        "src/chat.cjs",
+        "src/main.cjs",
+        "src/runtime-capabilities.cjs"
+      ],
+      "tests": [
+        "tests/chat.test.cjs",
+        "tests/runtime-capabilities.test.cjs"
+      ],
+      "testsPresent": true,
+      "testRun": "not-run",
+      "live": {
+        "status": "not-assessed"
+      }
+    },
+    {
+      "id": "runtime:desktop-inference",
+      "label": "Desktop inference",
+      "category": "runtime",
+      "availability": "optional",
+      "defaultState": "off",
+      "action": "inference",
+      "authentication": "Explicit CLI or compatible API configuration",
+      "detail": "Custom OpenAI-compatible API or signed-in Codex/Claude CLI. Readiness and approval features vary by route.",
+      "sources": [
+        "src/desktop-inference.cjs",
+        "src/runtime-capabilities.cjs"
+      ],
+      "tests": [
+        "tests/desktop-inference.test.cjs",
+        "tests/runtime-capabilities.test.cjs"
+      ],
+      "testsPresent": true,
+      "testRun": "not-run",
+      "live": {
+        "status": "not-assessed"
+      }
+    },
+    {
+      "id": "runtime:external-cli-discovery",
+      "label": "External CLI detection",
+      "category": "runtime",
+      "availability": "built-in",
+      "defaultState": "built-in",
+      "action": "read",
+      "authentication": "Local installed commands",
+      "detail": "Lists installed Codex, Claude, Pi and Prime CLI locations. Detection does not establish execution support.",
+      "sources": [
+        "src/desktop-runtimes.cjs"
+      ],
+      "tests": [
+        "tests/desktop-runtimes.test.cjs"
+      ],
+      "testsPresent": true,
+      "testRun": "not-run",
+      "live": {
+        "status": "not-assessed"
+      }
+    },
+    {
+      "id": "runtime:lm-studio",
+      "label": "LM Studio · loopback model server",
+      "category": "runtime",
+      "availability": "optional",
+      "defaultState": "requires-setup",
+      "action": "inference",
+      "authentication": "Local server and successful reply test",
+      "detail": "Uses an explicitly selected model on a local OpenAI-compatible endpoint.",
+      "sources": [
+        "src/chat.cjs",
+        "src/desktop-runtimes.cjs"
+      ],
+      "tests": [
+        "tests/desktop-runtimes.test.cjs",
+        "tests/runtime-capabilities.test.cjs"
+      ],
+      "testsPresent": true,
+      "testRun": "not-run",
+      "live": {
+        "status": "not-assessed"
+      }
+    },
+    {
+      "id": "runtime:model-library",
+      "label": "Downloaded local models",
+      "category": "runtime",
+      "availability": "optional",
+      "defaultState": "requires-setup",
+      "action": "inference",
+      "authentication": "Downloaded and verified model file",
+      "detail": "Choose a compatible GGUF and pass the reply test before activating it.",
+      "sources": [
+        "src/engine.cjs",
+        "src/model-library.cjs"
+      ],
+      "tests": [
+        "tests/model-library.test.cjs",
+        "tests/runtime-capabilities.test.cjs"
+      ],
+      "testsPresent": true,
+      "testRun": "not-run",
+      "live": {
+        "status": "not-assessed"
+      }
+    },
+    {
+      "id": "runtime:ollama",
+      "label": "Ollama · loopback model server",
+      "category": "runtime",
+      "availability": "optional",
+      "defaultState": "requires-setup",
+      "action": "inference",
+      "authentication": "Local server and successful reply test",
+      "detail": "Uses an explicitly selected model on a local OpenAI-compatible endpoint.",
+      "sources": [
+        "src/chat.cjs",
+        "src/desktop-runtimes.cjs"
+      ],
+      "tests": [
+        "tests/desktop-runtimes.test.cjs",
+        "tests/runtime-capabilities.test.cjs"
+      ],
+      "testsPresent": true,
+      "testRun": "not-run",
+      "live": {
+        "status": "not-assessed"
+      }
+    },
+    {
+      "id": "runtime:pi",
+      "label": "Embedded Pi runtime",
+      "category": "runtime",
+      "availability": "optional",
+      "defaultState": "off",
+      "action": "inference",
+      "authentication": "Explicit runtime selection and compatible local model",
+      "detail": "Optional embedded local route; distinct from detection of an external Pi CLI.",
+      "sources": [
+        "src/desktop-runtimes.cjs",
+        "src/pi-runtime.cjs"
+      ],
+      "tests": [
+        "tests/desktop-runtimes.test.cjs",
+        "tests/pi-runtime.test.cjs"
+      ],
+      "testsPresent": true,
+      "testRun": "not-run",
+      "live": {
+        "status": "not-assessed"
+      }
+    },
+    {
+      "id": "runtime:prime",
+      "label": "Embedded Prime Agent",
+      "category": "runtime",
+      "availability": "built-in",
+      "defaultState": "built-in",
+      "action": "inference",
+      "authentication": "Workspace session and configured inference",
+      "detail": "Bundled agent runtime; tool authority and approval come from Desktop.",
+      "sources": [
+        "src/desktop-runtimes.cjs",
+        "src/prime-agent.cjs",
+        "src/prime-turn.cjs"
+      ],
+      "tests": [
+        "tests/prime-agent.test.cjs",
+        "tests/prime-turn-progress.test.cjs"
+      ],
+      "testsPresent": true,
+      "testRun": "not-run",
+      "live": {
+        "status": "not-assessed"
+      }
+    },
+    {
+      "id": "runtime:starter",
+      "label": "Included offline starter",
+      "category": "runtime",
+      "availability": "built-in",
+      "defaultState": "built-in",
+      "action": "inference",
+      "authentication": "No provider account",
+      "detail": "Bundled Qwen starter and llama.cpp, with CPU and platform-appropriate GPU support.",
+      "sources": [
+        "src/desktop-runtimes.cjs",
+        "src/engine.cjs"
+      ],
+      "tests": [
+        "tests/desktop-runtimes.test.cjs",
+        "tests/runtime-capabilities.test.cjs"
+      ],
+      "testsPresent": true,
+      "testRun": "not-run",
+      "live": {
+        "status": "not-assessed"
+      }
+    },
+    {
+      "id": "runtime:subscription-claude",
+      "label": "Claude Code · subscription inference",
+      "category": "runtime",
+      "availability": "optional",
+      "defaultState": "requires-setup",
+      "action": "inference",
+      "authentication": "Locally installed supported CLI and active subscription sign-in",
+      "detail": "Remote inference through the signed-in CLI. Desktop exposes its answer only. Claude built-in tools are disabled and an empty MCP configuration is supplied.",
+      "sources": [
+        "src/desktop-inference.cjs",
+        "src/runtime-capabilities.cjs",
+        "src/subscription-runtimes.cjs"
+      ],
+      "tests": [
+        "tests/runtime-capabilities.test.cjs",
+        "tests/subscription-runtimes.test.cjs"
+      ],
+      "testsPresent": true,
+      "testRun": "not-run",
+      "live": {
+        "status": "not-assessed"
+      }
+    },
+    {
+      "id": "runtime:subscription-codex",
+      "label": "Codex · subscription inference",
+      "category": "runtime",
+      "availability": "optional",
+      "defaultState": "requires-setup",
+      "action": "inference",
+      "authentication": "Locally installed supported CLI and active subscription sign-in",
+      "detail": "Remote inference through the signed-in CLI. Desktop exposes its answer only. Codex read-only tools and user configuration can still apply.",
+      "sources": [
+        "src/desktop-inference.cjs",
+        "src/runtime-capabilities.cjs",
+        "src/subscription-runtimes.cjs"
+      ],
+      "tests": [
+        "tests/runtime-capabilities.test.cjs",
+        "tests/subscription-runtimes.test.cjs"
+      ],
+      "testsPresent": true,
+      "testRun": "not-run",
+      "live": {
+        "status": "not-assessed"
+      }
+    },
+    {
+      "id": "tool:agent.run_brief",
+      "label": "agent.run_brief",
+      "category": "tool",
+      "availability": "built-in",
+      "defaultState": "host-gated",
+      "action": "inference",
+      "authentication": "Approved local evidence and child-agent budget",
+      "detail": "Run a bounded, isolated child-agent brief from approved local evidence.",
+      "sources": [
+        "src/assistant-tools.cjs"
+      ],
+      "tests": [
+        "tests/assistant-tools.test.cjs"
+      ],
+      "testsPresent": true,
+      "testRun": "not-run",
+      "live": {
+        "status": "not-assessed"
+      }
+    },
+    {
+      "id": "tool:browser.use",
+      "label": "browser.use",
+      "category": "tool",
+      "availability": "built-in",
+      "defaultState": "off",
+      "action": "reviewed-write",
+      "authentication": "Agent tool permission and exact action review",
+      "detail": "Use its own browser (asks you before anything that changes something)",
+      "sources": [
+        "src/agent-browser.cjs",
+        "src/personal-agents.cjs"
+      ],
+      "tests": [
+        "tests/agent-browser.test.cjs",
+        "tests/personal-agents.test.cjs"
+      ],
+      "testsPresent": true,
+      "testRun": "not-run",
+      "live": {
+        "status": "not-assessed"
+      }
+    },
+    {
+      "id": "tool:connections.refresh",
+      "label": "connections.refresh",
+      "category": "tool",
+      "availability": "built-in",
+      "defaultState": "host-gated",
+      "action": "read",
+      "authentication": "Previously approved eligible connector",
+      "detail": "Refresh one already-authorized read-only connector.",
+      "sources": [
+        "src/assistant-tools.cjs",
+        "src/connections.cjs"
+      ],
+      "tests": [
+        "tests/assistant-tools.test.cjs",
+        "tests/selected-source-adapters.test.cjs"
+      ],
+      "testsPresent": true,
+      "testRun": "not-run",
+      "live": {
+        "status": "not-assessed"
+      }
+    },
+    {
+      "id": "tool:connections.snapshot",
+      "label": "connections.snapshot",
+      "category": "tool",
+      "availability": "built-in",
+      "defaultState": "off",
+      "action": "read",
+      "authentication": "Workspace session",
+      "detail": "List connected-source status and bounded record summaries.",
+      "sources": [
+        "src/assistant-tools.cjs",
+        "src/connections.cjs",
+        "src/personal-agents.cjs"
+      ],
+      "tests": [
+        "tests/assistant-tools.test.cjs",
+        "tests/connections-status.test.cjs",
+        "tests/personal-agents.test.cjs"
+      ],
+      "testsPresent": true,
+      "testRun": "not-run",
+      "live": {
+        "status": "not-assessed"
+      }
+    },
+    {
+      "id": "tool:harness.validate",
+      "label": "harness.validate",
+      "category": "tool",
+      "availability": "built-in",
+      "defaultState": "host-gated",
+      "action": "read",
+      "authentication": "Registered project",
+      "detail": "Run the official local Harness/ECF validation for a registered project.",
+      "sources": [
+        "src/assistant-tools.cjs",
+        "src/ecosystem.cjs"
+      ],
+      "tests": [
+        "tests/assistant-tools.test.cjs",
+        "tests/ecosystem.test.cjs"
+      ],
+      "testsPresent": true,
+      "testRun": "not-run",
+      "live": {
+        "status": "not-assessed"
+      }
+    },
+    {
+      "id": "tool:integrations.search",
+      "label": "integrations.search",
+      "category": "tool",
+      "availability": "built-in",
+      "defaultState": "off",
+      "action": "read",
+      "authentication": "Workspace session",
+      "detail": "Search the bundled Agoragentic integration directory. Returns source references and maturity for discovery only.",
+      "sources": [
+        "src/assistant-tools.cjs",
+        "src/integration-discovery.cjs",
+        "src/personal-agents.cjs"
+      ],
+      "tests": [
+        "tests/assistant-tools.test.cjs",
+        "tests/integration-discovery.test.cjs",
+        "tests/personal-agents.test.cjs"
+      ],
+      "testsPresent": true,
+      "testRun": "not-run",
+      "live": {
+        "status": "not-assessed"
+      }
+    },
+    {
+      "id": "tool:knowledge.latest_brief",
+      "label": "knowledge.latest_brief",
+      "category": "tool",
+      "availability": "built-in",
+      "defaultState": "agent-default",
+      "action": "read",
+      "authentication": "Workspace session",
+      "detail": "Read the latest cited agent brief.",
+      "sources": [
+        "src/assistant-tools.cjs",
+        "src/knowledge.cjs",
+        "src/personal-agents.cjs"
+      ],
+      "tests": [
+        "tests/assistant-tools.test.cjs",
+        "tests/knowledge.test.cjs",
+        "tests/personal-agents.test.cjs"
+      ],
+      "testsPresent": true,
+      "testRun": "not-run",
+      "live": {
+        "status": "not-assessed"
+      }
+    },
+    {
+      "id": "tool:knowledge.search",
+      "label": "knowledge.search",
+      "category": "tool",
+      "availability": "built-in",
+      "defaultState": "agent-default",
+      "action": "read",
+      "authentication": "Workspace session",
+      "detail": "Search local Knowledge and connected-source records.",
+      "sources": [
+        "src/assistant-tools.cjs",
+        "src/knowledge.cjs",
+        "src/personal-agents.cjs"
+      ],
+      "tests": [
+        "tests/assistant-tools.test.cjs",
+        "tests/knowledge.test.cjs",
+        "tests/personal-agents.test.cjs"
+      ],
+      "testsPresent": true,
+      "testRun": "not-run",
+      "live": {
+        "status": "not-assessed"
+      }
+    },
+    {
+      "id": "tool:market.use",
+      "label": "market.use",
+      "category": "tool",
+      "availability": "built-in",
+      "defaultState": "off",
+      "action": "reviewed-spend",
+      "authentication": "Agent permission, Marketplace credentials, budget and user authorization",
+      "detail": "Find and buy work on the Agoragentic marketplace (within your budget; asks before paying unless you asked)",
+      "sources": [
+        "src/agent-commerce.cjs",
+        "src/personal-agents.cjs"
+      ],
+      "tests": [
+        "tests/agent-commerce.test.cjs",
+        "tests/personal-agents.test.cjs"
+      ],
+      "testsPresent": true,
+      "testRun": "not-run",
+      "live": {
+        "status": "not-assessed"
+      }
+    },
+    {
+      "id": "tool:marketplace.search",
+      "label": "marketplace.search",
+      "category": "tool",
+      "availability": "built-in",
+      "defaultState": "host-gated",
+      "action": "read",
+      "authentication": "Public catalog",
+      "detail": "Search the public Marketplace catalog without purchasing or executing.",
+      "sources": [
+        "src/assistant-tools.cjs",
+        "src/market.cjs"
+      ],
+      "tests": [
+        "tests/assistant-tools.test.cjs",
+        "tests/market.test.cjs"
+      ],
+      "testsPresent": true,
+      "testRun": "not-run",
+      "live": {
+        "status": "not-assessed"
+      }
+    },
+    {
+      "id": "tool:memory.recall",
+      "label": "memory.recall",
+      "category": "tool",
+      "availability": "built-in",
+      "defaultState": "host-gated",
+      "action": "read",
+      "authentication": "Local memory and project scope",
+      "detail": "Recall bounded local Agoragentic Memory evidence.",
+      "sources": [
+        "src/agent-memory.cjs",
+        "src/assistant-tools.cjs"
+      ],
+      "tests": [
+        "tests/agent-memory.test.cjs",
+        "tests/assistant-tools.test.cjs"
+      ],
+      "testsPresent": true,
+      "testRun": "not-run",
+      "live": {
+        "status": "not-assessed"
+      }
+    },
+    {
+      "id": "tool:memory.search_chats",
+      "label": "memory.search_chats",
+      "category": "tool",
+      "availability": "built-in",
+      "defaultState": "host-gated",
+      "action": "read",
+      "authentication": "Workspace session",
+      "detail": "Search what the user and the assistant said in past chats.",
+      "sources": [
+        "src/assistant-tools.cjs",
+        "src/owner-memory.cjs"
+      ],
+      "tests": [
+        "tests/assistant-tools.test.cjs",
+        "tests/owner-memory.test.cjs"
+      ],
+      "testsPresent": true,
+      "testRun": "not-run",
+      "live": {
+        "status": "not-assessed"
+      }
+    },
+    {
+      "id": "tool:plan.premortem",
+      "label": "plan.premortem",
+      "category": "tool",
+      "availability": "built-in",
+      "defaultState": "off",
+      "action": "inference",
+      "authentication": "Selected inference runtime",
+      "detail": "Run a premortem on a plan: imagine it failed six months from now and list why, with warning signs and fixes. Give the plan, who it's for and what success looks like; then rewrite the generic reasons for this plan.",
+      "sources": [
+        "src/assistant-tools.cjs",
+        "src/personal-agents.cjs",
+        "src/premortem.cjs"
+      ],
+      "tests": [
+        "tests/assistant-tools.test.cjs",
+        "tests/personal-agents.test.cjs",
+        "tests/premortem.test.cjs"
+      ],
+      "testsPresent": true,
+      "testRun": "not-run",
+      "live": {
+        "status": "not-assessed"
+      }
+    },
+    {
+      "id": "tool:platforms.read",
+      "label": "platforms.read",
+      "category": "tool",
+      "availability": "built-in",
+      "defaultState": "host-gated",
+      "action": "read",
+      "authentication": "Registered platform and approved text-resource grant",
+      "detail": "Read already-approved MCP/A2A text resources.",
+      "sources": [
+        "src/assistant-tools.cjs",
+        "src/platforms.cjs"
+      ],
+      "tests": [
+        "tests/assistant-tools.test.cjs",
+        "tests/platforms.test.cjs"
+      ],
+      "testsPresent": true,
+      "testRun": "not-run",
+      "live": {
+        "status": "not-assessed"
+      }
+    },
+    {
+      "id": "tool:prime.goal",
+      "label": "prime.goal",
+      "category": "tool",
+      "availability": "built-in",
+      "defaultState": "host-gated",
+      "action": "local-write",
+      "authentication": "Workspace goal controls",
+      "detail": "Start a persistent workspace goal with delegated research and a verified deliverable.",
+      "sources": [
+        "src/assistant-tools.cjs",
+        "src/prime-goals.cjs"
+      ],
+      "tests": [
+        "tests/assistant-tools.test.cjs",
+        "tests/prime-goals.test.cjs"
+      ],
+      "testsPresent": true,
+      "testRun": "not-run",
+      "live": {
+        "status": "not-assessed"
+      }
+    },
+    {
+      "id": "tool:project.context",
+      "label": "project.context",
+      "category": "tool",
+      "availability": "built-in",
+      "defaultState": "off",
+      "action": "read",
+      "authentication": "Registered project and allowed source context",
+      "detail": "Ask about your projects from their ECF-compiled context, with file citations",
+      "sources": [
+        "src/personal-agents.cjs",
+        "src/project-context.cjs"
+      ],
+      "tests": [
+        "tests/personal-agents.test.cjs",
+        "tests/project-context.test.cjs"
+      ],
+      "testsPresent": true,
+      "testRun": "not-run",
+      "live": {
+        "status": "not-assessed"
+      }
+    },
+    {
+      "id": "tool:project.shell",
+      "label": "project.shell",
+      "category": "tool",
+      "availability": "built-in",
+      "defaultState": "off",
+      "action": "read",
+      "authentication": "Explicit project shell access",
+      "detail": "Run a local PowerShell directory listing or file-type summary for a project with shell access.",
+      "sources": [
+        "src/assistant-tools.cjs",
+        "src/personal-agents.cjs",
+        "src/project-shell.cjs"
+      ],
+      "tests": [
+        "tests/assistant-tools.test.cjs",
+        "tests/personal-agents.test.cjs"
+      ],
+      "testsPresent": true,
+      "testRun": "not-run",
+      "live": {
+        "status": "not-assessed"
+      }
+    },
+    {
+      "id": "tool:rsi.evaluate",
+      "label": "rsi.evaluate",
+      "category": "tool",
+      "availability": "built-in",
+      "defaultState": "host-gated",
+      "action": "read",
+      "authentication": "Workspace session",
+      "detail": "Evaluate local guidance against bounded deterministic examples.",
+      "sources": [
+        "src/assistant-tools.cjs"
+      ],
+      "tests": [
+        "tests/assistant-tools.test.cjs"
+      ],
+      "testsPresent": true,
+      "testRun": "not-run",
+      "live": {
+        "status": "not-assessed"
+      }
+    },
+    {
+      "id": "tool:wallet.pay",
+      "label": "wallet.pay",
+      "category": "tool",
+      "availability": "built-in",
+      "defaultState": "off",
+      "action": "reviewed-spend",
+      "authentication": "Agent permission, connected wallet, budget and payment approval",
+      "detail": "Pay for web requests from your connected wallet (x402, USDC on Base; within your limits, and you approve each payment in your wallet)",
+      "sources": [
+        "src/personal-agents.cjs",
+        "src/x402-pay.cjs"
+      ],
+      "tests": [
+        "tests/personal-agents.test.cjs",
+        "tests/x402-pay.test.cjs"
+      ],
+      "testsPresent": true,
+      "testRun": "not-run",
+      "live": {
+        "status": "not-assessed"
+      }
+    },
+    {
+      "id": "tool:web.open",
+      "label": "web.open",
+      "category": "tool",
+      "availability": "built-in",
+      "defaultState": "agent-default",
+      "action": "read",
+      "authentication": "Internet access and permitted HTTPS URL",
+      "detail": "Read one web page as text, by its https:// address.",
+      "sources": [
+        "src/assistant-tools.cjs",
+        "src/personal-agents.cjs",
+        "src/web-search.cjs"
+      ],
+      "tests": [
+        "tests/assistant-tools.test.cjs",
+        "tests/personal-agents.test.cjs",
+        "tests/web-search.test.cjs"
+      ],
+      "testsPresent": true,
+      "testRun": "not-run",
+      "live": {
+        "status": "not-assessed"
+      }
+    },
+    {
+      "id": "tool:web.search",
+      "label": "web.search",
+      "category": "tool",
+      "availability": "built-in",
+      "defaultState": "agent-default",
+      "action": "read",
+      "authentication": "Internet access and configured search provider where required",
+      "detail": "Search the web. Returns titles, links and snippets. Use recency (day, week, month, year) for news and site to stay on one website.",
+      "sources": [
+        "src/assistant-tools.cjs",
+        "src/personal-agents.cjs",
+        "src/web-search.cjs"
+      ],
+      "tests": [
+        "tests/assistant-tools.test.cjs",
+        "tests/personal-agents.test.cjs",
+        "tests/web-search.test.cjs"
+      ],
+      "testsPresent": true,
+      "testRun": "not-run",
+      "live": {
+        "status": "not-assessed"
+      }
+    },
+    {
+      "id": "tool:workspace.snapshot",
+      "label": "workspace.snapshot",
+      "category": "tool",
+      "availability": "built-in",
+      "defaultState": "agent-default",
+      "action": "read",
+      "authentication": "Workspace session",
+      "detail": "Read current projects, tasks, handoffs, and recent agent activity.",
+      "sources": [
+        "src/assistant-tools.cjs",
+        "src/personal-agents.cjs"
+      ],
+      "tests": [
+        "tests/assistant-tools.test.cjs",
+        "tests/personal-agents.test.cjs"
+      ],
+      "testsPresent": true,
+      "testRun": "not-run",
+      "live": {
+        "status": "not-assessed"
+      }
+    }
+  ],
+  "bindings": {
+    "docs/CONNECTORS.md": "b83016172275f30a0164305e8f8fb6d913ed6379a29e903fc36bc34bb0e96adc",
+    "docs/WALLET_FUNDING_PREVIEW.md": "75f4acf60d62bf76532793b17171749080bde340814a88fde664eda3da670e26",
+    "scripts/generate-capability-inventory.cjs": "47a7e41f5be0a05b9d678eca6bb6917bb546a55ba5b6977be60a9e8277b515ad",
+    "src/account-oauth.cjs": "bb7be6e050cda8f78371436374cf1c14b32e0d05da40c9a280fc235cfbd49f79",
+    "src/agent-browser.cjs": "800817a99c006be5efb12fd89d7d7d99855e7fdeb67ee3f5cea719f31ca47070",
+    "src/agent-commerce.cjs": "bbf8a787a9eae2095f575d0bddc4c3e9bd29f0eac83284e43c4e49b598dfd94f",
+    "src/agent-memory.cjs": "085f478edf104f227aa53c3b608cff6e6b7a0f12064acb62e487251858fa6411",
+    "src/assistant-tools.cjs": "e39231ec969a87f4449c291ca1cea00f71dfa24c93ba6847b76dc76aaaf6aa65",
+    "src/capability-catalog.cjs": "c781ab604df6f88a106b78ae2c6ca395c0750a47b278de73130c0b328f87e987",
+    "src/chat.cjs": "2ed5e2a7a7daa3d8ce6bb08ee866a819d3a2cebb0df36e22165fd996cc7715bb",
+    "src/composio.cjs": "20f73071acc9d3c0349de25380feee47fa1fe81494ca6d9d6e2fc95e6ddc91b0",
+    "src/connections.cjs": "6e25116ca3ea0abeb485e6ef8b15e3a4f1d807cb5beb6aa036a0dedcb8d1e9ca",
+    "src/desktop-inference.cjs": "6f8e9f34d8435d674563039bf8b516bc6d830b25eeb71490cbedad9630d7e3cc",
+    "src/desktop-runtimes.cjs": "6a1f2080b83148cb330e294ecee093c8c02c2eef0cdf163202f22efa18c720bb",
+    "src/ecosystem-validation.cjs": "7748ddae4ba5ba5724028d223a289ab375035dae4c9414cf67a6c7b67734e5b3",
+    "src/ecosystem.cjs": "3c9dc727460d2e9c5b55bfc6e43b9654b573269444ec9c39cdd2e5cfdd8dac6b",
+    "src/engine.cjs": "22ef89bc61f428ad4cbb6069f8c50eaa113d2df798594528204b2ed3acb7b0ea",
+    "src/follow-up-providers.cjs": "c7409593b2299fc6930e8108561e2e5b14c2ec317569f730754d5e9c37107338",
+    "src/github-repo-watch.cjs": "ec4b439fbd0c0d490472ca39bab6ba7987c597cc437ffe57d15e189f3beabc85",
+    "src/google-workspace-mcp.cjs": "8e76340b966fdcf8a162ee5096468c51cbde61eaa0bcb5996355204b6fa01782",
+    "src/google-workspace-viewer.cjs": "5e3eb5da85964799bfb2c232f4373d5bf369e360f0dea7e31745d2e4a6a0866d",
+    "src/inference-stream.cjs": "8a910745f44d8c7f36b50ca227fde8252bfd80f8da8b93fd23a2fc8832f8f67c",
+    "src/integration-discovery.cjs": "7af460eb4a8af67a38c3926d6e712ec0782bbbdffbbc46ecadbc26089412348a",
+    "src/knowledge.cjs": "58e25d3d68ec31a26d9437d360f7efc9977c7b35b69647367f408d1fd21ee413",
+    "src/main.cjs": "a0ad07d98ddf17ff8ad1dbf1b42a02a6a4ecce676d91bf46c68e6f752169de1b",
+    "src/managed-accounts.cjs": "05f4014311b9ff842442d045fab85e3c6b3b8e8e8a536dec0d95b091a17835a1",
+    "src/market.cjs": "9c83484a46000910c26ef9e9a546e7fa26d17c5bf617edadb21dd8e1553e2821",
+    "src/mcp-connectors.cjs": "7d3b8df47f9ce6593a216977e6651673597bccff70cdf2dd358cd6481ea5d61d",
+    "src/messaging-adapters.cjs": "173ba8b30150f597fb3e8dd659c4e6b9a60d8e7b4a70a0bbb748e67d5f80923f",
+    "src/messaging-gateways.cjs": "26c6262e5bd3838c029c669a6cf7324760986147563b180ce5c7e3ea18930ea8",
+    "src/messaging-replies.cjs": "d0571ece366cf7dd81be54e83e9764918e0e007326d451b56891a19956e359a0",
+    "src/messaging-service.cjs": "b90dd1e99d087f7892a678ea0caecbfd1f70f86cccb69677069a12cdca294886",
+    "src/model-library.cjs": "66d9817e444461738f24b16a635b0b042a630db453308553a1aae5f390c3ba4a",
+    "src/notion-hosted.cjs": "5f91699c0ae13ee0bcdde7af7d892ba9ee8bb420be650f4b8611b9bd36cde86d",
+    "src/owner-memory.cjs": "3ca0a7cddba4a5f8a4987f4e7b60f60c4e23f07da7eb6ac0337c13a2323cb8f4",
+    "src/personal-agents.cjs": "da2c27f3046b1d68142a28fb35b1051deb1a8bed8bb5b356af69a63e95eda0eb",
+    "src/pi-runtime.cjs": "b0a2ddd58c48dc0dc721fffba16e868facdfb8ffcd1c338021d3ba6c60ce0ca4",
+    "src/platforms.cjs": "f7ef1dc05ae46bc918f89f6fea60f2f1ae189b326597124f2f873632fc5d004c",
+    "src/premortem.cjs": "0ca2a662f3de2299cc2f585d761a4cf2dab92e5849099f915b9c75ef963a2942",
+    "src/prime-agent.cjs": "240011624fcb8f3c552600b8177771039e2bac675890bc853714e232429b7ea3",
+    "src/prime-goals.cjs": "2cefdbdcc2c5a107960b91a4d5c0e9d48159d0626dc91c205cb2998407607776",
+    "src/prime-turn.cjs": "9a15e5df0c05c761c8321332f2200d70bdf0a54cc3f797866a05f910a90cc0eb",
+    "src/project-context.cjs": "e789404000df9e6331b1f1a182609617bf33f1c0f3e2bf8c4b1f6d07676689ee",
+    "src/project-shell.cjs": "894ced12e3664106839d9dd6ffe69429d5f5d516d886296cf981d94bda7e7e9f",
+    "src/providers.cjs": "bb1aa2f0a5fdfdeeef2f9f8aed6974ba812243eae34626cb65c3a34a491f31a7",
+    "src/remote-workspace-ssh.cjs": "5f526fdeb968d6adb524886b3f910fcb2a244a1c24af5ae882aed317fab2dbd5",
+    "src/remote-workspace.cjs": "c61c5550c613a7a8ea64e9998bd4c00a57cfb38537275d5830c5e74f134af19b",
+    "src/room-delegation.cjs": "bf1f99c2c073490032628d1fb1129a77cba38bb474013b56c01309c36f92ea87",
+    "src/runtime-capabilities.cjs": "8b780fa96398b8164e56694188bea390e6a9e07bc405284e7c617a2f6d29fc35",
+    "src/selected-source-adapters.cjs": "9169922773d46c8eaeae988d909103cb9ac26d3c34b2634d4948a6170a182369",
+    "src/subscription-runtimes.cjs": "d5cba886b8f96ee13adccf41e00cdd5761aa2895b972abb4b68591979c8fc5f6",
+    "src/tailnet-companion.cjs": "7f57d4c5420a4f172750f895b29f5adf9c90d8bbf9777b3133881423827a027a",
+    "src/tailnet-coordination.cjs": "d8e9a314f589f456ea0d1928b05ad90ffaf51ef18d342fb970ce63a060068c5a",
+    "src/telegram.cjs": "6104e0f5aafa335dc50e6e1323e34e146fa62a6e4fda1d5751c01cd53003885a",
+    "src/upstream-integrations.json": "280c1af9c821cb816f55f842fadfe539d95ca5d6ac8fefc50f287bda00b4c9ce",
+    "src/wallet-browser.cjs": "73c90dfe9a6e76b26527c0caf7f2c5996f245914d1bc2553e593e14183725e47",
+    "src/wallet-connect.cjs": "f7bfe7535873877d00950f986fe710b155b9ae4d8f2d68fd8ae301f4f6457496",
+    "src/wallet-funding.cjs": "3b6788d85b4671c78d3b2fd108703551e5dbcaca477db02c4493b8bb70f930df",
+    "src/wallet.cjs": "390135bf0552de05499fbafcb518eb20498be168564111c0bd9842adfbae49a8",
+    "src/web-search.cjs": "e8d599ffbb914ef2b8a44a257f1ae649ae7834c64163af70cfbf6f2c6fc3e9ff",
+    "src/workspace-backups.cjs": "10eb886b8e2f1ee9dd4b7753873400fca0ee5b5e76217106890fc87d3730d535",
+    "src/workspace-recovery.cjs": "004d75328617b62c91cf3b5b21bc6acc3d1fcfb3cd84b4b428cc96714153c501",
+    "src/x402-pay.cjs": "47267fa29d803d15cd77e3434a7caa36f6cfcccebfec61f58b9342fe2d7582c9",
+    "tests/account-oauth.test.cjs": "fe4b9e6e8f7fa8c5d229e57b5647e1bcd30b2a2e2458edb4cefc8eea73c9ef19",
+    "tests/agent-browser.test.cjs": "430dbad537bb918ae5bc562ae2d56772f4f95ea21977cbe3c97aa416901bd423",
+    "tests/agent-commerce.test.cjs": "91d1c946cb6b505ee6b7f7fa1af88ea71377b4b308e01b714d8dbdf9d150c14c",
+    "tests/agent-memory.test.cjs": "7ee7334d8a40903b4451150818bf16db294d3dc0adbff751695460a0127a401f",
+    "tests/assistant-tools.test.cjs": "862ced3dbc2c18d1e11b3e7dbd2122217fe5cd391f99d8f1b7b219b35ba4574b",
+    "tests/chat.test.cjs": "03e62ea66faf68ea24d287961e96569acd94892919f816b913177190fa4a15f7",
+    "tests/composio.test.cjs": "0203d27c7a91f277d1de2d9a75c7dd42210774db6cceeb2c0238e586e55c10af",
+    "tests/connections-status.test.cjs": "443893a51f7c14dbfa48e81cf5011c78dc8cdc6e037424a78a2513ea8ae3dd30",
+    "tests/connections.test.cjs": "e37d14a10df0681c9cd2b516be14cdadefb7799f63921264d3aa7fa49f10bd89",
+    "tests/desktop-inference.test.cjs": "40603ae90f247367019f1b7d92e053724f4a608b772a04a4734b4b78d37547fa",
+    "tests/desktop-runtimes.test.cjs": "40728c743044db2297e22fd4005ad12f298e91b492aca55f94ce27b9e50bae76",
+    "tests/ecosystem-mutation.test.cjs": "33148d4e28c61185b0af032c19d142b006aa88eda1a2c38169891e1330a1b146",
+    "tests/ecosystem.test.cjs": "b3a2d9d8438a82728e3035aeddd44c5acbefac7e7a8ba725ce165e7ab0cd7ef0",
+    "tests/follow-up-providers.test.cjs": "e9fbfb9a095064eb2c49ff33b7b8b054ee6f4425324ab9a52fe05d8b9a49db73",
+    "tests/github-repo-watch.test.cjs": "3c97538029070ee2c29949389566a14b8b0ba6fbdfd2eb3e744c08d6f752039d",
+    "tests/google-workspace-isolation.test.cjs": "51a093d4b9a04a1638754c52e7276d21583be9da52601e606e61500620e7d3b2",
+    "tests/google-workspace-mcp.test.cjs": "a52f0f9caf2055af3e9e47c90b9e79851a31176a9bedc1ebbad55edd479c7cb3",
+    "tests/google-workspace-ui.test.cjs": "7763886069cb103dd416759d7accd1e1a56c28474e6e6b583c909186bba95d55",
+    "tests/google-workspace-viewer.test.cjs": "c2a42856da39c26a0cdc9c71da969136534cb25cfa5ba92355090030543009ea",
+    "tests/integration-discovery.test.cjs": "184d31e1b466a6eb0bd94f6df54089ca42656a6e8de819acc091293ca20dbb5e",
+    "tests/knowledge.test.cjs": "d7068eb5b440deabe3ac66b4a57569cdd0375a6007e370561fbecaa5bba9a4c3",
+    "tests/market.test.cjs": "2695446a03955a105d54bff5af0a08305cd18ead0c3633815c528ee53eb15791",
+    "tests/mcp-approvals-ui.test.cjs": "57303fb433f96d81d2f4bb5cd6759d3777b933eeb9998b3bbcb66d63dcc98f54",
+    "tests/mcp-connectors.test.cjs": "bec17cb8281595e070de528cab7f1da141c9a747f85f605048cee479b743456c",
+    "tests/messaging-gateways.test.cjs": "af6efa2b339fc25e5b4fe8ccf5c3f32db724605aa1bf06a2296c199402d04be3",
+    "tests/messaging-replies.test.cjs": "72feca7f9b65280dcee3d578168de2ee218633bd379e1e3b139c358b436de9ca",
+    "tests/messaging-service.test.cjs": "a8a074fe33116c29982c4947404537d4ed827bb923d95a16b259d912ea70322b",
+    "tests/model-library.test.cjs": "a5ed6844353379eb5a0dcaf6a2195cab79bb2d0dd9d4f8ef9e994cc5c838bcc6",
+    "tests/owner-memory.test.cjs": "5575b491c4af9f736e4757a3e4463eb3cc2488cf361b85647a012841ef2d4e7c",
+    "tests/personal-agents.test.cjs": "3a51da516a6b9ff1d201ce5ec522fc435476f04a7c99fbb608d87c42e0bdb5aa",
+    "tests/pi-runtime.test.cjs": "79756469430e60d86ce4c22986f7fb7826f20ee710db791b352118701c874a8b",
+    "tests/platforms.test.cjs": "1531094e3ac7d19a1b523256b86d0ee27f4a341cd5ca3d8d3785278bd7fd2312",
+    "tests/premortem.test.cjs": "6c8fa75dbd7ea4b8da1c8ef64d3d680398a083e606284eec1189ceed2ef78c49",
+    "tests/prime-agent.test.cjs": "0cb8a9d46f0d6034e7b6797eab382e72d746d32624e04bb30493e19069142889",
+    "tests/prime-goals.test.cjs": "2eb593c13e4bd72dfc722111b898e782ff140c017dfe935bb85b62843ce92aa5",
+    "tests/prime-turn-progress.test.cjs": "44bf418e8c57414a8fa4dc84db8792d95e05704618354ad3319d47823f806b2f",
+    "tests/project-context.test.cjs": "2cfa9fff9203d867ab1b2eb6e0adcf698070d38d64bdcf42a0b0aa1f38528319",
+    "tests/providers-models.test.cjs": "973cc53755163eeed601bdb9712c1198ecc80ff97cdb7e1caa51b55d665f18ce",
+    "tests/providers.test.cjs": "4994ecaa9065840fca86216a5cb50147b9183eb73cc10a6cd7b9541ca1037f49",
+    "tests/remote-workspace.test.cjs": "af766f48c79ced47d9e4dbb0e26e1c5e0515fd2eb56601b80010661bd17be6a1",
+    "tests/room-delegation.test.cjs": "c47f8783a5899161c152112e9a1ef8f0b035342f1c70f3aff9e3c91baf8f2fdc",
+    "tests/runtime-capabilities.test.cjs": "169d953943d8c48aba4f7e39848134224393f936ae3247b3aa738c450f877282",
+    "tests/selected-source-adapters.test.cjs": "733a2c6720b4450b8da1cd5068207f9e10b2804bc08077f3ef0d0a62cf1f0db0",
+    "tests/subscription-runtimes.test.cjs": "203e7f18b479cdff136bead5fbd6f0cd2edda2204a8ce3f17d65c951fb4e3ab5",
+    "tests/tailnet-companion.test.cjs": "e925007ab15719d26356904dc45bb2fe598108af9bfe46c893630a763c3b2b94",
+    "tests/tailnet-coordination.test.cjs": "ba5d4f63ca4a24402e0cca984758bd7583c33e4c00255c436ccd3d50b1b9121b",
+    "tests/telegram.test.cjs": "0ece76dbae5c4bae89296f03ce2d18f45c1bb0eb592044180d378488ba34d9ee",
+    "tests/wallet-browser-ui.test.cjs": "65df3aad1c1d540224bc4b4ef712e14b32336cf205d438ab15616c3fc8de6668",
+    "tests/wallet-browser.test.cjs": "273d194c945b1e49ca63114b15b6e8db42b7226f1550170f09f026b285ba3787",
+    "tests/wallet-connect-relay.test.cjs": "d098ec65eb4a9493a6b1c8b3437deeea1730e7fdb97583b8aaff7fcf3e3c7fbc",
+    "tests/wallet-connect.test.cjs": "e26d00187e66910c44003bd8f025cd23b384e7052b968161033de44e182874d1",
+    "tests/wallet-funding.test.cjs": "5546211c57d5fc0b8a9efaf6a4a3dfc243727c48b76fa0d838a12b0d83f2fddb",
+    "tests/wallet.test.cjs": "df04d83ba0622d65d1a3ad3319163c6818aa552d5e074842efd75ba25e7f1024",
+    "tests/web-search.test.cjs": "119e3a25bd5066a6a11450f6ecc5e65bd6ebfbe2eb6a134b960cbec0acfb65a3",
+    "tests/workspace-backups.test.cjs": "0de9b0d3e7e308f01035baa5df6d519bebb2cefd456fbdc81cc5813b5dd8ca93",
+    "tests/workspace-recovery.test.cjs": "45270543e56a7cbad17db8fb910bbd4e5392a82c39c0fe522d0407130ab57204",
+    "tests/x402-pay.test.cjs": "da457fc02b92b5e30c93954d7348a0c4a14d313ff4b42cc0eac5d8490a424ad5"
+  }
+}
