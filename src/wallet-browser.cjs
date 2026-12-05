@@ -99,7 +99,8 @@ function createBrowserWallet({ getState = () => ({}), updateState = () => {}, op
       try {
         const url = new URL(req.url || "/", current.origin);
         const name = routeAsset(url.pathname);
-        if (req.method === "GET" && name) { if (String(req.headers.host || "") !== current.host) throw httpError(403, "Host rejected."); const a = asset(name); return send(res, 200, a.body, { "Content-Type": a.type }); }
+        // Coinbase probes the page with HEAD before opening its sign-in popup.
+        if ((req.method === "GET" || req.method === "HEAD") && name) { if (String(req.headers.host || "") !== current.host) throw httpError(403, "Host rejected."); const a = asset(name); return send(res, 200, a.body, { "Content-Type": a.type }); }
         expireIfStale();
         if (url.pathname === "/browser-wallet/session" && (req.method === "GET" || req.method === "POST")) {
           const sessionEpoch = epoch, sessionSecret = secret;

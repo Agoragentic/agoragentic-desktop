@@ -11,6 +11,32 @@ function harness() { const opened = []; let state = {}; let clock = 100000; let 
 async function request(url, token, method, value, headers = {}) { const u = new URL(url); const body = value === undefined ? undefined : JSON.stringify(value); return await new Promise((resolve, reject) => { const req = http.request({ hostname: u.hostname, port: u.port, path: u.pathname + u.search, method, headers: { Authorization: "Bearer " + token, Origin: u.origin, Host: u.host, ...(body ? { "Content-Type": "application/json", "Content-Length": Buffer.byteLength(body) } : {}), ...headers } }, (res) => { const chunks = []; res.on("data", (c) => chunks.push(c)); res.on("end", () => { const raw = Buffer.concat(chunks); const text = raw.toString("utf8"); let parsed; try { parsed = JSON.parse(text); } catch { parsed = text; } resolve({ status: res.statusCode, headers: res.headers, body: parsed, raw }); }); }); req.on("error", reject); if (body) req.end(body); else req.end(); }); }
 function sessionUrl(h) { const u = new URL(h.opened.at(-1)); return { base: u.origin, token: u.hash.match(/token=([^&]+)/)[1], chain: decodeURIComponent(u.hash.match(/chain=([^&]+)/)[1]) }; }
 
+test("Coinbase SDK can probe static assets with HEAD without exposing wallet state", async t => {
+  const h = harness(); t.after(() => h.w.dispose());
+  await h.w.rpc("connect", { chain: "eip155:84532" });
+  const s = sessionUrl(h);
+  for (const pathname of ["/browser-wallet", "/browser-wallet/", "/browser-wallet/index.html", "/browser-wallet/sdk.bin"]) {
+    // Coinbase checks the current page with an unauthenticated HEAD request.
+    const head = await fetch(s.base + pathname, { method: "HEAD" });
+    const get = await fetch(s.base + pathname);
+    assert.equal(head.status, 200, pathname);
+    assert.equal(await head.text(), "");
+    assert.equal(head.headers.get("cross-origin-opener-policy"), "same-origin-allow-popups");
+    for (const key of ["content-type", "content-security-policy", "cache-control", "referrer-policy", "x-content-type-options"])
+      assert.equal(head.headers.get(key), get.headers.get(key), pathname + " " + key);
+    assert.ok((await get.arrayBuffer()).byteLength > 0);
+  }
+  assert.equal((await request(s.base + "/browser-wallet/", "", "HEAD", undefined, { Host: "invalid.example" })).status, 403);
+  for (const pathname of ["/browser-wallet/not-allowlisted", "/browser-wallet/session", "/browser-wallet/connect", "/browser-wallet/sign-result", "/browser-wallet/cancel"]) {
+    const head = await request(s.base + pathname, s.token, "HEAD");
+    assert.equal(head.status, 404, pathname);
+    assert.equal(head.raw.length, 0);
+  }
+  assert.equal(h.w.status().pairing, true);
+  assert.equal(h.w.status().connected, false);
+  assert.deepEqual(h.state(), {});
+});
+
 test("wrong-chain clones and expired sessions never advertise payment authority", async t => {
   const h = harness(); t.after(() => h.w.dispose());
   await h.w.rpc("connect", { chain: "eip155:8453" }); const s = sessionUrl(h);
