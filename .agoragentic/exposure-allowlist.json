@@ -2,6 +2,20 @@
   "entries": [
     {
       "repo": "Agoragentic/agoragentic-desktop",
+      "path": "src/capability-inventory.json",
+      "rule": "generic-api-key",
+      "fingerprint": "sha256:6a01980f8d0499118e24f80b9e6ec957af81ad323761ac6bcf9830e22aca4b98",
+      "reason": "Reviewed generated SHA-256 binding of src/account-oauth.cjs, independently recomputed from UTF-8 LF source bytes; not an OAuth credential. Limited to this exact value, rule and inventory path."
+    },
+    {
+      "repo": "Agoragentic/agoragentic-desktop",
+      "path": "src/capability-inventory.json",
+      "rule": "generic-api-key",
+      "fingerprint": "sha256:edf3404975297af2225d88a0f0c46e77a3cfb77423ddebc160ffcc2c4f46d5f7",
+      "reason": "Reviewed generated SHA-256 binding of tests/account-oauth.test.cjs, independently recomputed from UTF-8 LF source bytes; not an OAuth credential. Limited to this exact value, rule and inventory path."
+    },
+    {
+      "repo": "Agoragentic/agoragentic-desktop",
       "path": "scripts/smoke-wallet-funding.cjs",
       "rule": "public-wallet-address-evm",
       "fingerprint": "sha256:a8a32d43f025ad68e5ff8068c742779477b7504e89e89bb9d1e9ec5088ce7e9a",
