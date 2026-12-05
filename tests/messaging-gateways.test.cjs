@@ -2,7 +2,7 @@
 const test = require("node:test");
 const assert = require("node:assert/strict");
 const { createMessagingGateways } = require("../src/messaging-gateways.cjs");
-const { createSlackAdapter, createDiscordAdapter } = require("../src/messaging-adapters.cjs");
+const { MAX_COMMAND_CHARS, createSlackAdapter, createDiscordAdapter } = require("../src/messaging-adapters.cjs");
 
 function fixture(messages, sendReply = async () => ({ id: "reply" })) {
   let state = { conversations: [], messagingGateways: { configs: {}, ledger: {} } }, calls = [], replies = 0, clock = 100000;
@@ -24,15 +24,15 @@ test("official adapter routes stay bounded and preserve reply target", async () 
 
 test("first enable baselines history and ignores hostile authors and bot-like messages", async () => {
   const f = fixture([base, { ...base, id: "2", authorId: "U2" }, { ...base, id: "3", text: "agora no prefix" }]);
-  await f.g.rpc("enable", { platform: "slack", channelId: "C1", ownerId: "U1", agentId: "a", replyModel: { provider: "openai", model: "gpt-test" }, token: "t".repeat(20), confirmOwnerChannel: true });
-  assert.equal((await f.g.rpc("poll", { platform: "slack" })).status, "baseline_set");
+  assert.equal((await f.g.rpc("enable", { platform: "slack", channelId: "C1", ownerId: "U1", agentId: "a", replyModel: { provider: "openai", model: "gpt-test" }, token: "t".repeat(20), confirmOwnerChannel: true })).status, "baseline_set");
+  assert.equal((await f.g.rpc("poll", { platform: "slack" })).status, "idle");
   assert.equal(f.replies(), 0);
 });
 
 test("empty first baseline initializes once and later owner message is processed", async () => {
   const messages = [], f = fixture(messages);
-  await f.g.rpc("enable", { platform: "slack", channelId: "C1", ownerId: "U1", agentId: "a", token: "t".repeat(20), confirmOwnerChannel: true });
-  assert.equal((await f.g.rpc("poll", { platform: "slack" })).status, "baseline_set");
+  assert.equal((await f.g.rpc("enable", { platform: "slack", channelId: "C1", ownerId: "U1", agentId: "a", token: "t".repeat(20), confirmOwnerChannel: true })).status, "baseline_set");
+  assert.equal((await f.g.rpc("poll", { platform: "slack" })).status, "idle");
   messages.push({ ...base, id: "2" });
   assert.equal((await f.g.rpc("poll", { platform: "slack" })).status, "idle"); assert.equal(f.replies(), 1);
 });
@@ -162,6 +162,67 @@ test("malformed successful provider responses fail closed", async () => {
   await assert.rejects(discord.history({ channelId: "C1" }), /Discord returned an invalid history response/);
   const incomplete = createSlackAdapter({token:"s".repeat(20),fetchImpl:async()=>Response.json({ok:true,messages:[],has_more:true})});
   await assert.rejects(incomplete.history({channelId:"C1"}),/no continuation cursor/);
+});
+
+test("inbound command normalization preserves line breaks and accepts the bounded 4000-character body", async () => {
+  const body = "/agora " + "x".repeat(2000) + "\r\n" + "y".repeat(MAX_COMMAND_CHARS - 7 - 2000 - 2);
+  const adapter = createSlackAdapter({ token: "s".repeat(20), fetchImpl: async () => Response.json({ ok: true, messages: [{ ts: "1", user: "U1", text: body }] }) });
+  const result = await adapter.history({ channelId: "C1" });
+  assert.ok(result.messages[0].text.length <= MAX_COMMAND_CHARS);
+  assert.match(result.messages[0].text, /\n/);
+});
+
+test("a 3801-character inbound command reaches the agent with line breaks preserved", async () => {
+  const command = "/agora " + "x".repeat(1800) + "\r\n" + "y".repeat(1992), sent = [];
+  const state = { messagingGateways: { configs: { slack: { enabled: true, paused: false, channelId: "C1", ownerId: "U1", agentId: "a", replyModel: { provider: "openai", model: "m" }, token: "enc:t", revision: "r", baselineInitialized: true, checkpointMessageId: "0" } }, ledger: {} } };
+  const g = createMessagingGateways({ getState: () => state, updateState: fn => fn(state), decrypt: async v => v.slice(4), encrypt: async v => v, adapters: { slack: () => ({ history: async () => ({ messages: [{ id: "1", channelId: "C1", authorId: "U1", automated: false, text: command }] }), send: async value => { sent.push(value); return { id: "reply" }; } }) }, send: async input => ({ text: input.text }) });
+  await g.rpc("poll", { platform: "slack" });
+  assert.equal(sent[0].text.length, 3793); assert.match(sent[0].text, /\n/);
+});
+
+test("baseline failure or stop cannot leave a gateway enabled", async () => {
+  let release; const wait = new Promise(resolve => { release = resolve; });
+  const state = { messagingGateways: { configs: {}, ledger: {} } };
+  const g = createMessagingGateways({ getState: () => state, updateState: fn => fn(state), encrypt: async v => v, decrypt: async v => v, adapters: { slack: () => ({ history: async () => { await wait; throw Error("baseline unavailable"); } }) }, send: async () => ({ text: "never" }) });
+  const pending = g.rpc("enable", { platform: "slack", channelId: "C1", ownerId: "U1", agentId: "a", replyModel: { provider: "openai", model: "m" }, token: "t".repeat(20), confirmOwnerChannel: true });
+  await new Promise(resolve => setImmediate(resolve));
+  await g.rpc("stop", { platform: "slack" }); release();
+  await assert.rejects(pending, /aborted|baseline unavailable|configuration changed/i);
+  assert.equal(state.messagingGateways.configs.slack.enabled, false);
+});
+
+test("stop during encryption supersedes an enable before it can publish", async () => {
+  let release; const wait = new Promise(resolve => { release = resolve; });
+  let candidateWrites = 0, baselineReads = 0;
+  const state = { messagingGateways: { configs: {}, ledger: {} } };
+  const g = createMessagingGateways({ getState: () => state, updateState: fn => { fn(state); if (state.messagingGateways.configs.slack?.enabling) candidateWrites++; }, encrypt: async value => { await wait; return "enc:" + value; }, decrypt: async value => value.slice(4), adapters: { slack: () => ({ history: async () => { baselineReads++; return { messages: [] }; } }) }, send: async () => ({ text: "never" }) });
+  const enabling = g.rpc("enable", { platform: "slack", channelId: "C1", ownerId: "U1", agentId: "a", replyModel: { provider: "openai", model: "m" }, token: "t".repeat(20), confirmOwnerChannel: true });
+  await new Promise(resolve => setImmediate(resolve));
+  await g.rpc("stop", { platform: "slack" }); release();
+  await assert.rejects(enabling, /superseded|changed/i);
+  assert.equal(state.messagingGateways.configs.slack, undefined);
+  assert.equal(candidateWrites, 0, "Stop must fence persistence before stale setup writes");
+  assert.equal(baselineReads, 0, "Stop must fence remote history before stale setup reads");
+});
+
+test("reconfigure and close fence a pending history collection", async () => {
+  let release; const wait = new Promise(resolve => { release = resolve; }); let calls = 0;
+  const state = { messagingGateways: { configs: { slack: { enabled: true, paused: false, channelId: "old", ownerId: "U1", agentId: "a", replyModel: { provider: "openai", model: "m" }, token: "enc:t", revision: "old", baselineInitialized: true, checkpointMessageId: "0" } }, ledger: {} } };
+  const g = createMessagingGateways({ getState: () => state, updateState: fn => fn(state), encrypt: async value => "enc:" + value, decrypt: async value => value.slice(4), adapters: { slack: () => ({ history: async () => { calls++; if (calls === 1) { await wait; return { messages: [], nextCursor: "old-cursor" }; } return { messages: [] }; }, send: async () => ({ id: "reply" }) }) }, send: async () => ({ text: "reply" }) });
+  const polling = g.rpc("poll", { platform: "slack" }); await new Promise(resolve => setImmediate(resolve));
+  const reconfigured = g.rpc("enable", { platform: "slack", channelId: "new", ownerId: "U1", agentId: "a", replyModel: { provider: "openai", model: "m" }, token: "t".repeat(20), confirmOwnerChannel: true });
+  release(); await assert.rejects(polling, /changed|aborted|unknown/i); await reconfigured;
+  assert.equal(state.messagingGateways.configs.slack.channelId, "new"); assert.equal(state.messagingGateways.configs.slack.enabled, true);
+  const closed = createMessagingGateways({ getState: () => state, updateState: fn => fn(state), encrypt: async value => "enc:" + value, decrypt: async value => value.slice(4), adapters: { slack: () => ({ history: async () => { await new Promise(resolve => { release = resolve; }); return { messages: [] }; } }) }, send: async () => ({ text: "never" }) });
+  const pending = closed.rpc("poll", { platform: "slack" }); await new Promise(resolve => setImmediate(resolve)); await closed.close(); release(); await assert.rejects(pending, /aborted|changed|closed/i);
+});
+
+test("a command arriving immediately after baseline is not lost before the first poll", async () => {
+  const messages = [], f = fixture(messages);
+  await f.g.rpc("enable", { platform: "slack", channelId: "C1", ownerId: "U1", agentId: "a", token: "t".repeat(20), confirmOwnerChannel: true });
+  messages.push({ ...base, id: "2", text: "/agora arrived after enable" });
+  await f.g.rpc("poll", { platform: "slack" });
+  assert.equal(f.replies(), 1); assert.equal(f.state().messagingGateways.configs.slack.checkpointMessageId, "2");
 });
 
 test("settings projection excludes collected channel content and cursors",async()=>{

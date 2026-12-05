@@ -2,7 +2,9 @@
 
 const MAX_PAGE = 100;
 const MAX_RESPONSE_BYTES = 512 * 1024;
+const MAX_COMMAND_CHARS = 4000;
 const clean = (v, n = 240) => String(v ?? "").replace(/[\r\n]+/g, " ").trim().slice(0, n);
+function normalizeIncoming(value) { return String(value ?? "").replace(/\r\n?/g, "\n").trim().slice(0, MAX_COMMAND_CHARS).trimEnd(); }
 function normalizeReply(platform, value) { const max = platform === "discord" ? 2000 : 4000; return String(value ?? "").replace(/\r\n?/g, "\n").trim().slice(0, max).trimEnd(); }
 function safeToken(value) { return typeof value === "string" && value.length >= 16 && value.length <= 4096 && !/[\r\n]/.test(value); }
 function boundedError(platform, status) { return Error(`${platform} gateway returned HTTP ${Number(status) || 0}.`); }
@@ -10,8 +12,8 @@ function normalize(platform, row, channelId) {
   if (!row || typeof row !== "object" || Array.isArray(row) || typeof (platform === "slack" ? row.ts : row.id) !== "string" || !/^\d+(?:\.\d+)?$/.test(platform === "slack" ? row.ts : row.id)) throw Error(`${platform} returned an invalid message identity.`);
   const content = platform === "slack" ? row.text : row.content;
   if (typeof content !== "string") throw Error(`${platform} returned an invalid message body.`);
-  if (platform === "slack") return { id: clean(row.ts, 80), channelId: clean(row.channel?.id || channelId, 100), authorId: clean(row.user, 100), automated: Boolean(row.bot_id || row.subtype || (row.type && row.type !== "message")), text: clean(row.text, 4000), createdAt: row.ts ? new Date(Number(row.ts) * 1000).toISOString() : "", threadId: row.thread_ts || null };
-  return { id: clean(row.id, 100), channelId: clean(row.channel_id || channelId, 100), authorId: clean(row.author?.id || row.authorId || row.user_id, 100), automated: Boolean(row.author?.bot || row.webhook_id || (row.type !== undefined && row.type !== 0)), text: clean(row.content, 4000), createdAt: row.timestamp ? new Date(row.timestamp).toISOString() : "", threadId: row.thread_id || null };
+  if (platform === "slack") return { id: clean(row.ts, 80), channelId: clean(row.channel?.id || channelId, 100), authorId: clean(row.user, 100), automated: Boolean(row.bot_id || row.subtype || (row.type && row.type !== "message")), text: normalizeIncoming(row.text), createdAt: row.ts ? new Date(Number(row.ts) * 1000).toISOString() : "", threadId: row.thread_ts || null };
+  return { id: clean(row.id, 100), channelId: clean(row.channel_id || channelId, 100), authorId: clean(row.author?.id || row.authorId || row.user_id, 100), automated: Boolean(row.author?.bot || row.webhook_id || (row.type !== undefined && row.type !== 0)), text: normalizeIncoming(row.content), createdAt: row.timestamp ? new Date(row.timestamp).toISOString() : "", threadId: row.thread_id || null };
 }
 function createHttp({ platform, token, fetchImpl = fetch }) {
   if (!safeToken(token)) throw Error("Messaging gateway token is invalid.");
@@ -70,4 +72,4 @@ function createDiscordAdapter({ token, fetchImpl } = {}) {
     },
   };
 }
-module.exports = { MAX_PAGE, clean, normalizeReply, normalize, createSlackAdapter, createDiscordAdapter };
+module.exports = { MAX_PAGE, MAX_COMMAND_CHARS, clean, normalizeIncoming, normalizeReply, normalize, createSlackAdapter, createDiscordAdapter };

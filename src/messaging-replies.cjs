@@ -1,7 +1,7 @@
 "use strict";
 const { randomUUID } = require("node:crypto");
 const { PROVIDERS } = require("./providers.cjs");
-const { normalizeReply } = require("./messaging-adapters.cjs");
+const { normalizeReply, MAX_COMMAND_CHARS } = require("./messaging-adapters.cjs");
 
 // A gateway grants one text-only inference destination. Agent/default model
 // changes do not silently transfer an existing channel's history elsewhere.
@@ -39,7 +39,7 @@ function createMessagingReplies({ getState, readState = pick => pick(getState())
   }
   return async function reply(request) {
     const { state, agent, grant } = current(request);
-    if (typeof request.text !== "string" || !request.text.trim() || request.text.length > 3800 || !/^[a-f0-9-]{36}$/.test(request.runId)) throw Error("Invalid gateway message.");
+    if (typeof request.text !== "string" || !request.text.trim() || request.text.length > MAX_COMMAND_CHARS || !/^[a-f0-9-]{36}$/.test(request.runId)) throw Error("Invalid gateway message.");
     const contextId = [request.source.platform, grant.channelId, grant.ownerId, agent.id, grant.revision].join(":");
     const conversation = readState(s => s.conversations?.find(c => c.messagingContext === contextId));
     if (conversation?.messages?.some(m => m.gatewayRunId === request.runId)) throw Error("This gateway reply is already recorded. Reconcile it before retrying.");
@@ -64,8 +64,10 @@ function createMessagingReplies({ getState, readState = pick => pick(getState())
       if (!chat) { chat = { id:randomUUID(), title:agent.name + " · " + request.source.platform + " replies", messagingContext:contextId, messages:[], created:at }; next.conversations.push(chat); }
       if (chat.messages.some(m => m.gatewayRunId === request.runId)) throw Error("This gateway reply is already recorded.");
       const provenance = { platform:request.source.platform, channelId:grant.channelId, messageId:request.source.messageId };
-      chat.messages.push({role:"user",content:request.text,created:at,privateWork:true,gatewayRunId:request.runId,gatewaySource:provenance},
-        {role:"assistant",content:text,created:at,privateWork:true,gatewayRunId:request.runId,gatewaySource:provenance,model:runner.model||null,kind:"gateway-reply",gatewayDelivery:"prepared"});
+      // External text must retain its provenance in every local consumer, not
+      // just the outbound prompt. Personal memory learns only Desktop turns.
+      chat.messages.push({role:"user",kind:"gateway-input",content:request.text,created:at,privateWork:true,privateMemory:true,gatewayRunId:request.runId,gatewaySource:provenance},
+        {role:"assistant",content:text,created:at,privateWork:true,privateMemory:true,gatewayRunId:request.runId,gatewaySource:provenance,model:runner.model||null,kind:"gateway-reply",gatewayDelivery:"prepared"});
       chat.updated=at;conversationId=chat.id;
     });
     // Prepared is not sent: the gateway ledger separately records confirmed or
@@ -90,7 +92,7 @@ function syncMessagingReceipts({ getState, readState = pick => pick(getState()),
         const text = confirmed ? "Reply delivery confirmed by " + row.platform + (row.providerMessageId ? ". Provider message: " + row.providerMessageId : ".") : row.state === "skipped" ? "This uncertain gateway run was reconciled without resending." : "Reply delivery is unconfirmed. The gateway is paused; check the channel before deciding what to do. Desktop will not resend it automatically.";
         message.gatewayDelivery = confirmed ? "confirmed" : row.state;
         message.gatewayReceiptState = row.state;
-        chat.messages.push({ role:"assistant", kind:"gateway-receipt", content:text, privateWork:true, created:new Date(row.completedAt || row.at || Date.now()).toISOString(), gatewayRunId:row.runId });
+        chat.messages.push({ role:"assistant", kind:"gateway-receipt", content:text, privateWork:true, privateMemory:true, created:new Date(row.completedAt || row.at || Date.now()).toISOString(), gatewayRunId:row.runId });
       }
     }
     // This commit atomically projects chat receipts and acknowledges the ledger

@@ -6,6 +6,27 @@ test("gateway reply includes only isolated history and records preparation, not 
  let messages;const f=fixture(async()=>({model:"test",complete:async m=>{messages=m;return"A bounded answer";}}));const r=f.request(),result=await f.reply(r);
  assert.ok(!JSON.stringify(messages).includes("PRIVATE"));assert.match(messages[0].content,/no tools/);assert.equal(f.state().conversations.length,2);assert.equal(f.state().conversations[1].agentId,undefined);assert.equal(f.state().conversations[1].messages[1].gatewayDelivery,"prepared");assert.equal(result.text,"A bounded answer");await assert.rejects(f.reply(r),/already recorded/);
 });
+test("external gateway turns never enter personal memory inference or saved notes",async()=>{
+ const {createOwnerMemory}=require("../src/owner-memory.cjs");
+ const f=fixture(async()=>({complete:async()=>"A channel-only answer"}));f.state().conversations=[];
+ const request=f.request();request.text="I prefer external-channel meetings at midnight";await f.reply(request);
+ let backgroundCalls=0;
+ const memory=createOwnerMemory({getState:f.state,updateState:fn=>fn(f.state()),runner:async()=>{backgroundCalls++;return{complete:async()=>JSON.stringify({notes:[{area:"preferences",text:"Prefers morning meetings",quote:"I prefer morning meetings"}]})};}});
+ // Older local candidate rows already have gateway provenance, but lacked
+ // kind/privateMemory. They also must not become a background-model input.
+ f.state().conversations.push({id:"old-gateway",messages:[{role:"user",content:"I prefer external-channel meetings every night",privateWork:true,gatewayRunId:randomUUID(),gatewaySource:{platform:"slack"}}]});
+ assert.equal(await memory.learn(),0);assert.equal(backgroundCalls,0);assert.deepEqual((await memory.rpc("snapshot")).notes,[]);
+ const external=f.state().conversations[0];assert.equal(external.messages[0].kind,"gateway-input");assert.ok(external.messages.every(message=>message.privateMemory));
+ // The exclusion must not disable ordinary user-authored memory learning.
+ f.state().conversations.push({id:"ordinary",messages:[{role:"user",content:"I prefer morning meetings"}]});
+ assert.equal(await memory.learn(),1);assert.equal(backgroundCalls,1);
+ const notes=(await memory.rpc("snapshot")).notes;assert.equal(notes.length,1);assert.equal(notes[0].conversationId,"ordinary");
+});
+test("bridge accepts the adapter's bounded command range and rejects larger input before inference",async()=>{
+ let calls=0,last;const f=fixture(async()=>({complete:async messages=>{calls++;last=messages.at(-1).content;return"answer";}}));
+ const request=f.request();request.text="x".repeat(3900);await f.reply(request);assert.equal(last,request.text);assert.equal(calls,1);
+ const oversized=f.request();oversized.text="x".repeat(4001);await assert.rejects(f.reply(oversized),/Invalid gateway message/);assert.equal(calls,1);
+});
 test("abort and grant replacement block model results from entering chat",async()=>{
  for(const change of ["abort","replace"]){let release,enter;const began=new Promise(r=>enter=r);const f=fixture(async()=>({complete:async()=>{enter();await new Promise(r=>release=r);return"late";}}));const controller=new AbortController(),r={...f.request(),signal:controller.signal};const pending=f.reply(r);await began;if(change==="abort")controller.abort();else f.state().messagingGateways.configs.discord.revision="v2";release();await assert.rejects(pending);assert.equal(f.state().conversations.length,1);}
 });

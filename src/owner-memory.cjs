@@ -13,7 +13,7 @@ const norm = (s) => String(s ?? "").toLowerCase().replace(/[“”"'‘’`]/g, 
 const SECRET = /\b(?:password|passcode|pin|api[ -]?key|token|secret|ssn|social security|card number|cvv|iban|routing number)\b|\b\d{12,19}\b|sk-[A-Za-z0-9]{16,}/i;
 
 // A message counts as yours only if you typed it: a user turn with no attached source, no tool and no app-made kind.
-const isOwner = (m) => m?.role === "user" && !m.source && !m.tool && !m.kind && typeof m.content === "string";
+const isOwner = (m) => m?.role === "user" && !m.source && !m.tool && !m.kind && !m.gatewaySource && !m.gatewayRunId && typeof m.content === "string";
 
 const PROMPT = [
   "You keep a personal assistant's long-term notes about the user. Read only the user's own messages below.",

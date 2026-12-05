@@ -10,7 +10,7 @@ const compareMessageId = (a, b) => { const x = String(a || ""), y = String(b || 
 const safeId = (v, n = 160) => typeof v === "string" && /^[A-Za-z0-9._:-]{1,160}$/.test(v) ? v : null;
 function createMessagingGateways({ getState, updateState, encrypt, decrypt, send, adapters = {}, now = () => Date.now(), agentTimeoutMs = DEFAULT_AGENT_TIMEOUT_MS, onLedgerChange = null } = {}) {
   if (typeof getState !== "function" || typeof updateState !== "function" || typeof encrypt !== "function" || typeof decrypt !== "function" || typeof send !== "function") throw new TypeError("gateway dependencies are required");
-  const active = new Map(); let closed = false;
+  const active = new Map(), enabling = new Map(), enableIntent = new Map(); let closed = false;
   const write = fn => { const result = updateState(s => fn(s.messagingGateways ??= { configs: {}, ledger: {} })); if (typeof onLedgerChange === "function") onLedgerChange(); return result; };
   const trimLedger = s => { const rows = Object.entries(s.ledger || {}); const unresolved = rows.filter(([, v]) => ["unknown", "reserved"].includes(v.state) || !v.receiptProjected && ["completed", "skipped"].includes(v.state)); const projected = rows.filter(([, v]) => v.receiptProjected === true && ["completed", "skipped"].includes(v.state)).sort((a, b) => (b[1].at || 0) - (a[1].at || 0)); if (rows.length <= LEDGER_LIMIT) return; const slots = Math.max(0, LEDGER_LIMIT - unresolved.length); s.ledger = Object.fromEntries([...unresolved, ...projected.slice(0, slots)]); };
   const config = platform => readState(getState).configs?.[platform];
@@ -19,6 +19,23 @@ function createMessagingGateways({ getState, updateState, encrypt, decrypt, send
     if (adapters[platform]) return adapters[platform](token);
     return platform === "slack" ? createSlackAdapter({ token }) : createDiscordAdapter({ token });
   };
+  async function establishBaseline(platform, revision, candidate, intent) {
+    const controller = new AbortController(); enabling.set(platform, { revision, controller });
+    try {
+      const adapter = await adapterFor(platform, candidate);
+      controller.signal.throwIfAborted();
+      const result = await adapter.history({ channelId: candidate.channelId, signal: controller.signal });
+      controller.signal.throwIfAborted();
+      const current = config(platform);
+      if (closed || enableIntent.get(platform) !== intent || !current || current.revision !== revision || current.enabling !== true) throw Error("Gateway configuration changed during baseline.");
+      const newest = (result.messages || []).map(m => m.id).filter(Boolean).sort(compareMessageId).at(-1) || null;
+      write(s => { const row = s.configs[platform]; if (!row || row.revision !== revision || row.enabling !== true) throw Error("Gateway configuration changed during baseline."); row.enabled = true; row.enabling = false; row.baselineMessageId = newest; row.checkpointMessageId = newest; row.baselineInitialized = true; row.lastError = null; });
+      return { enabled: true, status: "baseline_set", ignored: (result.messages || []).length };
+    } catch (error) {
+      write(s => { const row = s.configs[platform]; if (row?.revision === revision && row.enabling === true) delete s.configs[platform]; });
+      throw error;
+    } finally { if (enabling.get(platform)?.revision === revision) enabling.delete(platform); }
+  }
   async function pages(adapter, channelId, signal, after, firstOnly = false) {
     const all = [], seen = new Set(); let cursor = null, cursorMode = "cursor";
     for (let page = 0; page < MAX_PAGES; page++) {
@@ -103,11 +120,13 @@ function createMessagingGateways({ getState, updateState, encrypt, decrypt, send
       if (!channelId || !ownerId || !agentId || !token || input.confirmOwnerChannel !== true) throw Error("Confirm the owner, channel and agent before enabling replies.");
       const model = input.replyModel && typeof input.replyModel === "object" ? { provider: safeId(input.replyModel.provider), model:typeof input.replyModel.model === "string" && input.replyModel.model.length<=240 && !/[\r\n]/.test(input.replyModel.model) ? input.replyModel.model : null, label:String(input.replyModel.label||input.replyModel.model||"").slice(0,320), destination:String(input.replyModel.destination||"").slice(0,240) } : null;
       if (!model?.provider || !model.model) throw Error("Pin the reply model before enabling this gateway.");
+      const intent = (enableIntent.get(platform) || 0) + 1; enableIntent.set(platform, intent); enabling.get(platform)?.controller.abort();
       const encrypted = await encrypt(token), revision = randomUUID();
-      write(s => { s.configs[platform] = { enabled: true, paused: false, channelId, ownerId, agentId, replyModel: model, token: encrypted, revision, baselineMessageId: null, checkpointMessageId: null, baselineInitialized: false }; });
-      return { enabled: true, status: "baseline_pending" };
+      if (closed || enableIntent.get(platform) !== intent) throw Error("Gateway enable superseded.");
+      write(s => { s.configs[platform] = { enabled: false, enabling: true, paused: false, channelId, ownerId, agentId, replyModel: model, token: encrypted, revision, baselineMessageId: null, checkpointMessageId: null, baselineInitialized: false }; });
+      return establishBaseline(platform, revision, { channelId, token: encrypted }, intent);
     }
-    if (action === "stop") { for (const [key, c] of active) if (key.startsWith(platform + ":")) c.abort(); write(s => { if (s.configs[platform]) { s.configs[platform].enabled = false; s.configs[platform].revision = randomUUID(); } }); return { enabled: false }; }
+    if (action === "stop") { enableIntent.set(platform, (enableIntent.get(platform) || 0) + 1); for (const [key, c] of active) if (key.startsWith(platform + ":")) c.abort(); enabling.get(platform)?.controller.abort(); write(s => { if (s.configs[platform]) { s.configs[platform].enabled = false; s.configs[platform].enabling = false; s.configs[platform].revision = randomUUID(); } }); return { enabled: false }; }
     if (action === "recover") { write(s => { for (const item of Object.values(s.ledger || {})) if (item.state === "reserved") { item.state = "unknown"; item.receiptProjected=false; const c = s.configs[item.platform]; if (c && item.channelId===c.channelId && item.ownerId===c.ownerId && item.revision===c.revision) {c.paused = true;c.pauseReceiptId=item.id;} } }); return { status: "recovered" }; }
     if (action === "resume") { write(s => { const c = s.configs[platform]; if (c) { c.paused = false; c.revision = randomUUID(); } }); return { status: "resumed" }; }
     if (action === "projectReceipt") { const id = safeId(input.id); write(s => { const item = s.ledger[id]; if (!item || !["completed", "skipped", "unknown", "reserved"].includes(item.state)) throw Error("Unknown gateway receipt."); item.receiptProjected = true; }); return { status: "projected", id }; }
@@ -121,6 +140,6 @@ function createMessagingGateways({ getState, updateState, encrypt, decrypt, send
     if (action === "tick") return Promise.all(Object.keys(readState(getState).configs || {}).filter(id => readState(getState).configs[id]?.enabled).map(id => poll(id)));
     throw Error("Unknown messaging gateway action.");
   }
-  return { rpc, close: async () => { closed = true; for (const c of active.values()) c.abort(); } };
+  return { rpc, close: async () => { closed = true; for (const [platform] of enabling) enableIntent.set(platform, (enableIntent.get(platform) || 0) + 1); for (const c of active.values()) c.abort(); for (const pending of enabling.values()) pending.controller.abort(); enabling.clear(); } };
 }
 module.exports = { createMessagingGateways, PREFIX, PLATFORMS };

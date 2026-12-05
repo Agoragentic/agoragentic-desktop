@@ -29,7 +29,7 @@ function fixture(t, platform, hosted = false) {
   create(); t.after(async()=>{await service.close();store.close();fs.rmSync(directory,{recursive:true,force:true});});
   return {
     posts,prompts,routes,state:()=>store.getState(),update:fn=>store.updateState(fn),service:()=>service,
-    add(id) { inbound.push(platform==="slack"?{ts:id,user:"77",text:"/agora hello"}:{id,channel_id:"123",author:{id:"77"},content:"/agora hello"});clock+=61000; },
+    add(id, text = "hello") { inbound.push(platform==="slack"?{ts:id,user:"77",text:"/agora "+text}:{id,channel_id:"123",author:{id:"77"},content:"/agora "+text});clock+=61000; },
     wait:async()=>{let release;hold=new Promise(r=>release=r);return()=>{hold=null;release();};},
     fail:()=>{failSend=true;}, advance:()=>{clock+=61000;},
     async enable(){await service.start();const snapshot=await service.rpc("snapshot");await service.rpc("enable",{platform,channelId:"123",ownerId:"77",agentId:"agent",token:"t".repeat(24),confirmOwnerChannel:true,replyModel:snapshot.agentModels.agent.model});await service.rpc("poll",{platform});},
@@ -43,6 +43,15 @@ for(const platform of ["slack","discord"]) test(platform+" actual adapters persi
  assert.equal(chat.messages.at(-1).kind,"gateway-receipt");assert.equal(Object.values(f.state().messagingGateways.ledger)[0].receiptProjected,true);
  assert.ok(!JSON.stringify(f.prompts).includes("PRIVATE"));if(platform==="discord"){assert.equal(f.routes[0][1],false);assert.equal(f.routes[0][2].resourceFallback,false);}
  await f.restart();await f.service().rpc("poll",{platform});assert.equal(f.posts.length,1);assert.equal(f.state().conversations.find(c=>c.messagingContext).messages.length,3);
+});
+for(const platform of ["slack","discord"]) test(platform+" long multiline commands pass through the actual adapter and reply bridge",async t=>{
+ const f=fixture(t,platform);await f.enable();
+ const command="First line\r\n"+"x".repeat(3880);assert.ok(command.length>3800);
+ f.add("2",command);await f.service().rpc("poll",{platform});
+ assert.equal(f.posts.length,1);assert.equal(f.prompts[0].messages.at(-1).content,command.replace(/\r\n/g,"\n"));
+ assert.equal(f.state().messagingGateways.configs[platform].paused,false);
+ const chat=f.state().conversations.find(c=>c.messagingContext);assert.equal(chat.messages[0].content,command.replace(/\r\n/g,"\n"));
+ assert.equal(chat.messages[0].privateMemory,true);assert.equal(chat.messages[0].kind,"gateway-input");
 });
 test("uncertain post and interrupted reservation survive restart; reconcile never resends",async t=>{
  const f=fixture(t,"discord");await f.enable();f.fail();f.add("2");await f.service().rpc("poll",{platform:"discord"});
