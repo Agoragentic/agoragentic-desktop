@@ -27,6 +27,16 @@ async function loaded() { await page.evaluate(() => new Promise(resolve => reque
       env: { ...process.env, ELECTRON_RUN_AS_NODE: undefined, AGORAGENTIC_DESKTOP_DATA: profile, AGORAGENTIC_DESKTOP_TEST: "1" }, timeout: 45000 });
     page = await desktop.firstWindow(); page.setDefaultTimeout(20000); page.on("pageerror", e => report.errors.push(e.message));
     report.version = await desktop.evaluate(({ app }) => app.getVersion());
+    // Packaging runs several native windows in sequence. Activate only this
+    // disposable test window before measuring real pointer/scroll behavior.
+    report.window = await desktop.evaluate(({ BrowserWindow }) => {
+      const window = BrowserWindow.getAllWindows().find(window => !window.isDestroyed());
+      const before = { visible:window.isVisible(), minimized:window.isMinimized(), bounds:window.getBounds() };
+      if (window.isMinimized()) window.restore();
+      window.show(); window.focus();
+      return before;
+    });
+    await page.bringToFront();
     for (const total of [205, 101]) {
       await page.getByRole("button", { name: "History " + total, exact: true }).click();
       await page.getByRole("log", { name: "Conversation timeline" }).getByText(`History ${total} message ${total - 1}`, { exact: true }).waitFor();
@@ -50,7 +60,13 @@ async function loaded() { await page.evaluate(() => new Promise(resolve => reque
     }
     await page.screenshot({ path: path.join(output, "earlier-history.png"), animations: "disabled" });
     assert.deepEqual(report.errors, []); report.ok = true;
-  } catch (error) { report.error = String(error.stack || error); await page?.screenshot({ path: path.join(output, "failure.png"), animations: "disabled" }).catch(() => {}); throw error; }
+  } catch (error) {
+    report.error = String(error.stack || error);
+    report.windowFailure = await desktop?.evaluate(({ BrowserWindow }) => BrowserWindow.getAllWindows().map(window => ({ visible:window.isVisible(), minimized:window.isMinimized(), bounds:window.getBounds() }))).catch(e => ({ error:e.message }));
+    report.rendererFailure = await page?.evaluate(() => ({ visibility:document.visibilityState, viewport:[innerWidth,innerHeight], row:[...document.querySelectorAll(".history-row")].slice(0,2).map(node => ({ label:node.getAttribute("aria-label"), rect:node.getBoundingClientRect().toJSON(), display:getComputedStyle(node).display, visibility:getComputedStyle(node).visibility })), listToggle:document.querySelector("#list-toggle")?.outerHTML })).catch(e => ({ error:e.message }));
+    await page?.screenshot({ path:path.join(output,"failure.png"), animations:"disabled", timeout:5000 }).catch(e => { report.screenshotError=e.message; });
+    throw error;
+  }
   finally { await desktop?.close().catch(() => {}); fs.writeFileSync(path.join(output, "receipt.json"), JSON.stringify(report, null, 2)); }
   console.log(JSON.stringify({ ok: true, output }));
 })().catch(error => { console.error(error); process.exitCode = 1; });
