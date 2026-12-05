@@ -1,6 +1,6 @@
-// The model picker in the chat (Linger's "Runtime settings"): choose where replies come from without leaving the
-// conversation: a model on this computer, a subscription you're signed in to (Codex with ChatGPT, Claude Code with
-// Claude), or a hosted provider key. Each runtime shows Ready, Update needed, Sign-in required or Not installed.
+// The model picker in the chat (Linger's "Runtime settings"): choose an observed
+// reply route without leaving the conversation. Capability labels are advisory;
+// they never grant tools, approvals, or other host authority.
 const el = (tag, cls, text) => {
   const n = document.createElement(tag);
   if (cls) n.className = cls;
@@ -9,6 +9,10 @@ const el = (tag, cls, text) => {
 };
 const STATUS = { ready: "Ready", checking: "Checking…", update_needed: "Update needed", sign_in_required: "Sign-in required", not_installed: "Not installed", error: "Unavailable" };
 const EFFORT = { minimal: "Minimal", low: "Low", medium: "Medium", high: "High", xhigh: "Extra high", max: "Max" };
+function capabilityDetails(capability) {
+  return [capability.readinessLabel && capability.readinessLabel + ".", capability.reason,
+    capability.featureSummary && capability.featureSummary + "."].filter(Boolean).join(" ");
+}
 
 export function chatModelLabel(s) {
   if (!s?.provider || s.provider === "starter") return "Qwen 2.5 0.5B · Basic offline starter";
@@ -54,15 +58,17 @@ export async function openModelPicker(app, { onSaved, openSettings, openSetup, a
     // For an agent: its own model, or Default.
     const c = draft || (agent ? (agent.model ? { provider: agent.model.provider, model: agent.model.model || "", runtime: agent.model.runtime || null, effort: agent.model.effort || null } : { provider: "default" }) : def);
     // Runtimes: this computer, each subscription, each hosted provider.
-    const runtimes = (agent ? [{ id: "default", label: "Default · " + (defaultLabel || chatModelLabel(def)), status: "ready", models: [] , isDefault: true }] : []).concat([{ id: "local", label: "On this computer", status: "ready", models: data.local.map((m) => ({ id: m.id, label: m.label, kind: m.kind })) }]
-      .concat(data.subscriptions.map((r) => ({ id: r.id, label: r.label, status: r.status, message: r.message, version: r.version, sub: true, models: r.models })))
-      .concat(data.hosted.map((h) => ({ id: "provider:" + h.id, label: h.label + " (API key)", status: h.hasKey ? "ready" : "key", message: h.hasKey ? "" : "Add a " + h.label + " key in Settings → Models.", provider: h.id, models: [] }))));
+    const observedCaps = new Map((data.capabilities?.runtimes || []).map((x) => [x.id, x]));
+    const runtimes = (agent ? [{ id: "default", label: "Default · " + (defaultLabel || chatModelLabel(def)), status: "ready", models: [] , isDefault: true }] : []).concat([{ id: "local", label: "On this computer", status: "ready", capabilities: observedCaps.get("local"), models: data.local.map((m) => ({ id: m.id, label: m.label, kind: m.kind })) }]
+      .concat(data.subscriptions.map((r) => ({ id: r.id, label: r.label, status: r.status, message: r.message, version: r.version, capabilities: observedCaps.get(r.id), sub: true, models: r.models })))
+      .concat(data.hosted.map((h) => ({ id: "provider:" + h.id, label: h.label + " (API key)", status: h.hasKey ? "ready" : "key", message: h.hasKey ? "" : "Add a " + h.label + " key in Settings → Models.", capabilities: observedCaps.get("provider:" + h.id), provider: h.id, models: [] }))));
     let runtime = c.provider === "default" ? "default" : c.provider === "subscription" ? c.runtime : ["starter", "library"].includes(c.provider) ? "local" : "provider:" + c.provider;
     if (!runtimes.find((r) => r.id === runtime)) runtime = "local";
 
     const rtSelect = el("select"); rtSelect.setAttribute("aria-label", "Runtime");
     for (const r of runtimes) {
-      const o = new Option(r.label + (r.id === "local" || r.isDefault ? "" : " · " + (r.status === "key" ? "No key" : STATUS[r.status] || r.status)), r.id);
+      const state = r.capabilities?.readinessLabel || (r.status === "key" ? "No key" : STATUS[r.status] || r.status);
+      const o = new Option(r.label + (r.id === "local" || r.isDefault ? "" : " · " + state), r.id);
       rtSelect.append(o);
     }
     rtSelect.value = runtime;
@@ -75,7 +81,9 @@ export async function openModelPicker(app, { onSaved, openSettings, openSetup, a
       const r = runtimes.find((x) => x.id === rtSelect.value);
       if (r.isDefault) { note.textContent = defaultNote || agent.name + " uses the default chat model. Change the default from any chat that isn't an agent's."; modelRow.hidden = true; effortRow.hidden = true; save.disabled = false; return; }
       modelRow.hidden = false;
-      note.textContent = r.status === "ready" ? (r.sub ? "Uses your " + (r.id === "claude" ? "Claude" : "ChatGPT") + " plan through " + r.label + " " + (r.version || "") + ". Your messages go to " + (r.id === "claude" ? "Anthropic" : "OpenAI") + "." : r.provider ? "Uses your API key. Your messages go to this provider." : "Runs on this computer. Nothing leaves it.") : r.message || "";
+      const routeNote = r.status === "ready" ? (r.sub ? "Uses your " + (r.id === "claude" ? "Claude" : "ChatGPT") + " plan through " + r.label + " " + (r.version || "") + ". Your messages go to " + (r.id === "claude" ? "Anthropic" : "OpenAI") + "." : r.provider ? "Uses your API key. Your messages go to this provider." : "This model runs on this computer.") : r.capabilities?.reason ? "" : r.message || "";
+      const cliNote = r.sub ? r.id === "codex" ? "Codex runs in read-only mode. Its CLI tools and configuration can still apply." : "Claude Code runs with built-in tools disabled and an empty MCP configuration." : "";
+      note.textContent = [routeNote, cliNote, r.capabilities && capabilityDetails(r.capabilities)].filter(Boolean).join(" ");
       modelRow.replaceChildren(el("span", "muted", "Model"));
       if (r.provider) { modelInput.value = c.provider === r.provider ? c.model : ""; modelRow.append(modelInput); }
       else {
@@ -112,6 +120,8 @@ export async function openModelPicker(app, { onSaved, openSettings, openSetup, a
     const routing = data.workRouting;
     if (routing?.ready) body.append(el("p", "muted model-picker-note", "Automatic local routing is " + (routing.enabled ? "on" : "off") + ". Work model: " + (routing.target?.label || routing.model?.model) + ". " + (agent ? "Choose Default to allow harder work to use it; a specific model pins this agent to that choice." : "Harder requests can use it when you select a smaller local model. Change routing in Settings → Models.")));
     else body.append(el("p", "muted model-picker-note", "The included 0.5B model is a basic offline starter. Find a model for this computer to download, test and enable a stronger local Work model."));
+    const selectedAgent = data.capabilities?.selectedAgentRuntime && data.capabilities.agentRuntimes?.[data.capabilities.selectedAgentRuntime];
+    if (selectedAgent) body.append(el("p", "muted model-picker-note", "Local conversation mode: " + selectedAgent.label + ". " + capabilityDetails(selectedAgent)));
 
     const refresh = el("button", "btn ghost", "Check again"); refresh.type = "button"; refresh.onclick = () => load(true);
     const more = el("button", "btn ghost", "Find a model for this computer"); more.type = "button"; more.onclick = () => { modal.close(); (openSetup || openSettings)?.(); };

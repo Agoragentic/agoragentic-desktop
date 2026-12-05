@@ -10,7 +10,8 @@ export function messageFingerprint(m) {
 // whole window without changing its length; counts alone cannot track it.
 export function timelineKey(m) {
   return JSON.stringify([m?.id, m?.created, m?.role,
-    m?.scanReceipt?.runId || m?.scanOffer?.draftId || m?.content]);
+    m?.scanReceipt?.runId || m?.scanOffer?.draftId || m?.content,
+    m?.kind === "gateway-reply" ? m.gatewayDelivery : null]);
 }
 export function timelineDelta(previous, next) {
   for (let trim = 0; trim <= previous.length; trim++) {

@@ -1,13 +1,108 @@
-export function mountWorkspaceBackups(host,{app}){
- const el=(tag,text)=>{const n=document.createElement(tag);if(text)n.textContent=text;return n;};
- const card=el("section");card.className="settings-card";const title=el("h3","Backups & recovery"),note=el("p","Desktop keeps three recent workspace snapshots locally. Export an encrypted backup for safekeeping; models and attached files are separate. Restoring imports history and receipts without restarting old actions.");note.className="muted";
- const label=el("label","Backup passphrase"),pass=el("input");pass.type="password";pass.autocomplete="new-password";pass.minLength=12;pass.placeholder="At least 12 characters";label.append(pass);
- const status=el("p");status.setAttribute("role","status");const row=el("div");row.className="row";const preview=el("div");
- const action=(text,fn)=>{const b=el("button",text);b.type="button";b.className="btn";b.onclick=async()=>{b.disabled=true;try{await fn();}catch(e){status.textContent=e.message;}finally{b.disabled=false;}};return b;};
- row.append(action("Export encrypted backup…",async()=>{if(pass.value.length<12)throw Error("Enter a passphrase with at least 12 characters and keep it somewhere safe.");const r=await app.settings("exportBackup",{passphrase:pass.value});pass.value="";status.textContent=r.saved?"Encrypted backup saved to "+r.path:"Export cancelled.";}),action("Preview a backup…",async()=>{
-  const r=await app.settings("previewBackup",{passphrase:pass.value});pass.value="";preview.replaceChildren();if(!r)return;
-  preview.append(el("p",r.conversations+" conversations · "+r.messages+" messages · "+new Date(r.created).toLocaleString()),el("p",r.explanation),action("Restore history as new conversations",async()=>{const result=await app.settings("restoreBackupHistory",{token:r.token});preview.replaceChildren();status.textContent="Restored "+result.restored+" conversations. Existing work was preserved; no past action was replayed.";}));
- }));
- card.append(title,note,label,row,preview,status);host.append(card);
- app.settings("backupStatus").then(r=>{if(r.lastError)status.textContent="Local snapshot needs attention: "+r.lastError;else if(r.lastBackup)status.textContent="Latest verified local snapshot: revision "+r.lastBackup.revision+". "+r.scope;}).catch(e=>status.textContent=e.message);
+export function mountWorkspaceBackups(host, { app }) {
+  const el = (tag, text) => {
+    const node = document.createElement(tag);
+    if (text) node.textContent = text;
+    return node;
+  };
+  const card = el("section");
+  card.className = "settings-card";
+  const title = el("h3", "Backups & recovery");
+  const note = el("p", "Desktop keeps three recent local snapshots. An export is a full encrypted workspace snapshot and may include sensitive connection and wallet records. Models, attached files and browser profiles are separate.");
+  note.className = "muted";
+  const label = el("label", "Backup passphrase");
+  const pass = el("input");
+  pass.type = "password";
+  pass.autocomplete = "new-password";
+  pass.minLength = 12;
+  pass.placeholder = "At least 12 characters";
+  label.append(pass);
+
+  const status = el("p");
+  status.setAttribute("role", "status");
+  const snapshot = el("p");
+  snapshot.className = "muted";
+  const row = el("div");
+  row.className = "row";
+  const preview = el("div");
+  const history = el("details");
+  const receipts = el("ol");
+  history.append(el("summary", "Recent backup receipts"), receipts);
+  history.hidden = true;
+  let refreshVersion = 0;
+
+  const action = (text, run) => {
+    const button = el("button", text);
+    button.type = "button";
+    button.className = "btn";
+    button.onclick = async () => {
+      button.disabled = true;
+      try { await run(); }
+      catch (error) { status.textContent = error.message; }
+      finally { button.disabled = false; }
+    };
+    return button;
+  };
+  const counts = record => record.conversations + " conversations · " + record.messages + " messages · " + record.actionReceipts + " historical action receipts";
+  function provenanceDetails(record) {
+    const proof = record.provenance;
+    const detail = el("div");
+    const digest = el("p", "Archive SHA-256: ");
+    const code = el("code");
+    for (const [index, part] of proof.sha256.match(/.{1,16}/g).entries()) {
+      if (index) code.append(el("wbr"));
+      code.append(part);
+    }
+    digest.append(code);
+    detail.append(
+      el("p", "Created " + new Date(record.created).toLocaleString() + " · " + counts(record)),
+      el("p", "Archive format " + proof.format + " · Desktop " + (proof.appVersion || "version unavailable") + " · Source profile: " + (proof.sourceProfile || "unavailable")),
+      digest,
+    );
+    return detail;
+  }
+  async function refreshReceipts() {
+    const version = ++refreshVersion;
+    try {
+      const current = await app.settings("backupStatus");
+      if (version !== refreshVersion) return;
+      if (current.lastError) snapshot.textContent = "Local snapshot needs attention: " + current.lastError;
+      else if (current.lastBackup) snapshot.textContent = "Latest verified local snapshot: revision " + current.lastBackup.revision + ". " + current.scope;
+      const rows = current.receipts || [];
+      receipts.replaceChildren();
+      history.hidden = rows.length === 0;
+      for (const record of rows) {
+        const item = el("li");
+        const summary = record.outcome === "restored" ? "History restored" : "Backup verified and previewed";
+        item.append(el("strong", summary + " · " + new Date(record.at).toLocaleString()), provenanceDetails(record));
+        receipts.append(item);
+      }
+    } catch (error) {
+      if (version === refreshVersion) snapshot.textContent = "Could not read backup status: " + error.message;
+    }
+  }
+  row.append(action("Export encrypted backup…", async () => {
+    if (pass.value.length < 12) throw Error("Enter a passphrase with at least 12 characters and keep it somewhere safe.");
+    try {
+      const result = await app.settings("exportBackup", { passphrase: pass.value });
+      status.textContent = result.saved ? "Encrypted backup saved to " + result.path : "Export cancelled.";
+    } finally { pass.value = ""; }
+  }), action("Preview a backup…", async () => {
+    preview.replaceChildren();
+    status.textContent = "";
+    try {
+      const result = await app.settings("previewBackup", { passphrase: pass.value });
+      if (!result) return;
+      preview.append(provenanceDetails(result), el("p", result.explanation), action("Restore history as new conversations", async () => {
+        const restored = await app.settings("restoreBackupHistory", { token: result.token });
+        preview.replaceChildren();
+        status.textContent = "Restored " + restored.restored + " conversations. Existing work was preserved. No past action was replayed.";
+        void refreshReceipts();
+      }));
+      void refreshReceipts();
+    } finally { pass.value = ""; }
+  }));
+
+  card.append(title, note, label, row, preview, status, snapshot, history);
+  host.append(card);
+  void refreshReceipts();
 }

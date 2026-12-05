@@ -162,6 +162,9 @@ jobs:
             ${{ needs.prepare.outputs.project }}/.build-cache/packages/**/history/*.png
             ${{ needs.prepare.outputs.project }}/.build-cache/packages/**/google-workspace/receipt.json
             ${{ needs.prepare.outputs.project }}/.build-cache/packages/**/google-workspace/*.png
+            ${{ needs.prepare.outputs.project }}/.build-cache/packages/**/parity/receipt.json
+            ${{ needs.prepare.outputs.project }}/.build-cache/packages/**/parity/*.png
+            ${{ needs.prepare.outputs.project }}/.build-cache/packages/**/parity/failure.txt
           include-hidden-files: true
           if-no-files-found: warn
           retention-days: 7
@@ -303,6 +306,9 @@ jobs:
             ${{ needs.prepare.outputs.project }}/.build-cache/**/history/*.png
             ${{ needs.prepare.outputs.project }}/.build-cache/**/google-workspace/receipt.json
             ${{ needs.prepare.outputs.project }}/.build-cache/**/google-workspace/*.png
+            ${{ needs.prepare.outputs.project }}/.build-cache/**/parity/receipt.json
+            ${{ needs.prepare.outputs.project }}/.build-cache/**/parity/*.png
+            ${{ needs.prepare.outputs.project }}/.build-cache/**/parity/failure.txt
           include-hidden-files: true
           if-no-files-found: warn
           retention-days: 7

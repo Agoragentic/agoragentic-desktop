@@ -18,6 +18,8 @@ function Copy-Tree($from,$to) {
 }
 Push-Location $root
 try {
+  & node (Join-Path $PSScriptRoot 'generate-capability-inventory.cjs') --check
+  if($LASTEXITCODE -ne 0){throw 'Capability inventory must match the sources before packaging.'}
   & (Join-Path $PSScriptRoot 'prepare-engine.ps1')
   & (Join-Path $PSScriptRoot 'prepare-github-cli.ps1')
   & (Join-Path $PSScriptRoot 'prepare-voice.ps1')
@@ -56,5 +58,8 @@ try {
   $env:AG_GOOGLE_SMOKE_DIR=Join-Path $buildRoot 'google-workspace'
   & node (Join-Path $PSScriptRoot 'smoke-google-workspace.cjs') (Join-Path $unpacked 'Agoragentic Desktop.exe')
   if($LASTEXITCODE -ne 0){throw 'The verified archive failed support IPC or the synthetic Google viewer checks.'}
+  $env:AG_PARITY_SMOKE_DIR=Join-Path $buildRoot 'parity'
+  & node (Join-Path $PSScriptRoot 'smoke-parity.cjs') (Join-Path $unpacked 'Agoragentic Desktop.exe')
+  if($LASTEXITCODE -ne 0){throw 'The verified archive failed capability, remote workspace or backup provenance checks.'}
   & (Join-Path $PSScriptRoot 'finish-package.ps1') -BuildRoot $buildRoot
 } finally {Pop-Location}

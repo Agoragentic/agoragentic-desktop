@@ -1080,6 +1080,12 @@ function renderChat(root, chat, settings, { historyScroll } = {}) {
         viewMessage,
       );
       const rendered = thread.lastElementChild;
+      if (rendered && m.kind === "gateway-reply") {
+        const labels = { prepared:"Prepared · delivery not yet confirmed", confirmed:"Delivered to " + (m.gatewaySource?.platform || "channel"), unknown:"Delivery unconfirmed · review gateway receipt", skipped:"Uncertain delivery acknowledged · not resent" };
+        const delivery = el("div", "model-routing-receipt", labels[m.gatewayDelivery] || "Delivery not confirmed");
+        delivery.setAttribute("aria-label", "Gateway delivery status");
+        rendered.append(delivery);
+      }
       renderedMessages.push({ node: rendered, message: viewMessage, key: timelineKey(m), created: m.created });
       if (rendered && m.scanReceipt?.scanId) {
         rendered.dataset.scanId = m.scanReceipt.scanId;

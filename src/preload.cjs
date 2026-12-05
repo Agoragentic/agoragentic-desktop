@@ -13,6 +13,8 @@ for (const name of [
   "providers",
   "desktopInference",
   "tailnet",
+  "remoteWorkspaces",
+  "messagingGateways",
   "library",
   "connections",
   "ecosystem",
