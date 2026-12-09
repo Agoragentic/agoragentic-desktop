@@ -28,7 +28,7 @@ The owner must approve all of:
 No provider, wallet, payment, deployment or publication action is part of this
 check. Launching the app may still perform its configured update check and any
 consented usage reporting; record those in the acceptance notes and, where
-practical, disable them in the test profile. They are outside the Risk Fork
+practical, disable them in the acceptance profile. They are outside the Risk Fork
 enforcement claim.
 
 ## Procedure

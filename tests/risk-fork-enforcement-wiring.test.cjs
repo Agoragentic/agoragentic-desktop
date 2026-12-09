@@ -274,6 +274,65 @@ test("approved market card binds the exact stored row and rejects drifted argume
   );
 });
 
+test("direct market purchase binds the exact stored row through the real gate", async () => {
+  const path = require("node:path");
+  const { pathToFileURL } = require("node:url");
+  const real = await import(pathToFileURL(path.join(__dirname, "..", "src", "risk-fork", "risk-classifier.mjs")).href);
+  const { createRiskForkEnforcement } = require("../src/risk-fork-enforcement.cjs");
+  const rows = [];
+  const state = {
+    desktopProfile: { id: "profile" },
+    settings: { marketBudget: { perPurchase: 10, monthly: 100 } },
+    usage: { events: [] },
+    mcpConnectors: { pending: [] },
+  };
+  const gate = createRiskForkEnforcement({
+    getState: () => state,
+    updateState: (fn) => fn(state),
+    classifier: real,
+    appVersion: "0.19.16",
+    platform: "win32",
+    verifyApproval: async ({ approvalId, tool, argsHash }) => {
+      const row = rows.find((entry) => entry.id === approvalId);
+      const names = row ? [riskForkToolForTest(row.serverId, row.tool), row.tool] : [];
+      return Boolean(row) && names.includes(tool) && hashActionArgs(row.args) === argsHash;
+    },
+  });
+  const market = async (action) => {
+    if (action === "match") return { providers: [{ id: "p1", name: "Provider", price: 1, eligible: true, seller: "s" }] };
+    if (action === "quote") return { quote: { quote_id: "q1", quoted_price_usdc: 1 } };
+    if (action === "procurement_check") return { decision: { status: "approved" } };
+    if (action === "execute") return { receipt_id: "r1", status: "completed", cost: 1, result: "ok" };
+    throw new Error("unexpected market action " + action);
+  };
+  const commerce = createAgentCommerce({
+    market,
+    getState: () => state,
+    updateState: (fn) => fn(state),
+    trustCheck: async () => ({ decision: "allow", quote: "synthetic" }),
+    queueApproval: () => null,
+    usage: null,
+    allowed: () => true,
+    riskFork: gate,
+    runAuthorized: async (request, worker) => {
+      const row = { id: "ap-direct", status: "running", authorization: request.authorization, serverId: request.serverId,
+        serverName: request.serverName, tool: request.tool, agentId: request.agentId, conversationId: request.conversationId, args: request.args };
+      rows.push(row);
+      return worker({ approvalId: "ap-direct", agentId: request.agentId, conversationId: request.conversationId, args: request.args, markDispatched() {} });
+    },
+  });
+  const tool = commerce.tools({ agentId: "a1", conversationId: "c1" }).find((entry) => entry.wire === "market_buy");
+  await tool.execute({ task: "synthetic", max_cost_usd: 1 });
+  const receipt = (state.riskFork?.receipts || [])[0];
+  assert.equal(receipt.route, "mcp.tool_call");
+  assert.equal(receipt.tool, "buy");
+  assert.equal(receipt.args_hash, hashActionArgs(rows[0].args), "purchase reconstruction must equal the stored row");
+});
+
+function riskForkToolForTest(serverRef, toolName) {
+  return String(serverRef) + "/" + String(toolName).replace(/\s+/g, "_");
+}
+
 test("room-run Prime turns receive the enforcement gate and the room identity", async () => {
   let seen = null;
   const store = {
