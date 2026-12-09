@@ -20,7 +20,7 @@ the effect on any mismatch.
 | `mcp.tool_call` (builtin market) | `src/agent-commerce.cjs` `runApproved` | Approved marketplace purchase, before any spend; bound to the approval, agent and conversation |
 | `mcp.tool_call` (builtin x402) | `src/x402-pay.cjs` `runApproved` | Approved paid request/charge step, before any wallet or network effect |
 | `browser.action` | `src/agent-browser.cjs` `authorizeBrowser` (guarded allow path and `runApproved`) | Agent browser click, fill, submit and sign-in steps |
-| `browser.read` | `src/agent-browser.cjs` `open` | Agent-initiated page navigation, classified before the page load; owner UI opens carry no agent identity and are not gated |
+| `browser.read` | `src/agent-browser.cjs` `open` | Agent-initiated direct `browser_open` navigation, classified before the page load; link clicks, GET-form submissions and `target=_blank` navigation are not covered by this route; owner UI opens carry no agent identity and are not gated |
 
 Unknown routes and unknown tools are denied. A route that is not listed above is
 not enforced by this gate; adding a new agent effect requires adding a route and
@@ -71,8 +71,8 @@ never contain arguments, credentials or prompts. They survive restart.
 This gate covers the effect boundaries listed above. It does not yet gate: direct
 custom-tool paths whose owning module has no gate for that entry (market
 `market_buy` trusted-request/free-cap and wallet `wallet_paid_fetch` keep their
-existing budget and trust controls only), browser navigation outside the agent
-tool (owner UI opens), browser back/forward navigation, messaging adapter sends,
+existing budget and trust controls only), browser navigation outside `browser_open`
+(link clicks, GET-form submissions, `target=_blank`, owner UI opens, back/forward), messaging adapter sends,
 Telegram sends, remote/tailnet delegated steps, updater/OpenSet subprocess
 execution, recovery paths, and renderer `desk:*` actions that are not routed
 through the gated modules. Unknown custom tool wire names are not

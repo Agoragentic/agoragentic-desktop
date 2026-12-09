@@ -264,6 +264,8 @@ function createAgentBrowser({
         args: { url },
         identity: { agentId: who.agentId, conversationId: who.conversationId, runId: who.runId },
       });
+      // The owner may take control while enforcement is checked.
+      canAgentAct(c, epoch);
     }
     await c.win
       .loadURL(url, {
