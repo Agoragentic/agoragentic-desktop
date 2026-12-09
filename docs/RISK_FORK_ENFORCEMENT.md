@@ -79,7 +79,7 @@ through the gated modules. Unknown custom tool wire names are not
 deny-by-default at the Prime layer; they are expected to execute through their
 owning module.
 
-`IRREVERSIBLE` is currently unreachable from the four routes: the route
+`IRREVERSIBLE` is currently unreachable from the five routes: the route
 capability table never sets an irreversible capability, and MCP
 `destructiveHint`/tool metadata is not passed to the classifier. A destructive
 connector tool is therefore HIGH, not IRREVERSIBLE. Adding per-tool capability

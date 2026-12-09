@@ -6,8 +6,8 @@ profile without an explicit approval that names the exact build and profile.
 
 ## What is already proven
 
-- Source: 22 enforcement tests, four critical-guard mutations, wiring tests
-  proving denied effects never dispatch.
+- Source: the enforcement and wiring test suites, including four critical-guard
+  mutations and tests proving denied effects never dispatch.
 - Packaged: both Windows and macOS installers built from the merge commit enforce
   by default; packaged acceptance receipts are retained in the release workflow
   (`risk-fork/receipt.json`) and record five covered routes, a gated tool receipt
@@ -26,7 +26,10 @@ The owner must approve all of:
    recorded.
 
 No provider, wallet, payment, deployment or publication action is part of this
-check.
+check. Launching the app may still perform its configured update check and any
+consented usage reporting; record those in the acceptance notes and, where
+practical, disable them in the test profile. They are outside the Risk Fork
+enforcement claim.
 
 ## Procedure
 
@@ -55,9 +58,13 @@ check.
 - A harmless gated action appends a redacted receipt; no arguments or
   credentials appear in receipts.
 - Restart preserves policy and receipts.
-- No provider, wallet or network effect occurred.
+- No provider, wallet, purchase, payment, deployment or publication effect
+  occurred. Background update checks and consented analytics, if observed, are
+  recorded separately and are not part of the enforcement claim.
 
 ## Rollback
 
-Reinstall the previously installed version and restore the verified data backup.
-Keep the acceptance receipt and backup hashes in the program record.
+Before step 3, record the currently installed version and, where available, keep
+its installer. To roll back, reinstall that recorded version and restore the
+verified data backup. Keep the acceptance receipt and backup hashes in the
+program record.

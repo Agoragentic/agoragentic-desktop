@@ -106,7 +106,7 @@ test("MCP connector calls are denied before any client or tool dispatch", async 
   );
   assert.equal(seen.length, 1);
   assert.equal(seen[0].route, "mcp.tool_call");
-  assert.match(seen[0].tool, /Fixture\/write$/);
+  assert.equal(seen[0].tool, server.id + "/write");
   assert.equal(harness.calls.length, 0, "the connector tool must not dispatch");
   assert.equal(harness.opened.length, openedBefore, "the connector must not open a new client for a denied call");
 });
@@ -208,6 +208,70 @@ test("allowed marketplace purchase proceeds to the market read after the gate", 
   );
   assert.equal(seen.length, 1);
   assert.equal(calls(), 1, "an allowed purchase reaches the market read");
+});
+
+test("approved market card binds the exact stored row and rejects drifted arguments", async () => {
+  const path = require("node:path");
+  const { pathToFileURL } = require("node:url");
+  const real = await import(pathToFileURL(path.join(__dirname, "..", "src", "risk-fork", "risk-classifier.mjs")).href);
+  const { createRiskForkEnforcement } = require("../src/risk-fork-enforcement.cjs");
+  const rows = [];
+  const state = {
+    desktopProfile: { id: "profile" },
+    settings: { marketBudget: { perPurchase: 10, monthly: 100 } },
+    usage: { events: [] },
+    mcpConnectors: { pending: [] },
+  };
+  const gate = createRiskForkEnforcement({
+    getState: () => state,
+    updateState: (fn) => fn(state),
+    classifier: real,
+    appVersion: "0.19.16",
+    platform: "win32",
+    verifyApproval: async ({ approvalId, tool, argsHash }) => {
+      const row = rows.find((entry) => entry.id === approvalId);
+      return Boolean(row) && row.tool === tool.split("/").at(-1) && hashActionArgs(row.args) === argsHash;
+    },
+  });
+  const market = async (action) => {
+    if (action === "match") return { providers: [{ id: "p1", name: "Provider", price: 2, eligible: true, seller: "s" }] };
+    if (action === "quote") return { quote: { quote_id: "q1", quoted_price_usdc: 2 } };
+    if (action === "procurement_check") return { decision: { status: "approved" } };
+    if (action === "execute") return { receipt_id: "r1", status: "completed", cost: 2, result: "ok" };
+    throw new Error("unexpected market action " + action);
+  };
+  const commerce = createAgentCommerce({
+    market,
+    getState: () => state,
+    updateState: (fn) => fn(state),
+    trustCheck: async () => null,
+    queueApproval: () => null,
+    usage: null,
+    allowed: () => true,
+    riskFork: gate,
+  });
+  const row = {
+    id: "ap-card", status: "running", ownerApprovedAt: "2026-12-09T00:00:00.000Z",
+    serverId: "builtin:market", serverName: "Agoragentic Marketplace", tool: "buy",
+    agentId: "a1", conversationId: "c1",
+    args: { task: "synthetic", max_cost_usd: 2, input: {}, agent_id: "a1", provider_id: "p1", provider_name: "Provider", seller: "s", price_usdc: 2 },
+  };
+  rows.push(row);
+  const result = await commerce.runApproved("buy", row.args, { agentId: "a1", conversationId: "c1", approvalId: "ap-card" });
+  assert.match(String(result), /Bought/);
+  const receipt = (state.riskFork?.receipts || [])[0];
+  assert.equal(receipt.route, "mcp.tool_call");
+  assert.equal(receipt.tool, "buy");
+  assert.equal(receipt.outcome, "allowed");
+  assert.equal(receipt.args_hash, hashActionArgs(row.args), "the gate must bind the exact stored row shape");
+  await assert.rejects(
+    gate.authorize({
+      route: "mcp.tool_call", tool: "buy",
+      args: { ...row.args, provider_name: "Tampered" },
+      identity: { agentId: "a1", conversationId: "c1", approvalId: "ap-card" },
+    }),
+    (error) => error.code === "RISK_FORK_APPROVAL_UNVERIFIED",
+  );
 });
 
 test("room-run Prime turns receive the enforcement gate and the room identity", async () => {
