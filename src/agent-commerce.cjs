@@ -20,7 +20,7 @@ const micros = (v) => Math.round((Number(v) || 0) * 1e6);
 // `allowed(agentId)`: whether that agent may still buy (FiscGuard REVOKE-001: turning buying off stops pending spends).
 function createAgentCommerce({ market, getState, updateState, trustCheck, queueApproval, usage,
   runAuthorized = (request, work) => work({ args: request.args, markDispatched() {} }),
-  allowed = () => true, now = () => Date.now() }) {
+  allowed = () => true, now = () => Date.now(), riskFork = null }) {
   const budget = () => ({ ...DEFAULT_BUDGET, ...(getState().settings?.marketBudget || {}) });
   let reserved = 0; // micro-dollars held by purchases in flight (FiscGuard BUDGET-002)
   function spentMicros() {
@@ -160,6 +160,16 @@ function createAgentCommerce({ market, getState, updateState, trustCheck, queueA
     if (tool !== "buy") throw Error("Unknown marketplace step.");
     if (who.approvalId && (args.agent_id || null) !== (who.agentId || null))
       throw Error("The approved marketplace agent changed.");
+    // Local Risk Fork enforcement: the approved purchase is still classified
+    // before any spend and bound to this approval, agent and conversation.
+    if (riskFork) {
+      await riskFork.authorize({
+        route: "mcp.tool_call",
+        tool,
+        args,
+        identity: { agentId: who.agentId, conversationId: who.conversationId, runId: who.runId, approvalId: who.approvalId },
+      });
+    }
     const r = await purchase({ ...args, who });
     if (r.status === "approval_required") return { effectStatus: "awaiting-external-approval", message: r.message };
     return "Bought \"" + args.task + "\" from " + r.provider + " for " + money(r.cost_usdc) + (r.receipt_id ? " (receipt " + r.receipt_id + ")" : "") + ".\n\n" + r.output;

@@ -29,7 +29,7 @@ const txHash = (value) => /^0x[a-f0-9]{64}$/i.test(String(value || ""));
 
 function createX402({ wallet, getState, updateState, trustCheck = async () => null,
   queueApproval = () => null, usage = null, fetchImpl = globalThis.fetch,
-  now = () => Date.now(), allowed = null } = {}) {
+  now = () => Date.now(), allowed = null, riskFork = null } = {}) {
   const read = () => getState().wallet || {};
   const limits = () => ({ ...DEFAULT_LIMITS, ...(read().limits || {}) });
   const budgetFor = (id) => id ? read().agentBudgets?.[id] || null : null;
@@ -253,6 +253,16 @@ function createX402({ wallet, getState, updateState, trustCheck = async () => nu
   }
   function tools(who) { return [{ wire: "wallet_paid_fetch", label: "Wallet · paid request", description: "Open a web address that may ask for a small exact-USDC payment within this agent's configured wallet budget. POST needs request approval before it is sent. A payment requires wallet-app signing.", parameters: { type: "object", properties: { url: { type: "string" }, method: { type: "string", enum: ["GET", "POST"] }, body: { type: "string" } }, required: ["url"] }, execute: (a, signal) => pay({ url: a.url, method: a.method, body: a.body, who, signal }) }]; }
   async function runApproved(tool, args, who = {}) {
+    // Local Risk Fork enforcement: the approved payment step is classified
+    // before any wallet or network effect and bound to this approval.
+    if (riskFork) {
+      await riskFork.authorize({
+        route: "mcp.tool_call",
+        tool,
+        args,
+        identity: { agentId: who.agentId, conversationId: who.conversationId, runId: who.runId, approvalId: who.approvalId },
+      });
+    }
     const { url, method, body } = args;
     if (tool === "request" && method === "POST") {
       const r = await pay({ url, method, body, who, stage: postRequest });

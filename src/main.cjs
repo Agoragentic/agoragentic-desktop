@@ -1329,7 +1329,7 @@ async function start() {
   // ECF context packs for your projects (agoragentic-ecf-core), compiled into Desktop's data folder.
   const projectContext=require("./project-context.cjs").createProjectContext({...store,dataDir:directory});
   // Agentic commerce: agents find and buy on the Agoragentic marketplace within your budget (agent-commerce.cjs).
-  const agentCommerce=require("./agent-commerce.cjs").createAgentCommerce({...store,market:(a,p,options)=>market(a,p,options),
+  const agentCommerce=require("./agent-commerce.cjs").createAgentCommerce({...store,riskFork,market:(a,p,options)=>market(a,p,options),
     runAuthorized:(request,worker)=>mcpConnectors.runAuthorized(request,worker),
     trustCheck:(p)=>trust.enabled()?trust.check(p):Promise.resolve(null),queueApproval:(p)=>mcpConnectors.queue(p),usage,
     allowed:(agentId)=>Boolean(store.getState().personalAgents?.agents?.find((a)=>a.id===agentId)?.tools?.includes("market.use"))});
@@ -1342,7 +1342,7 @@ async function start() {
     onChange:()=>{if(mainWindow&&!mainWindow.isDestroyed())mainWindow.webContents.send("desk:wallet");}});
   app.once("before-quit",()=>void wallet.dispose().catch(()=>{}));
   const walletFunding=require("./wallet-funding.cjs").createWalletFunding({...store,wallet});
-  const x402=require("./x402-pay.cjs").createX402({...store,wallet,usage,
+  const x402=require("./x402-pay.cjs").createX402({...store,wallet,usage,riskFork,
     allowed:(agentId)=>Boolean(store.getState().personalAgents?.agents?.find((a)=>a.id===agentId)?.tools?.includes("wallet.pay")),
     trustCheck:(p)=>trust.enabled()?trust.check(p):Promise.resolve(null),queueApproval:(p)=>mcpConnectors.queue(p)});
   // Code signature of a downloaded update: on Windows the installer's Authenticode signature, valid and from the

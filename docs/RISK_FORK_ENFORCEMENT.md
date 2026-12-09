@@ -17,6 +17,8 @@ the effect on any mismatch.
 | `agent.tool` | `src/prime-turn.cjs` tool executor | Prime/Pi agent tool calls (including connectors surfaced as agent tools) |
 | `assistant.tool` | `src/assistant-tools.cjs` `execute` | Assistant tool calls, including `project.shell`, web, goals, harness validation |
 | `mcp.tool_call` | `src/mcp-connectors.cjs` `execute` and the builtin approval path | MCP connector tool dispatch, before a client session opens |
+| `mcp.tool_call` (builtin market) | `src/agent-commerce.cjs` `runApproved` | Approved marketplace purchase, before any spend; bound to the approval, agent and conversation |
+| `mcp.tool_call` (builtin x402) | `src/x402-pay.cjs` `runApproved` | Approved paid request/charge step, before any wallet or network effect |
 | `browser.action` | `src/agent-browser.cjs` `authorizeBrowser` (guarded allow path and `runApproved`) | Agent browser click, fill, submit and sign-in steps |
 
 Unknown routes and unknown tools are denied. A route that is not listed above is
