@@ -18,6 +18,7 @@ the effect on any mismatch.
 | `assistant.tool` | `src/assistant-tools.cjs` `execute` | Assistant tool calls, including `project.shell`, web, goals, harness validation |
 | `mcp.tool_call` | `src/mcp-connectors.cjs` `execute` and the builtin approval path | MCP connector tool dispatch, before a client session opens |
 | `mcp.tool_call` (builtin market) | `src/agent-commerce.cjs` `runApproved` | Approved marketplace purchase, before any spend; bound to the approval, agent and conversation |
+| `mcp.tool_call` (market direct) | `src/agent-commerce.cjs` `purchase` | Agent-initiated purchase that did not come through `runApproved`; classified with the same bound authorisation before the market read |
 | `mcp.tool_call` (builtin x402) | `src/x402-pay.cjs` `runApproved` | Approved paid request/charge step, before any wallet or network effect |
 | `browser.action` | `src/agent-browser.cjs` `authorizeBrowser` (guarded allow path and `runApproved`) | Agent browser click, fill, submit and sign-in steps |
 | `browser.read` | `src/agent-browser.cjs` `open` | Agent-initiated direct `browser_open` navigation, classified before the page load; link clicks, GET-form submissions and `target=_blank` navigation are not covered by this route; owner UI opens carry no agent identity and are not gated |
@@ -68,10 +69,9 @@ never contain arguments, credentials or prompts. They survive restart.
 
 ## Coverage gaps (not claimed)
 
-This gate covers the effect boundaries listed above. It does not yet gate: direct
-custom-tool paths whose owning module has no gate for that entry (market
-`market_buy` trusted-request/free-cap and wallet `wallet_paid_fetch` keep their
-existing budget and trust controls only), browser navigation outside `browser_open`
+This gate covers the effect boundaries listed above. It does not yet gate: the
+wallet `wallet_paid_fetch` direct custom-tool path (existing budget and signing
+controls only), browser navigation outside `browser_open`
 (link clicks, GET-form submissions, `target=_blank`, owner UI opens, back/forward), messaging adapter sends,
 Telegram sends, remote/tailnet delegated steps, updater/OpenSet subprocess
 execution, recovery paths, and renderer `desk:*` actions that are not routed
@@ -79,7 +79,7 @@ through the gated modules. Unknown custom tool wire names are not
 deny-by-default at the Prime layer; they are expected to execute through their
 owning module.
 
-`IRREVERSIBLE` is currently unreachable from the four routes: the route
+`IRREVERSIBLE` is currently unreachable from the five routes: the route
 capability table never sets an irreversible capability, and MCP
 `destructiveHint`/tool metadata is not passed to the classifier. A destructive
 connector tool is therefore HIGH, not IRREVERSIBLE. Adding per-tool capability

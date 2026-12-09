@@ -51,7 +51,12 @@ function createAgentCommerce({ market, getState, updateState, trustCheck, queueA
   }
 
   // The purchase itself: match → quote → procurement check → execute. Throws with a clear reason at each guard.
-  async function purchase({ task, input = {}, max_cost_usd, provider_id = null, agent_id = null, who = {}, signal, markDispatched }) {
+  async function purchase({ task, input = {}, max_cost_usd, who = {}, signal, markDispatched, ...action }) {
+    const hasProviderId = Object.hasOwn(action, "provider_id");
+    const provider_id = hasProviderId ? action.provider_id ?? null : null;
+    const agent_id = action.agent_id ?? null;
+    delete action.provider_id;
+    delete action.agent_id;
     signal?.throwIfAborted();
     const agentId = who.approvalId ? who.agentId : (agent_id || who.agentId);
     mayBuy(agentId);
@@ -59,6 +64,23 @@ function createAgentCommerce({ market, getState, updateState, trustCheck, queueA
     const maxCost = Number(max_cost_usd);
     if (!task) throw Error("Say what to buy (a task).");
     if (!(maxCost >= 0)) throw Error("Set max_cost_usd, the most this purchase may cost.");
+    // Local Risk Fork enforcement: a purchase reached through a custom agent
+    // tool must carry the same bound authorization as the approval card. The
+    // approved paths pass riskForkAuthorized after their own gate. The argument
+    // shape mirrors the stored approval row exactly so the hash binding holds.
+    if (riskFork && agentId && !who.riskForkAuthorized) {
+      const gateArgs = { task, input, max_cost_usd: maxCost, agent_id: agentId };
+      if (hasProviderId) gateArgs.provider_id = provider_id;
+      for (const key of ["provider_name", "seller", "price_usdc"]) {
+        if (Object.hasOwn(action, key)) gateArgs[key] = action[key];
+      }
+      await riskFork.authorize({
+        route: "mcp.tool_call",
+        tool: "buy",
+        args: gateArgs,
+        identity: { agentId, conversationId: who.conversationId, runId: who.runId, approvalId: who.approvalId },
+      });
+    }
     const intent = { task, input, agentId, approvalId: who.approvalId };
     assertUnheld(intent);
     checkBudget(maxCost, { monthly: false });
@@ -170,7 +192,7 @@ function createAgentCommerce({ market, getState, updateState, trustCheck, queueA
         identity: { agentId: who.agentId, conversationId: who.conversationId, runId: who.runId, approvalId: who.approvalId },
       });
     }
-    const r = await purchase({ ...args, who });
+    const r = await purchase({ ...args, who: { ...who, riskForkAuthorized: true } });
     if (r.status === "approval_required") return { effectStatus: "awaiting-external-approval", message: r.message };
     return "Bought \"" + args.task + "\" from " + r.provider + " for " + money(r.cost_usdc) + (r.receipt_id ? " (receipt " + r.receipt_id + ")" : "") + ".\n\n" + r.output;
   }

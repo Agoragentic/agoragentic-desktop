@@ -8,6 +8,10 @@ const MAX_SERVERS = 24, MAX_TOOLS = 60, MAX_LOG = 80, MAX_RESULT = 12000, IDLE_M
 const MAX_ACTIVE_APPROVALS = 40, MAX_APPROVAL_HISTORY = 80, EXPIRES_MS = 24 * 3600000;
 const heldEffect = (row) => ["running", "unknown", "awaiting-external-approval"].includes(row.status);
 const { hashActionArgs } = require("./risk-fork-enforcement.cjs");
+// Tool identifiers passed to the classifier must be opaque references (no
+// whitespace). Display names are not identifiers; use the server id and a
+// whitespace-normalized tool name, and match the same shape in the verifier.
+const riskForkTool = (serverRef, toolName) => String(serverRef) + "/" + String(toolName).replace(/\s+/g, "_");
 const approvalOpen = (row) => row.status === "waiting" || heldEffect(row);
 const approvalExpired = (row, now) => {
   const created = Date.parse(row.created);
@@ -234,7 +238,7 @@ function createMcpConnectors({ getState, updateState, encrypt = async (v) => v, 
     if (riskFork) {
       await riskFork.authorize({
         route: "mcp.tool_call",
-        tool: server.name + "/" + tool.name,
+        tool: riskForkTool(server.id || server.name, tool.name),
         args: args || {},
         identity: {
           agentId: context.agentId,
@@ -494,7 +498,7 @@ function createMcpConnectors({ getState, updateState, encrypt = async (v) => v, 
         if (riskFork) {
           await riskFork.authorize({
             route: "mcp.tool_call",
-            tool: (p.serverName || p.serverId) + "/" + p.tool,
+            tool: riskForkTool(p.serverId, p.tool),
             args: p.args || {},
             identity: { agentId: p.agentId, conversationId: p.conversationId, approvalId: p.id },
             mcp: { serverRef: p.serverId, trust: "unknown" },
@@ -548,7 +552,7 @@ function createMcpConnectors({ getState, updateState, encrypt = async (v) => v, 
     if (identity.agentId && p.agentId !== identity.agentId) return false;
     if (identity.conversationId && p.conversationId !== identity.conversationId) return false;
     if (argsHash && hashActionArgs(p.args) !== argsHash) return false;
-    if (tool && ![`${p.serverName}/${p.tool}`, `${p.serverId}/${p.tool}`, p.tool].includes(tool)) return false;
+    if (tool && ![riskForkTool(p.serverId, p.tool), riskForkTool(p.serverName, p.tool), p.tool].includes(tool)) return false;
     return true;
   }
 
