@@ -34,7 +34,7 @@ https://github.com/google/fonts/tree/main/ofl/jetbrainsmono
 See the separate font license files in licenses/fonts.
 
 Agoragentic Risk Fork classification and decision verification
-https://github.com/Agoragentic/agoragentic-integrations/tree/c307403b0a3993f2bdb048d04217426bebeaa8ea/risk-fork
+https://github.com/Agoragentic/agoragentic-integrations/tree/8dbab8036d15e026070f31baf2bbaea1452f1f60/risk-fork
 MIT license. The unmodified classifier, canonicalization, constants, admission evidence helper, validation utility and LICENSE are included under src/risk-fork.
 
 Agoragentic Micro ECF 0.1.5, ECF Core 1.5.1 and Harness Core 0.4.2
