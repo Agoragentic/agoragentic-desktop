@@ -186,7 +186,7 @@ function createAssistantTools(deps) {
     else if ((match = value.match(/^(search|find) (knowledge|workspace) for\s+(.+)$/i))) { name = "knowledge.search"; input.query = match[3]; }
     else if (/^(show|list) (my )?(projects|tasks|handoffs)$/i.test(value)) name = "workspace.snapshot";
     else return null;
-    return { name, result: await execute(name, { ...input, signal }), sources: sourceRefs(name, input, state()) };
+    return { name, result: await execute(name, { ...input, signal }, options.context), sources: sourceRefs(name, input, state()) };
   }
   return { catalog: () => clone(TOOL_CATALOG), execute, route };
 }

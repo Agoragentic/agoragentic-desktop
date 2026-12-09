@@ -567,7 +567,7 @@ function createChat({
         (estimateInputs(message).length >= 2 || (/\bcompare\b/i.test(message) && /\b(?:supplied|provided|following)\b/i.test(message))) &&
         !/\b(?:search|read|fetch|look up|repository|source|github|gmail|notion|tool)\b/i.test(message);
       const tool = !agentCtx && !standaloneEstimate && !hosted && routeTools && !conversation.roomId
-        ? await routeTools(message, {explicitOnly:Boolean(usePi || usePrime), signal}) : null;
+        ? await routeTools(message, {explicitOnly:Boolean(usePi || usePrime), signal, conversationId: input.id}) : null;
       const toolText = tool ? JSON.stringify(tool.result).slice(0,6000) : "";
       const memoryNotes = !hosted && !subscription && ownerMemory && !conversation.roomId ? ownerMemory.context() : "";
       // Guides: only names in the prompt; the full steps of the guide this message needs.

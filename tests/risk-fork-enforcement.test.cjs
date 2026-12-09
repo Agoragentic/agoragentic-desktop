@@ -66,10 +66,13 @@ test("low and elevated agent routes are allowed with bound receipts", async () =
   assert.equal(state.riskFork.receipts.length, 2);
 });
 
-test("high agent effects require a verified bound approval", async () => {
+test("high effects require a verified bound approval", async () => {
   const { enforcement } = harness();
   await assert.rejects(
-    enforcement.authorize({ route: "agent.tool", tool: "prime.goal", args: { goal: "build" }, identity }),
+    enforcement.authorize({
+      route: "mcp.tool_call", tool: "docs/search", args: { q: "x" },
+      identity, mcp: { serverRef: "server-1", trust: "unknown" },
+    }),
     (error) => error.code === "RISK_FORK_APPROVAL_REQUIRED" && error.level === "HIGH",
   );
 });
@@ -181,7 +184,7 @@ test("observe mode records without blocking; enforce mode is the default and rep
 test("policy changes bump the revision and status lists covered routes truthfully", async () => {
   const { enforcement } = harness();
   const before = enforcement.status();
-  assert.deepEqual(before.covered_routes.slice().sort(), ["agent.tool", "assistant.tool", "browser.action", "mcp.tool_call", "process.exec"]);
+  assert.deepEqual(before.covered_routes.slice().sort(), ["agent.tool", "assistant.tool", "browser.action", "mcp.tool_call"]);
   const after = enforcement.setPolicy({ requireApprovalForHigh: false });
   assert.equal(after.policy.revision, 2);
   assert.equal(after.policy.requireApprovalForHigh, false);
@@ -219,6 +222,26 @@ test("concurrent authorizations produce distinct receipts without lost updates",
   assert.equal(state.riskFork.receipts.length, 20);
 });
 
+test("host control fields are excluded from the action hash but malformed data still fails", async () => {
+  const { enforcement } = harness();
+  const controller = new AbortController();
+  const first = await enforcement.authorize({
+    route: "assistant.tool", tool: "knowledge.search",
+    args: { query: "synthetic", signal: controller.signal }, identity,
+  });
+  const second = await enforcement.authorize({
+    route: "assistant.tool", tool: "knowledge.search",
+    args: { query: "synthetic" }, identity,
+  });
+  assert.equal(first.allowed, true);
+  assert.equal(first.argsHash, second.argsHash, "the host signal must not change the bound action");
+  const circular = {}; circular.self = circular;
+  await assert.rejects(
+    enforcement.authorize({ route: "assistant.tool", tool: "knowledge.search", args: circular, identity }),
+    (error) => error.code === "RISK_FORK_MALFORMED_INPUT",
+  );
+});
+
 test("critical guard mutations are detected", async () => {
   const source = fs.readFileSync(MODULE_PATH, "utf8");
   const irreversibleDecision = realClassifier.classifyRisk({
@@ -241,7 +264,8 @@ test("critical guard mutations are detected", async () => {
       route: "agent.tool", tool: "knowledge.search", args: {}, identity,
     }).then(() => "allowed", (error) => error.code),
     high: async (gate) => gate.authorize({
-      route: "agent.tool", tool: "prime.goal", args: {}, identity,
+      route: "mcp.tool_call", tool: "docs/search", args: {}, identity,
+      mcp: { serverRef: "s", trust: "unknown" },
     }).then(() => "allowed", (error) => error.code),
     identity: async (gate) => gate.authorize({
       route: "agent.tool", tool: "knowledge.search", args: {}, identity: {},

@@ -7,6 +7,7 @@ const crypto = require("node:crypto");
 const MAX_SERVERS = 24, MAX_TOOLS = 60, MAX_LOG = 80, MAX_RESULT = 12000, IDLE_MS = 3 * 60e3;
 const MAX_ACTIVE_APPROVALS = 40, MAX_APPROVAL_HISTORY = 80, EXPIRES_MS = 24 * 3600000;
 const heldEffect = (row) => ["running", "unknown", "awaiting-external-approval"].includes(row.status);
+const { hashActionArgs } = require("./risk-fork-enforcement.cjs");
 const approvalOpen = (row) => row.status === "waiting" || heldEffect(row);
 const approvalExpired = (row, now) => {
   const created = Date.parse(row.created);
@@ -480,6 +481,7 @@ function createMcpConnectors({ getState, updateState, encrypt = async (v) => v, 
       const row = m.pending.find(x => x.id === pendingId);
       row.status = "running";
       row.startedAt = new Date(now()).toISOString();
+      row.ownerApprovedAt = row.startedAt;
       syncApproval(st, row);
     });
     let status, output = "", error = null, dispatched = false;
@@ -538,9 +540,14 @@ function createMcpConnectors({ getState, updateState, encrypt = async (v) => v, 
 
   function verifyRiskForkApproval({ approvalId, identity = {}, tool, argsHash }) {
     const p = (read().pending || []).find((row) => row.id === approvalId);
-    if (!p || !["waiting", "running", "awaiting-external-approval"].includes(p.status)) return false;
+    if (!p || !["running", "awaiting-external-approval"].includes(p.status)) return false;
+    // Only an owner-decided card (ownerApprovedAt) or an existing owner-configured
+    // authorization (connector Allow policy / owner-word trust check / free cap)
+    // may satisfy a HIGH decision. A merely queued (waiting) row never can.
+    if (!p.ownerApprovedAt && !["connector-policy", "trusted-request", "free-cap"].includes(p.authorization)) return false;
     if (identity.agentId && p.agentId !== identity.agentId) return false;
     if (identity.conversationId && p.conversationId !== identity.conversationId) return false;
+    if (argsHash && hashActionArgs(p.args) !== argsHash) return false;
     if (tool && ![`${p.serverName}/${p.tool}`, `${p.serverId}/${p.tool}`, p.tool].includes(tool)) return false;
     return true;
   }

@@ -14,7 +14,7 @@ the effect on any mismatch.
 
 | Route | Wired at | Effect |
 | --- | --- | --- |
-| `agent.tool` | `src/prime-turn.cjs` tool executor | Prime/Pi agent tool calls (including connectors surfaced as agent tools) |
+| `agent.tool` | `src/prime-turn.cjs` tool executor | Prime/Pi agent tool calls for the built-in catalog. Custom agent tools (browser, connector, market, wallet) execute through their owning module gates below, so they are not double-classified with an unclassified wire name. |
 | `assistant.tool` | `src/assistant-tools.cjs` `execute` | Assistant tool calls, including `project.shell`, web, goals, harness validation |
 | `mcp.tool_call` | `src/mcp-connectors.cjs` `execute` and the builtin approval path | MCP connector tool dispatch, before a client session opens |
 | `mcp.tool_call` (builtin market) | `src/agent-commerce.cjs` `runApproved` | Approved marketplace purchase, before any spend; bound to the approval, agent and conversation |
@@ -28,9 +28,13 @@ a call site in the same change.
 ## Decision rules
 
 - `LOW` and `ELEVATED` actions are allowed and recorded.
-- `HIGH` actions require a bound owner approval. The approval id must resolve to
-  a pending connector/browser operation whose agent, conversation and tool match
-  the action. An unverifiable approval is denied.
+- `HIGH` actions require a bound authorization that the host verifies against the
+  stored operation: a one-shot owner approval card (`ownerApprovedAt`), the
+  connector's owner-configured Allow policy, or an owner-word trust-check
+  decision. A merely queued (waiting) card never authorizes. The verifier checks
+  the agent, conversation, tool and the exact canonical argument hash; the same
+  authorization cannot be reused for different arguments. An unverifiable
+  authorization is denied.
 - `IRREVERSIBLE` or blocked actions are denied.
 - A decision older than five minutes, a decision for different arguments/tool/
   identity, a replayed decision hash, a malformed argument payload or a missing

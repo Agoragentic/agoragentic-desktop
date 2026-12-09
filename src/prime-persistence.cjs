@@ -28,9 +28,9 @@ function recoverJournal(state) {
   for (const row of Object.values(state.primeToolJournal || {})) if (row.state==="requested") row.state="unknown";
 }
 
-async function runRoomPrime({store,run,conversationId,agentId,agentName,input,notifyActivity}) {
+async function runRoomPrime({store,run,conversationId,agentId,agentName,input,notifyActivity,riskFork=null}) {
   const runId=randomUUID();let progress=null;
-  const turn=await run({...input,
+  const turn=await run({...input,riskFork,conversationId,agentId,
     reserveTool:request=>store.updateState(state=>reserveTool(state,runId,request)),
     onProgress:value=>{
       progress=value;

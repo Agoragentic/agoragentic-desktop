@@ -95,7 +95,9 @@ function createPrimeTurn(resources, runnerOptions = {}) {
         await activity("started");
         if(custom){
           try {
-            if (riskFork) await riskFork.authorize({ route: "agent.tool", tool: name, args: args&&typeof args==="object"?args:{}, identity: { agentId, conversationId, runId: activityRunId, approvalId } });
+            // Custom agent tools execute through their owning module gates
+            // (browser, MCP connector, marketplace, x402). Do not double-gate a
+            // wire name this registry does not classify.
             const value=await custom.execute(args&&typeof args==="object"?args:{},toolSignal);
             const receipt = toolReceipt(name, value, Date.now() - started);
             await activity(receipt.status, { reason: receipt.reason, category: receipt.category, retryable: receipt.retryable });

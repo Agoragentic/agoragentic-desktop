@@ -53,7 +53,7 @@ const ROUTES = Object.freeze({
       "web.search": Object.freeze({ network_access: true }),
       "web.open": Object.freeze({ network_access: true }),
       "plan.premortem": Object.freeze({}),
-      "prime.goal": Object.freeze({ external_side_effect: true }),
+      "prime.goal": Object.freeze({}),
     }),
     approval: "tool",
   }),
@@ -76,14 +76,9 @@ const ROUTES = Object.freeze({
       "web.search": Object.freeze({ network_access: true }),
       "web.open": Object.freeze({ network_access: true }),
       "plan.premortem": Object.freeze({}),
-      "prime.goal": Object.freeze({ external_side_effect: true }),
+      "prime.goal": Object.freeze({}),
     }),
     approval: "tool",
-  }),
-  "process.exec": Object.freeze({
-    capabilities: Object.freeze({ filesystem_read: true, external_side_effect: true }),
-    annotations: Object.freeze({ openWorldHint: false }),
-    approval: "required",
   }),
 });
 
@@ -127,6 +122,40 @@ function stableStringify(value) {
     return out;
   };
   return walk(value);
+}
+
+function sanitizeActionArgs(value, seen = new Set()) {
+  if (value === null || typeof value === "string" || typeof value === "boolean") return value;
+  if (typeof value === "number") {
+    if (!Number.isFinite(value)) throw new TypeError("non-finite number");
+    return value;
+  }
+  if (value === undefined) return null;
+  if (typeof value === "function" || typeof value === "symbol" || typeof value === "bigint") {
+    throw new TypeError("non-data argument");
+  }
+  if (typeof value !== "object") throw new TypeError("unsupported value");
+  if (seen.has(value)) throw new TypeError("circular value");
+  if (Array.isArray(value)) {
+    seen.add(value);
+    const out = value.map((entry) => sanitizeActionArgs(entry, seen));
+    seen.delete(value);
+    return out;
+  }
+  const proto = Object.getPrototypeOf(value);
+  if (proto !== null && proto !== Object.prototype) {
+    // Host control objects (for example an AbortSignal) are not action data.
+    if (typeof value.aborted === "boolean" && typeof value.addEventListener === "function") return null;
+    throw new TypeError("non-plain object");
+  }
+  seen.add(value);
+  const out = {};
+  for (const key of Object.keys(value).sort()) {
+    if (key === "signal") continue;
+    out[key] = sanitizeActionArgs(value[key], seen);
+  }
+  seen.delete(value);
+  return out;
 }
 
 function sha256Ref(value) {
@@ -335,7 +364,7 @@ function createRiskForkEnforcement(deps = {}) {
     }
     let argsHash;
     try {
-      argsHash = sha256Ref(stableStringify(input.args === undefined ? {} : input.args));
+      argsHash = hashActionArgs(input.args === undefined ? {} : input.args);
     } catch {
       deny("RISK_FORK_MALFORMED_INPUT", "Risk Fork enforcement could not bind the exact arguments.", { ...base, identity });
     }
@@ -522,9 +551,14 @@ function createRiskForkEnforcement(deps = {}) {
   return Object.freeze({ schema: SCHEMA, authorize, status, setPolicy });
 }
 
+function hashActionArgs(value) {
+  return sha256Ref(stableStringify(sanitizeActionArgs(value ?? {})));
+}
+
 module.exports = {
   SCHEMA, POLICY_SCHEMA, RECEIPT_SCHEMA, EXECUTION_SCHEMA,
   ROUTES, COVERED_ROUTES, MAX_RECEIPTS, DECISION_TTL_MS,
   RiskForkEnforcementError, createRiskForkEnforcement, stableStringify, sha256Ref,
+  sanitizeActionArgs, hashActionArgs,
 };
 

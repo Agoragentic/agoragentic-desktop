@@ -7,7 +7,8 @@ const test = require("node:test");
 const assert = require("node:assert/strict");
 const { createAssistantTools } = require("../src/assistant-tools.cjs");
 const { createMcpConnectors } = require("../src/mcp-connectors.cjs");
-const { RiskForkEnforcementError } = require("../src/risk-fork-enforcement.cjs");
+const { RiskForkEnforcementError, hashActionArgs } = require("../src/risk-fork-enforcement.cjs");
+const { runRoomPrime } = require("../src/prime-persistence.cjs");
 
 function denial(code = "RISK_FORK_APPROVAL_REQUIRED") {
   return () => { throw new RiskForkEnforcementError(code, "Synthetic denial"); };
@@ -102,8 +103,45 @@ test("MCP connector calls dispatch after the gate allows and carry the identity"
   assert.equal(seen[0].identity.conversationId, "c1");
 });
 
-test("approval verification binds the pending operation to agent, conversation and tool", async () => {
+test("approval verification binds the pending operation to agent, conversation, tool and exact arguments", async () => {
   const harness = mcpHarness({});
-  assert.equal(harness.m.verifyRiskForkApproval({ approvalId: "missing", identity: {}, tool: "Fixture/write" }), false);
+  harness.state().mcpConnectors = {
+    servers: [], log: [],
+    pending: [
+      { id: "waiting", status: "waiting", serverName: "Fixture", tool: "write", agentId: "a1", conversationId: "c1", args: { q: "x" } },
+      { id: "policy", status: "running", authorization: "connector-policy", serverName: "Fixture", tool: "write", agentId: "a1", conversationId: "c1", args: { q: "x" } },
+      { id: "owner", status: "running", ownerApprovedAt: "2026-12-09T00:00:00.000Z", serverName: "Fixture", tool: "write", agentId: "a1", conversationId: "c1", args: { q: "x" } },
+    ],
+  };
+  const identity = { agentId: "a1", conversationId: "c1", approvalId: "policy" };
+  assert.equal(harness.m.verifyRiskForkApproval({ approvalId: "missing", identity, tool: "Fixture/write", argsHash: hashActionArgs({ q: "x" }) }), false);
+  assert.equal(harness.m.verifyRiskForkApproval({ approvalId: "waiting", identity: { ...identity, approvalId: "waiting" }, tool: "Fixture/write", argsHash: hashActionArgs({ q: "x" }) }), false, "a queued card cannot authorize");
+  assert.equal(harness.m.verifyRiskForkApproval({ approvalId: "policy", identity, tool: "Fixture/write", argsHash: hashActionArgs({ q: "x" }) }), true);
+  assert.equal(harness.m.verifyRiskForkApproval({ approvalId: "policy", identity, tool: "Fixture/write", argsHash: hashActionArgs({ q: "different" }) }), false, "changed arguments cannot reuse an approval");
+  assert.equal(harness.m.verifyRiskForkApproval({ approvalId: "policy", identity: { ...identity, agentId: "a2" }, tool: "Fixture/write", argsHash: hashActionArgs({ q: "x" }) }), false, "another agent cannot reuse an approval");
+  assert.equal(harness.m.verifyRiskForkApproval({ approvalId: "policy", identity, tool: "Fixture/other", argsHash: hashActionArgs({ q: "x" }) }), false, "another tool cannot reuse an approval");
+  assert.equal(harness.m.verifyRiskForkApproval({ approvalId: "owner", identity: { ...identity, approvalId: "owner" }, tool: "Fixture/write", argsHash: hashActionArgs({ q: "x" }) }), true);
+});
+
+test("room-run Prime turns receive the enforcement gate and the room identity", async () => {
+  let seen = null;
+  const store = {
+    updateState: () => {},
+    getState: () => ({ conversations: [{ id: "room-1", activityTrail: [] }] }),
+  };
+  const result = await runRoomPrime({
+    store,
+    run: async (config) => { seen = config; return { text: "ok", tools: [], receipts: [] }; },
+    conversationId: "room-1",
+    agentId: "agent-1",
+    agentName: "Agent",
+    input: { messages: [] },
+    notifyActivity: async () => {},
+    riskFork: { marker: "gate" },
+  });
+  assert.equal(result.text, "ok");
+  assert.equal(seen.riskFork.marker, "gate", "the room run must receive the gate");
+  assert.equal(seen.conversationId, "room-1");
+  assert.equal(seen.agentId, "agent-1");
 });
 

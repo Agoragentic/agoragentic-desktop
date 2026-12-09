@@ -565,7 +565,7 @@ async function start() {
       runner.model = config.model; runner.lastResourceFallback = session.resourceFallback;
       try {
       const turn = await require("./prime-persistence.cjs").runRoomPrime({store,run:runPrimeTurn,
-        notifyActivity:notifyConversation,
+        notifyActivity:notifyConversation,riskFork,
         conversationId:opts.conversationId,agentId:agent.id,agentName:agent.name,
         input:{ ...config, messages, signal, assistantTools, agentTools: { builtin: ctx.builtin, extra: ctx.extra } }});
       runner.lastTools = turn.tools || [];
@@ -761,8 +761,8 @@ async function start() {
     getProfile:()=>userProfile("context"),
     handleRepoMessage:async(id,message,options)=>(await githubRepo.handleMessage(id,message,options)) || workSources.handleMessage(id,message,options),
     routeTools:(text, options)=> options.explicitOnly
-      ? assistantTools.route(text,{signal:options.signal ? AbortSignal.any([options.signal,AbortSignal.timeout(150000)]) : AbortSignal.timeout(150000)})
-      : require("./workspace-routing.cjs").routeWorkspaceRequest(text,assistantTools,()=>getLocalRunner(options.signal,true),options.signal),
+      ? assistantTools.route(text,{signal:options.signal ? AbortSignal.any([options.signal,AbortSignal.timeout(150000)]) : AbortSignal.timeout(150000),context:{conversationId:options.conversationId||"desktop-owner"}})
+      : require("./workspace-routing.cjs").routeWorkspaceRequest(text,assistantTools,()=>getLocalRunner(options.signal,true),options.signal,{conversationId:options.conversationId||"desktop-owner"}),
     primeTurn:config=>runPrimeTurn({...config,assistantTools:config.allowTools?assistantTools:null,riskFork}),
     agentContext:(conversation,opts)=>personalAgents?.context(conversation,opts)||null,
     agentCommand:(conversation,text)=>personalAgents?.command(conversation,text)||null,
@@ -773,7 +773,8 @@ async function start() {
       }));
       return require("./pi-runtime.cjs").runPiTurn({...config, descriptors, execute:(name,args)=>{
         if(!permitted.includes(name))throw Error("This tool is unavailable to Pi.");
-        return assistantTools.execute(name, ["knowledge.search","integrations.search"].includes(name)?{query:args?.query}:{});
+        return assistantTools.execute(name, ["knowledge.search","integrations.search"].includes(name)?{query:args?.query}:{},
+          {conversationId:config.conversationId||"desktop-owner",agentId:config.agentId||null,runId:config.activityRunId||null});
       }});
     },
     roomContext:(conversationId)=>roomLibrary("context",{conversationId}),
