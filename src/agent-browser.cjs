@@ -321,7 +321,7 @@ function createAgentBrowser({
       const result = await runAuthorized({ ...approval, serverName: "Browser", agentId: who.agentId,
         agentName: who.agentName, conversationId: who.conversationId, trustQuote: decision.quote },
       async ({ approvalId, markDispatched }) => {
-        await authorizeBrowser({ tool, args, who, approvalId });
+        await authorizeBrowser({ tool, args: approval.args, who, approvalId });
         return run(() => { signal?.throwIfAborted(); mayUseBrowser(who.agentId); markDispatched(); });
       });
       record({

@@ -124,6 +124,12 @@ function stableStringify(value) {
   return walk(value);
 }
 
+function isHostControl(value) {
+  return typeof value === "function"
+    || (value && typeof value === "object" && typeof value.aborted === "boolean"
+      && typeof value.addEventListener === "function");
+}
+
 function sanitizeActionArgs(value, seen = new Set()) {
   if (value === null || typeof value === "string" || typeof value === "boolean") return value;
   if (typeof value === "number") {
@@ -145,14 +151,15 @@ function sanitizeActionArgs(value, seen = new Set()) {
   const proto = Object.getPrototypeOf(value);
   if (proto !== null && proto !== Object.prototype) {
     // Host control objects (for example an AbortSignal) are not action data.
-    if (typeof value.aborted === "boolean" && typeof value.addEventListener === "function") return null;
+    if (isHostControl(value)) return null;
     throw new TypeError("non-plain object");
   }
   seen.add(value);
   const out = {};
   for (const key of Object.keys(value).sort()) {
-    if (key === "signal") continue;
-    out[key] = sanitizeActionArgs(value[key], seen);
+    const entry = value[key];
+    if (isHostControl(entry)) continue;
+    out[key] = sanitizeActionArgs(entry, seen);
   }
   seen.delete(value);
   return out;
@@ -250,7 +257,7 @@ function createRiskForkEnforcement(deps = {}) {
   const {
     getState, updateState, now = () => Date.now(),
     appVersion = "unknown", platform = process.platform,
-    classifierPath = path.join(__dirname, "risk-classifier.mjs"),
+    classifierPath = path.join(__dirname, "risk-fork", "risk-classifier.mjs"),
   } = deps;
   const classifier = deps.classifier || null;
   let classifierPromise = null;
@@ -522,6 +529,12 @@ function createRiskForkEnforcement(deps = {}) {
   }
 
   function setPolicy(patch = {}) {
+    const unknown = Object.keys(patch).filter((key) => key !== "mode");
+    if (unknown.length) {
+      // Thresholds are fixed: a renderer cannot silently weaken denial of
+      // irreversible actions or the HIGH authorization requirement.
+      throw new Error("Risk Fork policy only supports changing the mode.");
+    }
     if (patch.mode !== undefined && !["enforce", "observe"].includes(patch.mode)) {
       throw new Error("Choose enforce or observe.");
     }
@@ -530,12 +543,8 @@ function createRiskForkEnforcement(deps = {}) {
       schema: POLICY_SCHEMA,
       mode: patch.mode === undefined ? current.mode : patch.mode,
       revision: current.revision + 1,
-      requireApprovalForHigh: patch.requireApprovalForHigh === undefined
-        ? current.requireApprovalForHigh
-        : patch.requireApprovalForHigh,
-      denyIrreversible: patch.denyIrreversible === undefined
-        ? current.denyIrreversible
-        : patch.denyIrreversible,
+      requireApprovalForHigh: current.requireApprovalForHigh,
+      denyIrreversible: current.denyIrreversible,
       updatedAt: new Date(now()).toISOString(),
     });
     if (!["enforce", "observe"].includes(next.mode)) {

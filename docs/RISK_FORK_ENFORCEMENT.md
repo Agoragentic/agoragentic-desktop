@@ -45,11 +45,14 @@ a call site in the same change.
 
 ## Policy and receipts
 
-`state.riskFork.policy` holds `mode` (`enforce` or `observe`), a monotonically
-increasing `revision`, and the threshold flags. Default is `enforce`, denying
-irreversible actions and requiring approval for high-risk ones. `observe` is a
-diagnostic mode: it records what would be denied without blocking, and the UI
-shows it as not enforcing.
+`state.riskFork.policy` holds `mode` (`enforce` or `observe`) and a monotonically
+increasing `revision`. Thresholds are fixed: irreversible actions are denied and
+HIGH actions require a bound authorization. `setPolicy` accepts only `mode`, so a
+renderer cannot weaken the thresholds. Default is `enforce`. `observe` records
+what would otherwise be denied for LOW/ELEVATED and HIGH-with-authorization
+actions; hard denials (irreversible, malformed, stale, replay, missing identity,
+unverifiable authorization) still deny because they are fail-closed, and the UI
+shows observe as not enforcing.
 
 Receipts are stored in `state.riskFork.receipts` (bounded to 200) and contain the
 route, tool, outcome, decision hash, argument hash, identity references, policy
@@ -64,11 +67,21 @@ never contain arguments, credentials or prompts. They survive restart.
 
 ## Coverage gaps (not claimed)
 
-This gate covers agent tool effects listed above. It does not yet gate: messaging
-adapter sends and Telegram sends, remote/tailnet delegated steps, updater or
-OpenSet subprocess execution, recovery paths, or arbitrary renderer `desk:*`
-actions that are not routed through the gated modules. Those remain separate
-owner-reviewed work; they are not represented as covered in status.
+This gate covers the effect boundaries listed above. It does not yet gate: direct
+custom-tool paths whose owning module has no gate for that entry (market
+`market_buy` trusted-request/free-cap and wallet `wallet_paid_fetch` keep their
+existing budget and trust controls only), browser open/back navigation, messaging
+adapter sends, Telegram sends, remote/tailnet delegated steps, updater/OpenSet
+subprocess execution, recovery paths, and renderer `desk:*` actions that are not
+routed through the gated modules. Unknown custom tool wire names are not
+deny-by-default at the Prime layer; they are expected to execute through their
+owning module.
+
+`IRREVERSIBLE` is currently unreachable from the four routes: the route
+capability table never sets an irreversible capability, and MCP
+`destructiveHint`/tool metadata is not passed to the classifier. A destructive
+connector tool is therefore HIGH, not IRREVERSIBLE. Adding per-tool capability
+inference is separate work.
 
 ## Qualification
 

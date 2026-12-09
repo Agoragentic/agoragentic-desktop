@@ -627,7 +627,7 @@ export async function mountSettingsPage(root, settings, { app, navigate, notify,
       const st = await app.riskFork("status");
       status.textContent = st.enforcing
         ? "Enforcing · policy revision " + st.policy.revision + " · " + st.receipt_count + " decision receipt" + (st.receipt_count === 1 ? "" : "s")
-        : "Observe only · policy revision " + st.policy.revision + " · agent effects are recorded, not blocked";
+        : "Observe only · policy revision " + st.policy.revision + " · HIGH authorizations are recorded instead of required; hard denials still apply";
       routes.replaceChildren();
       for (const route of st.covered_routes) routes.append(el("span", "settings-pill", route));
       log.replaceChildren();

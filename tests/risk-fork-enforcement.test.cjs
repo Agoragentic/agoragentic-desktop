@@ -14,6 +14,7 @@ const { pathToFileURL } = require("node:url");
 
 const MODULE_PATH = path.join(__dirname, "..", "src", "risk-fork-enforcement.cjs");
 const CLASSIFIER_PATH = path.join(__dirname, "..", "src", "risk-fork", "risk-classifier.mjs");
+const { hashActionArgs } = require(MODULE_PATH);
 
 let realClassifier;
 
@@ -181,14 +182,32 @@ test("observe mode records without blocking; enforce mode is the default and rep
   assert.equal(enforced.enforcement.status().policy.revision, 1);
 });
 
-test("policy changes bump the revision and status lists covered routes truthfully", async () => {
+test("policy changes bump the revision and only the mode is changeable", async () => {
   const { enforcement } = harness();
   const before = enforcement.status();
   assert.deepEqual(before.covered_routes.slice().sort(), ["agent.tool", "assistant.tool", "browser.action", "mcp.tool_call"]);
-  const after = enforcement.setPolicy({ requireApprovalForHigh: false });
-  assert.equal(after.policy.revision, 2);
-  assert.equal(after.policy.requireApprovalForHigh, false);
+  const observed = enforcement.setPolicy({ mode: "observe" });
+  assert.equal(observed.policy.revision, 2);
+  assert.equal(observed.mode, "observe");
+  assert.throws(() => enforcement.setPolicy({ requireApprovalForHigh: false }));
+  assert.throws(() => enforcement.setPolicy({ denyIrreversible: false }));
   assert.throws(() => enforcement.setPolicy({ mode: "off" }));
+});
+
+test("the production default classifier path loads without an injected classifier", async () => {
+  const state = { desktopProfile: { id: "profile-test" } };
+  const gate = require(MODULE_PATH).createRiskForkEnforcement({
+    getState: () => state,
+    updateState: (fn) => fn(state),
+    appVersion: "0.19.16",
+    platform: "win32",
+  });
+  const result = await gate.authorize({
+    route: "assistant.tool", tool: "knowledge.search", args: { query: "synthetic" },
+    identity: { conversationId: "c1", runId: "r1" },
+  });
+  assert.equal(result.allowed, true);
+  assert.equal(result.level, "ELEVATED");
 });
 
 test("receipts are bounded, redacted and survive a restart", async () => {
@@ -235,6 +254,9 @@ test("host control fields are excluded from the action hash but malformed data s
   });
   assert.equal(first.allowed, true);
   assert.equal(first.argsHash, second.argsHash, "the host signal must not change the bound action");
+  const nestedA = hashActionArgs({ nested: { signal: "a" } });
+  const nestedB = hashActionArgs({ nested: { signal: "b" } });
+  assert.notEqual(nestedA, nestedB, "a data field named signal is part of the action");
   const circular = {}; circular.self = circular;
   await assert.rejects(
     enforcement.authorize({ route: "assistant.tool", tool: "knowledge.search", args: circular, identity }),

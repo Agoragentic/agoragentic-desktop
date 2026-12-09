@@ -1876,7 +1876,7 @@
     "docs/WALLET_FUNDING_PREVIEW.md": "75f4acf60d62bf76532793b17171749080bde340814a88fde664eda3da670e26",
     "scripts/generate-capability-inventory.cjs": "47a7e41f5be0a05b9d678eca6bb6917bb546a55ba5b6977be60a9e8277b515ad",
     "src/account-oauth.cjs": "bb7be6e050cda8f78371436374cf1c14b32e0d05da40c9a280fc235cfbd49f79",
-    "src/agent-browser.cjs": "d81173ef3875aa7d6adc81bb7939b953924116912ca2714a287bc061785f315a",
+    "src/agent-browser.cjs": "41cfa7f9b022d5de218c80283306b22e2236ffba308f63e63538a490de9ce4ae",
     "src/agent-commerce.cjs": "696b88a1f073fe665868c5ef0c91df8ef3ab496ca9132b2efb6cb2561b90997f",
     "src/agent-memory.cjs": "085f478edf104f227aa53c3b608cff6e6b7a0f12064acb62e487251858fa6411",
     "src/assistant-tools.cjs": "1023b89ce086f0b4687852452d990f24b1582267634e3fdee7580e7ff920df0c",
