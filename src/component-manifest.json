@@ -5103,7 +5103,7 @@
         },
         {
           "path": "src/risk-fork/skillspector-admission.mjs",
-          "sha256Utf8Lf": "719f39b3341802186c48ce553ba7211f3df67ff9bb241d7bfe2c926a04baf828"
+          "sha256Utf8Lf": "9cae23b3b5c2e7bd7488ffdaa2061d451b63240d35c3aa9a4384873b73234def"
         },
         {
           "path": "src/risk-fork/util.mjs",
@@ -5122,8 +5122,8 @@
   },
   "declaredUpstreamRefs": [
     {
-      "url": "https://github.com/Agoragentic/agoragentic-integrations/tree/c307403b0a3993f2bdb048d04217426bebeaa8ea/risk-fork",
-      "ref": "c307403b0a3993f2bdb048d04217426bebeaa8ea",
+      "url": "https://github.com/Agoragentic/agoragentic-integrations/tree/8dbab8036d15e026070f31baf2bbaea1452f1f60/risk-fork",
+      "ref": "8dbab8036d15e026070f31baf2bbaea1452f1f60",
       "status": "declared-not-source-verified",
       "source": "THIRD-PARTY-NOTICES.txt"
     },
