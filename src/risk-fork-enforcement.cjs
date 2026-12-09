@@ -34,6 +34,11 @@ const ROUTES = Object.freeze({
     annotations: Object.freeze({ openWorldHint: true }),
     approval: "required",
   }),
+  "browser.read": Object.freeze({
+    capabilities: Object.freeze({ network_access: true }),
+    annotations: Object.freeze({ readOnlyHint: true, openWorldHint: true }),
+    approval: "none",
+  }),
   "agent.tool": Object.freeze({
     capabilitiesByTool: Object.freeze({
       "project.shell": Object.freeze({ filesystem_read: true }),

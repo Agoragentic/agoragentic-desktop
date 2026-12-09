@@ -255,6 +255,16 @@ function createAgentBrowser({
     url = String(url || "").trim();
     if (!/^https?:\/\/[^\s]+$/i.test(url))
       throw Error("Give a full https:// address.");
+    // Agent-initiated navigation is an outbound read. Classify and record it
+    // before the page load; owner-initiated opens do not carry an agent id.
+    if (riskFork && who?.agentId) {
+      await riskFork.authorize({
+        route: "browser.read",
+        tool: "browser_open",
+        args: { url },
+        identity: { agentId: who.agentId, conversationId: who.conversationId, runId: who.runId },
+      });
+    }
     await c.win
       .loadURL(url, {
         userAgent: c.win.webContents
