@@ -616,7 +616,7 @@ function createChat({
         if(tool?.name==="prime.goal")reply="Started your goal. Follow its progress and child-agent receipts in Prime goals.\n\n"+tool.result.goal;
         else if ((usePi || usePrime) && !tool) {
           primeStarted=usePrime;
-          const turn = await (usePrime?primeTurn:piTurn)({...config, messages:body.messages, allowTools:!conversation.roomId && !standaloneEstimate, ...(agentCtx?{allowTools:!conversation.roomId,agentTools:{builtin:agentCtx.builtin,extra:agentCtx.extra}}:{}), ...(usePrime?{onProgress:persistPrimeProgress,reserveTool:reservePrimeTool}:{}), onToolActivity:event=>observeActivity(input.id,event), activityRunId:primeRunId, signal:turnSignal()});
+          const turn = await (usePrime?primeTurn:piTurn)({...config, messages:body.messages, allowTools:!conversation.roomId && !standaloneEstimate, ...(agentCtx?{allowTools:!conversation.roomId,agentTools:{builtin:agentCtx.builtin,extra:agentCtx.extra}}:{}), ...(usePrime?{onProgress:persistPrimeProgress,reserveTool:reservePrimeTool}:{}), onToolActivity:event=>observeActivity(input.id,event), activityRunId:primeRunId, conversationId:input.id, agentId:conversation.agentId||null, signal:turnSignal()});
           reply = turn.text;
           piTools = turn.tools || [];
           toolReceipts=turn.receipts || [];

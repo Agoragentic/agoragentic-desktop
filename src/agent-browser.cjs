@@ -48,8 +48,23 @@ function createAgentBrowser({
   onChange = () => {},
   record = () => {},
   vault = null,
+  riskFork = null,
 }) {
   const contexts = new Map();
+  async function authorizeBrowser({ tool, args, who, approvalId }) {
+    if (!riskFork) return;
+    await riskFork.authorize({
+      route: "browser.action",
+      tool,
+      args: { ...(args || {}), agentId: who?.agentId },
+      identity: {
+        agentId: who?.agentId,
+        conversationId: who?.conversationId,
+        runId: who?.runId,
+        approvalId,
+      },
+    });
+  }
   const mayUseBrowser = (agentId) => {
     if (agentId && !allowed(agentId)) throw Error("This agent is no longer allowed to use the browser.");
   };
@@ -305,7 +320,10 @@ function createAgentBrowser({
       }
       const result = await runAuthorized({ ...approval, serverName: "Browser", agentId: who.agentId,
         agentName: who.agentName, conversationId: who.conversationId, trustQuote: decision.quote },
-      ({ markDispatched }) => run(() => { signal?.throwIfAborted(); mayUseBrowser(who.agentId); markDispatched(); }));
+      async ({ approvalId, markDispatched }) => {
+        await authorizeBrowser({ tool, args, who, approvalId });
+        return run(() => { signal?.throwIfAborted(); mayUseBrowser(who.agentId); markDispatched(); });
+      });
       record({
         app: "Browser",
         tool,
@@ -578,6 +596,7 @@ function createAgentBrowser({
     const c = ensure(args?.agentId ? `agent:${args.agentId}` : "default");
     const epoch = c.controlEpoch;
     canAgentAct(c, epoch);
+    await authorizeBrowser({ tool, args, who, approvalId: who.approvalId });
     if (
       tool === "sign_in"
         ? c.win.webContents.getURL() !== args.page

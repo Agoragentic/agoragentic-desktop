@@ -65,9 +65,24 @@ function createAssistantTools(deps) {
       })),
     };
   };
-  async function execute(name, input = {}) {
+  async function execute(name, input = {}, context = {}) {
     const tool = TOOL_CATALOG.find((x) => x.name === name);
     if (!tool) throw new Error("Unknown assistant tool.");
+    // Local Risk Fork enforcement runs before any tool effect. A denial is a
+    // tool failure: the effect never starts and the model must report it.
+    if (deps.riskFork) {
+      await deps.riskFork.authorize({
+        route: "assistant.tool",
+        tool: name,
+        args: input,
+        identity: {
+          agentId: context.agentId,
+          conversationId: context.conversationId,
+          runId: context.runId || context.callId,
+          approvalId: context.approvalId,
+        },
+      });
+    }
     if(name==="prime.goal"){if(!deps.startGoal)throw Error("Goal runner unavailable.");return deps.startGoal(clamp(input.goal,2000));}
     if (name === "project.shell") {
       const project = deps.shell?.snapshot().find(p=>p.enabled && (p.id===input.projectId || p.name===input.projectName));
@@ -190,3 +205,4 @@ function sourceRefs(name, input, current) {
 }
 
 module.exports = { createAssistantTools, TOOL_CATALOG };
+
