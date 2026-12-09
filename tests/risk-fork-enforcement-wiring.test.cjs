@@ -10,6 +10,7 @@ const { createMcpConnectors } = require("../src/mcp-connectors.cjs");
 const { RiskForkEnforcementError, hashActionArgs } = require("../src/risk-fork-enforcement.cjs");
 const { runRoomPrime } = require("../src/prime-persistence.cjs");
 const { createAgentBrowser } = require("../src/agent-browser.cjs");
+const { createAgentCommerce } = require("../src/agent-commerce.cjs");
 
 function fakeBrowser({ riskFork }) {
   const loads = [];
@@ -164,6 +165,49 @@ test("denied agent browser navigation never loads the page", async () => {
   assert.equal(seen[0].tool, "browser_open");
   assert.equal(seen[0].identity.agentId, "a1");
   assert.equal(seen[0].identity.conversationId, "c1");
+});
+
+function fakeCommerce({ riskFork }) {
+  let marketCalls = 0;
+  const commerce = createAgentCommerce({
+    market: async () => { marketCalls += 1; return { providers: [] }; },
+    getState: () => ({ settings: { marketBudget: { perPurchase: 10, monthly: 100 } }, usage: { events: [] }, mcpConnectors: { pending: [] } }),
+    updateState: () => {},
+    trustCheck: async () => null,
+    queueApproval: () => null,
+    usage: null,
+    allowed: () => true,
+    riskFork,
+  });
+  return { commerce, calls: () => marketCalls };
+}
+
+test("direct marketplace purchase is denied before any market effect", async () => {
+  const seen = [];
+  const { commerce, calls } = fakeCommerce({
+    riskFork: { authorize: async (request) => { seen.push(request); throw new RiskForkEnforcementError("RISK_FORK_APPROVAL_REQUIRED", "denied"); } },
+  });
+  await assert.rejects(
+    commerce.purchase({ task: "synthetic", max_cost_usd: 1, who: { agentId: "a1", conversationId: "c1" } }),
+    (error) => error.code === "RISK_FORK_APPROVAL_REQUIRED",
+  );
+  assert.equal(calls(), 0, "a denied purchase must not reach the marketplace");
+  assert.equal(seen.length, 1);
+  assert.equal(seen[0].route, "mcp.tool_call");
+  assert.equal(seen[0].tool, "buy");
+});
+
+test("allowed marketplace purchase proceeds to the market read after the gate", async () => {
+  const seen = [];
+  const { commerce, calls } = fakeCommerce({
+    riskFork: { authorize: async (request) => { seen.push(request); return { allowed: true }; } },
+  });
+  await assert.rejects(
+    commerce.purchase({ task: "synthetic", max_cost_usd: 1, who: { agentId: "a1", conversationId: "c1" } }),
+    /No eligible provider/,
+  );
+  assert.equal(seen.length, 1);
+  assert.equal(calls(), 1, "an allowed purchase reaches the market read");
 });
 
 test("room-run Prime turns receive the enforcement gate and the room identity", async () => {
