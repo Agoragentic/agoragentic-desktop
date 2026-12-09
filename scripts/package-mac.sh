@@ -230,6 +230,7 @@ for ARCH in "${ARCHES[@]}"; do
     node scripts/smoke-local-setup.cjs "$APP/Contents/MacOS/$PRODUCT" || { echo "The verified app failed local model inference and restart checks." >&2; exit 1; }
     node scripts/smoke-model-discovery.cjs "$APP/Contents/MacOS/$PRODUCT" || { echo "The verified app failed responsive model discovery checks." >&2; exit 1; }
     node scripts/smoke-wallet-installed.cjs "$APP/Contents/MacOS/$PRODUCT" || { echo "The verified app failed wallet onboarding and restart checks." >&2; exit 1; }
+    AG_RISK_FORK_SMOKE_DIR="$BUILD/risk-fork" node scripts/smoke-risk-fork-packaged.cjs "$APP/Contents/MacOS/$PRODUCT" || { echo "The verified app failed local Risk Fork enforcement acceptance." >&2; exit 1; }
     AG_GOOGLE_SMOKE_DIR="$BUILD/google-workspace" node scripts/smoke-google-workspace.cjs "$APP/Contents/MacOS/$PRODUCT" || { echo "The verified app failed support IPC or synthetic Google viewer checks." >&2; exit 1; }
     AG_PARITY_SMOKE_DIR="$BUILD/parity" node scripts/smoke-parity.cjs "$APP/Contents/MacOS/$PRODUCT" || { echo "The verified app failed capability, remote workspace or backup provenance checks." >&2; exit 1; }
   fi

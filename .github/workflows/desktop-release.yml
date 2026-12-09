@@ -155,6 +155,7 @@ jobs:
           name: reliability-windows
           path: |
             ${{ needs.prepare.outputs.project }}/.build-cache/packages/**/reliability/receipt.json
+            ${{ needs.prepare.outputs.project }}/.build-cache/packages/**/risk-fork/receipt.json
             ${{ needs.prepare.outputs.project }}/.build-cache/packages/**/reliability/*.png
             ${{ needs.prepare.outputs.project }}/.build-cache/packages/**/recovery/receipt.json
             ${{ needs.prepare.outputs.project }}/.build-cache/packages/**/recovery/*.png
