@@ -71,6 +71,7 @@ for (const name of [
   "modelLanes",
   "profileSetup",
   "accountProfile",
+  "riskFork",
 ]) {
   api[name] = async (action, payload = {}) => {
     const result = await ipcRenderer.invoke("desk:" + name, action, payload);

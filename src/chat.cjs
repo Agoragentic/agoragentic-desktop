@@ -567,7 +567,7 @@ function createChat({
         (estimateInputs(message).length >= 2 || (/\bcompare\b/i.test(message) && /\b(?:supplied|provided|following)\b/i.test(message))) &&
         !/\b(?:search|read|fetch|look up|repository|source|github|gmail|notion|tool)\b/i.test(message);
       const tool = !agentCtx && !standaloneEstimate && !hosted && routeTools && !conversation.roomId
-        ? await routeTools(message, {explicitOnly:Boolean(usePi || usePrime), signal}) : null;
+        ? await routeTools(message, {explicitOnly:Boolean(usePi || usePrime), signal, conversationId: input.id}) : null;
       const toolText = tool ? JSON.stringify(tool.result).slice(0,6000) : "";
       const memoryNotes = !hosted && !subscription && ownerMemory && !conversation.roomId ? ownerMemory.context() : "";
       // Guides: only names in the prompt; the full steps of the guide this message needs.
@@ -616,7 +616,7 @@ function createChat({
         if(tool?.name==="prime.goal")reply="Started your goal. Follow its progress and child-agent receipts in Prime goals.\n\n"+tool.result.goal;
         else if ((usePi || usePrime) && !tool) {
           primeStarted=usePrime;
-          const turn = await (usePrime?primeTurn:piTurn)({...config, messages:body.messages, allowTools:!conversation.roomId && !standaloneEstimate, ...(agentCtx?{allowTools:!conversation.roomId,agentTools:{builtin:agentCtx.builtin,extra:agentCtx.extra}}:{}), ...(usePrime?{onProgress:persistPrimeProgress,reserveTool:reservePrimeTool}:{}), onToolActivity:event=>observeActivity(input.id,event), activityRunId:primeRunId, signal:turnSignal()});
+          const turn = await (usePrime?primeTurn:piTurn)({...config, messages:body.messages, allowTools:!conversation.roomId && !standaloneEstimate, ...(agentCtx?{allowTools:!conversation.roomId,agentTools:{builtin:agentCtx.builtin,extra:agentCtx.extra}}:{}), ...(usePrime?{onProgress:persistPrimeProgress,reserveTool:reservePrimeTool}:{}), onToolActivity:event=>observeActivity(input.id,event), activityRunId:primeRunId, conversationId:input.id, agentId:conversation.agentId||null, signal:turnSignal()});
           reply = turn.text;
           piTools = turn.tools || [];
           toolReceipts=turn.receipts || [];

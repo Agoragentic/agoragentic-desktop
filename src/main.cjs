@@ -565,7 +565,7 @@ async function start() {
       runner.model = config.model; runner.lastResourceFallback = session.resourceFallback;
       try {
       const turn = await require("./prime-persistence.cjs").runRoomPrime({store,run:runPrimeTurn,
-        notifyActivity:notifyConversation,
+        notifyActivity:notifyConversation,riskFork,
         conversationId:opts.conversationId,agentId:agent.id,agentName:agent.name,
         input:{ ...config, messages, signal, assistantTools, agentTools: { builtin: ctx.builtin, extra: ctx.extra } }});
       runner.lastTools = turn.tools || [];
@@ -761,9 +761,9 @@ async function start() {
     getProfile:()=>userProfile("context"),
     handleRepoMessage:async(id,message,options)=>(await githubRepo.handleMessage(id,message,options)) || workSources.handleMessage(id,message,options),
     routeTools:(text, options)=> options.explicitOnly
-      ? assistantTools.route(text,{signal:options.signal ? AbortSignal.any([options.signal,AbortSignal.timeout(150000)]) : AbortSignal.timeout(150000)})
-      : require("./workspace-routing.cjs").routeWorkspaceRequest(text,assistantTools,()=>getLocalRunner(options.signal,true),options.signal),
-    primeTurn:config=>runPrimeTurn({...config,assistantTools:config.allowTools?assistantTools:null}),
+      ? assistantTools.route(text,{signal:options.signal ? AbortSignal.any([options.signal,AbortSignal.timeout(150000)]) : AbortSignal.timeout(150000),context:{conversationId:options.conversationId||"desktop-owner"}})
+      : require("./workspace-routing.cjs").routeWorkspaceRequest(text,assistantTools,()=>getLocalRunner(options.signal,true),options.signal,{conversationId:options.conversationId||"desktop-owner"}),
+    primeTurn:config=>runPrimeTurn({...config,assistantTools:config.allowTools?assistantTools:null,riskFork}),
     agentContext:(conversation,opts)=>personalAgents?.context(conversation,opts)||null,
     agentCommand:(conversation,text)=>personalAgents?.command(conversation,text)||null,
     piTurn:(config)=>{
@@ -773,7 +773,8 @@ async function start() {
       }));
       return require("./pi-runtime.cjs").runPiTurn({...config, descriptors, execute:(name,args)=>{
         if(!permitted.includes(name))throw Error("This tool is unavailable to Pi.");
-        return assistantTools.execute(name, ["knowledge.search","integrations.search"].includes(name)?{query:args?.query}:{});
+        return assistantTools.execute(name, ["knowledge.search","integrations.search"].includes(name)?{query:args?.query}:{},
+          {conversationId:config.conversationId||"desktop-owner",agentId:config.agentId||null,runId:config.activityRunId||null});
       }});
     },
     roomContext:(conversationId)=>roomLibrary("context",{conversationId}),
@@ -1273,7 +1274,14 @@ async function start() {
   });
   const trust=require("./trust-check.cjs").createTrustCheck({...store,checker:trustChecker});
   let agentBrowser=null;
-  const mcpConnectors=require("./mcp-connectors.cjs").createMcpConnectors({...store,encrypt,decrypt,builtins:{"builtin:browser":(tool,args,who)=>agentBrowser.runApproved(tool,args,who),"builtin:market":(tool,args,who)=>agentCommerce.runApproved(tool,args,who),"builtin:x402":(tool,args,who)=>x402.runApproved(tool,args,who)},onLog:(e)=>usage.action({app:e.server,tool:e.tool,agentName:e.agentName,result:e.result,detail:e.trust||e.error||""}),trustCheck:(p)=>trust.enabled()?trust.check(p):null});
+  // Local Risk Fork enforcement for agent effects. Created before the modules it
+  // gates; approval verification is late-bound to the connector approval store.
+  const riskFork=require("./risk-fork-enforcement.cjs").createRiskForkEnforcement({
+    getState:store.getState, updateState:store.updateState,
+    appVersion:app.getVersion(), platform:process.platform,
+    verifyApproval:(request)=>mcpConnectors?.verifyRiskForkApproval?.(request)===true,
+  });
+  const mcpConnectors=require("./mcp-connectors.cjs").createMcpConnectors({...store,encrypt,decrypt,riskFork,builtins:{"builtin:browser":(tool,args,who)=>agentBrowser.runApproved(tool,args,who),"builtin:market":(tool,args,who)=>agentCommerce.runApproved(tool,args,who),"builtin:x402":(tool,args,who)=>x402.runApproved(tool,args,who)},onLog:(e)=>usage.action({app:e.server,tool:e.tool,agentName:e.agentName,result:e.result,detail:e.trust||e.error||""}),trustCheck:(p)=>trust.enabled()?trust.check(p):null});
   app.once("before-quit",()=>mcpConnectors.close());
   // The agent's own browser (Nod's "own computer"): a separate Chromium profile; changing steps go through the trust check.
   const vault=require("./vault.cjs").createVault({...store,encrypt,decrypt});
@@ -1310,7 +1318,7 @@ async function start() {
     })});
   void telegram.start();
   app.once("before-quit",()=>telegram.stop());
-  agentBrowser=require("./agent-browser.cjs").createAgentBrowser({BrowserWindow,session,vault,
+  agentBrowser=require("./agent-browser.cjs").createAgentBrowser({BrowserWindow,session,vault,riskFork,
     heldApproval:request=>mcpConnectors.heldApproval(request),
     runAuthorized:(request,worker)=>mcpConnectors.runAuthorized(request,worker),
     allowed:agentId=>Boolean(store.readState(s=>s.personalAgents?.agents?.find(a=>a.id===agentId)?.tools?.includes("browser.use"))),
@@ -1322,7 +1330,7 @@ async function start() {
   // ECF context packs for your projects (agoragentic-ecf-core), compiled into Desktop's data folder.
   const projectContext=require("./project-context.cjs").createProjectContext({...store,dataDir:directory});
   // Agentic commerce: agents find and buy on the Agoragentic marketplace within your budget (agent-commerce.cjs).
-  const agentCommerce=require("./agent-commerce.cjs").createAgentCommerce({...store,market:(a,p,options)=>market(a,p,options),
+  const agentCommerce=require("./agent-commerce.cjs").createAgentCommerce({...store,riskFork,market:(a,p,options)=>market(a,p,options),
     runAuthorized:(request,worker)=>mcpConnectors.runAuthorized(request,worker),
     trustCheck:(p)=>trust.enabled()?trust.check(p):Promise.resolve(null),queueApproval:(p)=>mcpConnectors.queue(p),usage,
     allowed:(agentId)=>Boolean(store.getState().personalAgents?.agents?.find((a)=>a.id===agentId)?.tools?.includes("market.use"))});
@@ -1335,7 +1343,7 @@ async function start() {
     onChange:()=>{if(mainWindow&&!mainWindow.isDestroyed())mainWindow.webContents.send("desk:wallet");}});
   app.once("before-quit",()=>void wallet.dispose().catch(()=>{}));
   const walletFunding=require("./wallet-funding.cjs").createWalletFunding({...store,wallet});
-  const x402=require("./x402-pay.cjs").createX402({...store,wallet,usage,
+  const x402=require("./x402-pay.cjs").createX402({...store,wallet,usage,riskFork,
     allowed:(agentId)=>Boolean(store.getState().personalAgents?.agents?.find((a)=>a.id===agentId)?.tools?.includes("wallet.pay")),
     trustCheck:(p)=>trust.enabled()?trust.check(p):Promise.resolve(null),queueApproval:(p)=>mcpConnectors.queue(p)});
   // Code signature of a downloaded update: on Windows the installer's Authenticode signature, valid and from the
@@ -1539,7 +1547,7 @@ async function start() {
     app.once("before-quit",()=>clearInterval(timer));
     return {tick,connected};
   })();
-  const assistantTools=require("./assistant-tools.cjs").createAssistantTools({webSearch,premortem:require("./premortem.cjs").createPremortem({dataDir:directory}),searchChats:(q)=>ownerMemory.searchChats(q),
+  const assistantTools=require("./assistant-tools.cjs").createAssistantTools({webSearch,premortem:require("./premortem.cjs").createPremortem({dataDir:directory}),searchChats:(q)=>ownerMemory.searchChats(q),riskFork,
     ...store,startGoal,shell:projectShell,knowledge,memory:agentMemory,platforms,lab,connections,market:(a,p)=>market(a,p),
     refreshSource:async(provider)=>{
       const id=({google:"gmail",drive:"googledrive",graph:"outlook"})[provider]||provider;
@@ -2103,7 +2111,8 @@ async function start() {
       if(!account)throw Error("Reconnect this account before sharing.");
       return delegationPolicy.setConnectionSharing(account.id,p.enabled);
     }throw Error("Unknown delegation policy action.");},
-    assistantTools:(a,p)=>{if(a==="catalog")return assistantTools.catalog();if(a==="execute")return assistantTools.execute(p.name,p.input||p);throw Error("Unknown assistant tools action.");},
+    assistantTools:(a,p)=>{if(a==="catalog")return assistantTools.catalog();if(a==="execute")return assistantTools.execute(p.name,p.input||p,{conversationId:p.conversationId||"desktop-owner",runId:p.runId});throw Error("Unknown assistant tools action.");},
+    riskFork:(a,p)=>{if(a==="status")return riskFork.status();if(a==="setPolicy")return riskFork.setPolicy(p||{});throw Error("Unknown Risk Fork action.");},
     autopilot: agentControl,
     accounts: accounts.rpc,
     googleWorkspace: googleWorkspace.rpc,
@@ -2360,3 +2369,4 @@ async function start() {
   wakeLearning();
   void checkGoalRoutines().catch(()=>{});
 }
+

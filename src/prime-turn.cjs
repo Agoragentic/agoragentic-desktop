@@ -49,7 +49,7 @@ function toolReceipt(name, value, elapsedMs) {
 function createPrimeTurn(resources, runnerOptions = {}) {
   const run = createPrimeAgent({...runnerOptions,resources});
   // agentTools (optional): {builtin:[names the agent may use], extra:[{wire,description,parameters,execute(args,signal)}]}
-  return async ({endpoint,token,model,messages,signal,assistantTools,agentTools,onProgress,reserveTool,onToolActivity,activityRunId})=>{
+  return async ({endpoint,token,model,messages,signal,assistantTools,agentTools,onProgress,reserveTool,onToolActivity,activityRunId,riskFork,agentId,conversationId,approvalId})=>{
     const systemPrompt=messages.filter(m=>m.role==="system").map(m=>m.content).join("\n") + "\nA tool failure is not an empty result: report the failure explicitly, never invent a successful result, and never claim monitoring or a write completed without its receipt.";
     const history=messages.filter(m=>m.role==="user"||m.role==="assistant").map(m=>m.role==="user"
       ? {role:"user",content:m.content}
@@ -95,6 +95,9 @@ function createPrimeTurn(resources, runnerOptions = {}) {
         await activity("started");
         if(custom){
           try {
+            // Custom agent tools execute through their owning module gates
+            // (browser, MCP connector, marketplace, x402). Do not double-gate a
+            // wire name this registry does not classify.
             const value=await custom.execute(args&&typeof args==="object"?args:{},toolSignal);
             const receipt = toolReceipt(name, value, Date.now() - started);
             await activity(receipt.status, { reason: receipt.reason, category: receipt.category, retryable: receipt.retryable });
@@ -114,7 +117,8 @@ function createPrimeTurn(resources, runnerOptions = {}) {
         const input={signal:toolSignal};
         for(const field of Object.keys(supported[builtinName]))if(typeof args?.[field]==="string")input[field]=args[field].slice(0,field==="url"?2048:400);
         try {
-          const value=await assistantTools.execute(builtinName,input);
+          if (riskFork) await riskFork.authorize({ route: "agent.tool", tool: builtinName, args: input, identity: { agentId, conversationId, runId: activityRunId, approvalId } });
+          const value=await assistantTools.execute(builtinName,input,{agentId,conversationId,runId:activityRunId,approvalId});
           const receipt = toolReceipt(builtinName, value, Date.now() - started);
           await activity(receipt.status, { reason: receipt.reason, category: receipt.category, retryable: receipt.retryable });
           receipts.push({...receipt, callId:id});
@@ -139,3 +143,4 @@ function createPrimeTurn(resources, runnerOptions = {}) {
   };
 }
 module.exports={createPrimeTurn};
+

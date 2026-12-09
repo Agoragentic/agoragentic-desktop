@@ -7,6 +7,7 @@ const crypto = require("node:crypto");
 const MAX_SERVERS = 24, MAX_TOOLS = 60, MAX_LOG = 80, MAX_RESULT = 12000, IDLE_MS = 3 * 60e3;
 const MAX_ACTIVE_APPROVALS = 40, MAX_APPROVAL_HISTORY = 80, EXPIRES_MS = 24 * 3600000;
 const heldEffect = (row) => ["running", "unknown", "awaiting-external-approval"].includes(row.status);
+const { hashActionArgs } = require("./risk-fork-enforcement.cjs");
 const approvalOpen = (row) => row.status === "waiting" || heldEffect(row);
 const approvalExpired = (row, now) => {
   const created = Date.parse(row.created);
@@ -92,7 +93,7 @@ async function sdkOpen(server, secrets, signal) {
   return client;
 }
 
-function createMcpConnectors({ getState, updateState, encrypt = async (v) => v, decrypt = async (v) => v, openClient = sdkOpen, now = Date.now, trustCheck = null, onLog = null, builtins = {} }) {
+function createMcpConnectors({ getState, updateState, encrypt = async (v) => v, decrypt = async (v) => v, openClient = sdkOpen, now = Date.now, trustCheck = null, onLog = null, builtins = {}, riskFork = null }) {
   const read = () => getState().mcpConnectors || { servers: [], log: [], pending: [] };
   const write = (fn) => updateState((s) => fn((s.mcpConnectors ??= { servers: [], log: [], pending: [] }), s));
   const find = (id) => { const s = (read().servers || []).find((x) => x.id === id); if (!s) throw Error("This connector was removed."); return s; };
@@ -225,8 +226,25 @@ function createMcpConnectors({ getState, updateState, encrypt = async (v) => v, 
     write((m) => { m.log = [{ at: new Date(now()).toISOString(), ...entry }, ...(m.log || [])].slice(0, MAX_LOG); });
   }
 
-  async function execute(server, tool, args, beforeDispatch = () => {}, signal) {
+  async function execute(server, tool, args, beforeDispatch = () => {}, signal, context = {}) {
     signal?.throwIfAborted();
+    // Risk Fork enforcement runs before the connector can open a session or
+    // dispatch. The bound approval identity is verified against the pending
+    // operation so a reused or cross-session approval cannot authorize it.
+    if (riskFork) {
+      await riskFork.authorize({
+        route: "mcp.tool_call",
+        tool: server.name + "/" + tool.name,
+        args: args || {},
+        identity: {
+          agentId: context.agentId,
+          conversationId: context.conversationId,
+          runId: context.runId,
+          approvalId: context.approvalId,
+        },
+        mcp: { serverRef: server.id || server.name, origin: server.url, trust: "unknown" },
+      });
+    }
     const result = await withClient(server, (c) => {
       signal?.throwIfAborted();
       beforeDispatch();
@@ -293,7 +311,7 @@ function createMcpConnectors({ getState, updateState, encrypt = async (v) => v, 
         ({ approvalId, args, markDispatched }) => execute(server, t, args, () => {
           assertCurrent(approvalId);
           markDispatched();
-        }, signal));
+        }, signal, { agentId, conversationId, approvalId }));
     let trust = null;
     if (t.policy === "ask" && trustCheck && conversationId) {
       // Nod's trust check: run it now only if your own recent words in this conversation ask for exactly this.
@@ -463,6 +481,7 @@ function createMcpConnectors({ getState, updateState, encrypt = async (v) => v, 
       const row = m.pending.find(x => x.id === pendingId);
       row.status = "running";
       row.startedAt = new Date(now()).toISOString();
+      row.ownerApprovedAt = row.startedAt;
       syncApproval(st, row);
     });
     let status, output = "", error = null, dispatched = false;
@@ -472,6 +491,15 @@ function createMcpConnectors({ getState, updateState, encrypt = async (v) => v, 
         if ((read().pending || []).some(row => row.id !== p.id && heldEffect(row) &&
             (row.operationKey || operationKey(row)) === (p.operationKey || operationKey(p))))
           throw Error("A previous approval still holds this operation. Verify its outcome before repeating it.");
+        if (riskFork) {
+          await riskFork.authorize({
+            route: "mcp.tool_call",
+            tool: (p.serverName || p.serverId) + "/" + p.tool,
+            args: p.args || {},
+            identity: { agentId: p.agentId, conversationId: p.conversationId, approvalId: p.id },
+            mcp: { serverRef: p.serverId, trust: "unknown" },
+          });
+        }
         const value = await builtins[p.serverId](p.tool, p.args, { agentId: p.agentId, agentName: p.agentName,
           conversationId: p.conversationId, approvalId: p.id });
         if (["unknown", "failed", "awaiting-external-approval"].includes(value?.effectStatus)) {
@@ -498,7 +526,7 @@ function createMcpConnectors({ getState, updateState, encrypt = async (v) => v, 
           validate();
           if (always) setPolicy(p.serverId, p.tool, "allow");
           dispatched = true;
-        });
+        }, undefined, { agentId: p.agentId, conversationId: p.conversationId, approvalId: p.id });
       }
       status ??= "completed";
     } catch (e) {
@@ -508,6 +536,20 @@ function createMcpConnectors({ getState, updateState, encrypt = async (v) => v, 
     finish(p, status, output, error);
     log({ serverId: p.serverId, server: p.serverName, tool: p.tool, agentName: p.agentName, result: status === "completed" ? "approved and ran" : status, error });
     return { status, output, error };
+  }
+
+  function verifyRiskForkApproval({ approvalId, identity = {}, tool, argsHash }) {
+    const p = (read().pending || []).find((row) => row.id === approvalId);
+    if (!p || !["running", "awaiting-external-approval"].includes(p.status)) return false;
+    // Only an owner-decided card (ownerApprovedAt) or an existing owner-configured
+    // authorization (connector Allow policy / owner-word trust check / free cap)
+    // may satisfy a HIGH decision. A merely queued (waiting) row never can.
+    if (!p.ownerApprovedAt && !["connector-policy", "trusted-request", "free-cap"].includes(p.authorization)) return false;
+    if (identity.agentId && p.agentId !== identity.agentId) return false;
+    if (identity.conversationId && p.conversationId !== identity.conversationId) return false;
+    if (argsHash && hashActionArgs(p.args) !== argsHash) return false;
+    if (tool && ![`${p.serverName}/${p.tool}`, `${p.serverId}/${p.tool}`, p.tool].includes(tool)) return false;
+    return true;
   }
 
   function reconcile({ pendingId, conversationId, outcome }) {
@@ -578,7 +620,8 @@ function createMcpConnectors({ getState, updateState, encrypt = async (v) => v, 
       trimApprovalHistory(m);
     });
   }
-  return { rpc, toolsFor, call, close, queue, withdraw, heldApproval, runAuthorized };
+  return { rpc, toolsFor, call, close, queue, withdraw, heldApproval, runAuthorized, verifyRiskForkApproval };
 }
 
 module.exports = { createMcpConnectors, githubTokenUrl, checkGithubToken, GITHUB_MCP_URL, parseArgs, parseEnv, checkUrl, resultText, wireName, approvalExpired };
+

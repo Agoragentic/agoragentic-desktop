@@ -56,6 +56,7 @@ const SECTIONS = [
   ["account", "Account"],
   ["desktop", "Desktop"],
   ["approvals", "Approvals"],
+  ["riskfork", "Risk Fork"],
   ["usage", "Usage"],
   ["schedules", "Schedules"],
   ["keys", "API keys"],
@@ -611,6 +612,47 @@ export async function mountSettingsPage(root, settings, { app, navigate, notify,
       }), supportStatus);
     s.append(card);
     s.append(await updatesCard(app, notify));
+  }
+
+  // Risk Fork: truthful local enforcement status for agent effects.
+  {
+    const s = sections.riskfork;
+    const card = el("div", "settings-card");
+    card.append(el("h3", "", "Local Risk Fork enforcement"));
+    const status = el("p", "muted", "Loading…");
+    const routes = el("div", "row");
+    const log = el("div", "approval-log");
+    const toggle = button("Refresh", "btn", () => render().catch((e) => { status.textContent = e.message; }));
+    const render = async () => {
+      const st = await app.riskFork("status");
+      status.textContent = st.enforcing
+        ? "Enforcing · policy revision " + st.policy.revision + " · " + st.receipt_count + " decision receipt" + (st.receipt_count === 1 ? "" : "s")
+        : "Observe only · policy revision " + st.policy.revision + " · HIGH authorizations are recorded instead of required; hard denials still apply";
+      routes.replaceChildren();
+      for (const route of st.covered_routes) routes.append(el("span", "settings-pill", route));
+      log.replaceChildren();
+      for (const receipt of (st.receipts || []).slice(0, 8)) {
+        log.append(el("p", "muted", receipt.at + " · " + receipt.outcome + " · " + receipt.route +
+          (receipt.tool ? " · " + receipt.tool : "") + (receipt.level ? " · " + receipt.level : "") +
+          (receipt.code ? " · " + receipt.code : "")));
+      }
+      toggle.textContent = st.mode === "enforce" ? "Switch to observe" : "Switch to enforce";
+      toggle.onclick = async () => {
+        toggle.disabled = true;
+        try {
+          await app.riskFork("setPolicy", { mode: st.mode === "enforce" ? "observe" : "enforce" });
+          await render();
+        } catch (e) {
+          status.textContent = e.message;
+        } finally {
+          toggle.disabled = false;
+        }
+      };
+    };
+    card.append(status, el("p", "muted", "Covered routes"), routes, toggle, log,
+      el("p", "muted", "Local decisions only. Receipts contain route metadata and hashes, never arguments or credentials. This does not enable provider spending, remote execution or payment authority, and it is not the Risk Fork fork runtime."));
+    s.append(card);
+    render().catch((e) => { status.textContent = "Risk Fork enforcement is unavailable: " + e.message; });
   }
 }
 
