@@ -65,6 +65,12 @@ test("low and elevated agent routes are allowed with bound receipts", async () =
   assert.equal(elevated.allowed, true);
   assert.equal(elevated.level, "ELEVATED");
   assert.equal(state.riskFork.receipts.length, 2);
+
+  const navigation = await enforcement.authorize({
+    route: "browser.read", tool: "browser_open", args: { url: "https://synthetic.invalid" }, identity,
+  });
+  assert.equal(navigation.allowed, true);
+  assert.equal(navigation.level, "ELEVATED");
 });
 
 test("high effects require a verified bound approval", async () => {
@@ -185,7 +191,7 @@ test("observe mode records without blocking; enforce mode is the default and rep
 test("policy changes bump the revision and only the mode is changeable", async () => {
   const { enforcement } = harness();
   const before = enforcement.status();
-  assert.deepEqual(before.covered_routes.slice().sort(), ["agent.tool", "assistant.tool", "browser.action", "mcp.tool_call"]);
+  assert.deepEqual(before.covered_routes.slice().sort(), ["agent.tool", "assistant.tool", "browser.action", "browser.read", "mcp.tool_call"]);
   const observed = enforcement.setPolicy({ mode: "observe" });
   assert.equal(observed.policy.revision, 2);
   assert.equal(observed.mode, "observe");

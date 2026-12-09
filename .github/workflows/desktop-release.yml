@@ -300,6 +300,7 @@ jobs:
           name: reliability-macos
           path: |
             ${{ needs.prepare.outputs.project }}/.build-cache/**/reliability/receipt.json
+            ${{ needs.prepare.outputs.project }}/.build-cache/**/risk-fork/receipt.json
             ${{ needs.prepare.outputs.project }}/.build-cache/**/reliability/*.png
             ${{ needs.prepare.outputs.project }}/.build-cache/**/recovery/receipt.json
             ${{ needs.prepare.outputs.project }}/.build-cache/**/recovery/*.png

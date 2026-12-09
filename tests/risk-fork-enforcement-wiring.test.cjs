@@ -9,6 +9,29 @@ const { createAssistantTools } = require("../src/assistant-tools.cjs");
 const { createMcpConnectors } = require("../src/mcp-connectors.cjs");
 const { RiskForkEnforcementError, hashActionArgs } = require("../src/risk-fork-enforcement.cjs");
 const { runRoomPrime } = require("../src/prime-persistence.cjs");
+const { createAgentBrowser } = require("../src/agent-browser.cjs");
+
+function fakeBrowser({ riskFork }) {
+  const loads = [];
+  class FakeWindow {
+    constructor() {
+      this.webContents = {
+        setWindowOpenHandler() {},
+        on() {},
+        loadURL: async (url) => { loads.push(url); },
+        getURL: () => "",
+        getUserAgent: () => "test",
+        executeJavaScript: async () => ({}),
+        executeJavaScriptInIsolatedWorld: async () => ({}),
+      };
+    }
+    on() {}
+    isDestroyed() { return false; }
+    destroy() {}
+  }
+  const session = { fromPartition: () => ({ setPermissionRequestHandler() {}, on() {} }) };
+  return { browser: createAgentBrowser({ BrowserWindow: FakeWindow, session, riskFork }), loads };
+}
 
 function denial(code = "RISK_FORK_APPROVAL_REQUIRED") {
   return () => { throw new RiskForkEnforcementError(code, "Synthetic denial"); };
@@ -121,6 +144,26 @@ test("approval verification binds the pending operation to agent, conversation, 
   assert.equal(harness.m.verifyRiskForkApproval({ approvalId: "policy", identity: { ...identity, agentId: "a2" }, tool: "Fixture/write", argsHash: hashActionArgs({ q: "x" }) }), false, "another agent cannot reuse an approval");
   assert.equal(harness.m.verifyRiskForkApproval({ approvalId: "policy", identity, tool: "Fixture/other", argsHash: hashActionArgs({ q: "x" }) }), false, "another tool cannot reuse an approval");
   assert.equal(harness.m.verifyRiskForkApproval({ approvalId: "owner", identity: { ...identity, approvalId: "owner" }, tool: "Fixture/write", argsHash: hashActionArgs({ q: "x" }) }), true);
+});
+
+test("denied agent browser navigation never loads the page", async () => {
+  const seen = [];
+  const { browser, loads } = fakeBrowser({
+    riskFork: {
+      authorize: async (request) => { seen.push(request); throw new RiskForkEnforcementError("RISK_FORK_BLOCKED", "denied"); },
+    },
+  });
+  const tool = browser.tools({ agentId: "a1", conversationId: "c1" }).find((entry) => entry.wire === "browser_open");
+  await assert.rejects(
+    tool.execute({ url: "https://synthetic.invalid/page" }),
+    (error) => error.code === "RISK_FORK_BLOCKED",
+  );
+  assert.equal(loads.length, 0, "a denied navigation must not load a page");
+  assert.equal(seen.length, 1);
+  assert.equal(seen[0].route, "browser.read");
+  assert.equal(seen[0].tool, "browser_open");
+  assert.equal(seen[0].identity.agentId, "a1");
+  assert.equal(seen[0].identity.conversationId, "c1");
 });
 
 test("room-run Prime turns receive the enforcement gate and the room identity", async () => {
