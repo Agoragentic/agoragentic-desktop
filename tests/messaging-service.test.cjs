@@ -6,7 +6,7 @@ const { createMessagingService } = require("../src/messaging-service.cjs");
 const { createProviders } = require("../src/providers.cjs");
 const { createSlackAdapter, createDiscordAdapter } = require("../src/messaging-adapters.cjs");
 
-function fixture(t, platform, hosted = false) {
+function fixture(t, platform, hosted = false, slackHistory = null) {
   const directory = fs.mkdtempSync(path.join(os.tmpdir(), "ag-messaging-composition-"));
   let store = openStore(directory), service, clock = 1000000, failSend = false, hold = null;
   const inbound = [], posts = [], prompts = [], routes = [];
@@ -18,6 +18,7 @@ function fixture(t, platform, hosted = false) {
       return Response.json({choices:[{message:{content:"First line\n"+"x".repeat(2300)}}]});
     }
     if (init.method === "POST") { posts.push(JSON.parse(init.body));if(failSend)throw Error("Synthetic response lost after request");return Response.json(platform==="slack"?{ok:true,ts:"100.1"}:{id:"100"}); }
+    if (platform === "slack" && slackHistory) return slackHistory(new URL(url));
     return Response.json(platform==="slack"?{ok:true,messages:inbound,response_metadata:{next_cursor:""}}:inbound);
   };
   const localRunner = async (...args) => { routes.push(args);return {model:"test-local",complete:async messages=>{prompts.push({messages});if(hold)await hold;return "First line\n"+"x".repeat(2300);}}; };
@@ -29,7 +30,7 @@ function fixture(t, platform, hosted = false) {
   create(); t.after(async()=>{await service.close();store.close();fs.rmSync(directory,{recursive:true,force:true});});
   return {
     posts,prompts,routes,state:()=>store.getState(),update:fn=>store.updateState(fn),service:()=>service,
-    add(id, text = "hello") { inbound.push(platform==="slack"?{ts:id,user:"77",text:"/agora "+text}:{id,channel_id:"123",author:{id:"77"},content:"/agora "+text});clock+=61000; },
+    add(id, text = "hello", prefix = "/agora ") { inbound.push(platform==="slack"?{ts:id,user:"77",text:prefix+text}:{id,channel_id:"123",author:{id:"77"},content:prefix+text});clock+=61000; },
     wait:async()=>{let release;hold=new Promise(r=>release=r);return()=>{hold=null;release();};},
     fail:()=>{failSend=true;}, advance:()=>{clock+=61000;},
     async enable(){await service.start();const snapshot=await service.rpc("snapshot");await service.rpc("enable",{platform,channelId:"123",ownerId:"77",agentId:"agent",token:"t".repeat(24),confirmOwnerChannel:true,replyModel:snapshot.agentModels.agent.model});await service.rpc("poll",{platform});},
@@ -53,6 +54,79 @@ for(const platform of ["slack","discord"]) test(platform+" long multiline comman
  const chat=f.state().conversations.find(c=>c.messagingContext);assert.equal(chat.messages[0].content,command.replace(/\r\n/g,"\n"));
  assert.equal(chat.messages[0].privateMemory,true);assert.equal(chat.messages[0].kind,"gateway-input");
 });
+test("Slack stages ordinary commands across history pages and restart with legacy compatibility", async t => {
+  const platform = "slack", firstBody = "First line\r\n" + "y".repeat(3993 - "First line\n".length);
+  const continuation = "older-page";
+  let ready = false;
+  const history = [];
+  const message = (ts, text, extra = {}) => ({ ts, user: "77", text, ...extra });
+  const page = (messages, next_cursor = "") => Response.json({
+    ok: true, messages, has_more: Boolean(next_cursor), response_metadata: { next_cursor },
+  });
+  const f = fixture(t, platform, false, url => {
+    assert.equal(url.origin + url.pathname, "https://slack.com/api/conversations.history");
+    assert.equal(url.searchParams.get("channel"), "123");
+    const oldest = url.searchParams.get("oldest"), cursor = url.searchParams.get("cursor");
+    history.push([oldest, cursor]);
+    if (!ready || oldest === "10") return page([message("1", "!agora old history")]);
+    assert.equal(oldest, "1");
+    if (cursor === continuation) return page([
+      message("5", "!agora other channel", { channel: { id: "456" } }),
+      message("4", "/agora legacy\nsecond line"),
+      message("3", "!agora subtype", { subtype: "bot_message" }),
+      message("2", "!agora other author", { user: "78" }),
+    ]);
+    assert.equal(cursor, null);
+    return page([
+      message("10", "!agora: not a command"),
+      message("9", "!agora " + firstBody + " past the limit", { thread_ts: "1" }),
+      message("8", "quoted !agora not a command"),
+      message("7", "!agora bot", { bot_id: "B1" }),
+      message("6", "!agora    "),
+    ], continuation);
+  });
+  await f.enable();
+  ready = true;
+  f.advance();
+  assert.equal((await f.service().rpc("poll", { platform })).status, "collecting");
+  const staged = f.state().messagingGateways.configs.slack.pendingHistory;
+  assert.equal(staged.cursor, continuation);
+  assert.deepEqual(staged.messages.map(row => [row.id, Boolean(row.text)]), [
+    ["10", false], ["9", true], ["8", false], ["7", false], ["6", false],
+  ]);
+  assert.equal(staged.messages[1].text, "!agora " + firstBody.replace(/\r\n/g, "\n"));
+  assert.equal(f.prompts.length, 0);
+  assert.equal(f.posts.length, 0);
+  await f.restart();
+  assert.equal((await f.service().rpc("poll", { platform })).status, "idle");
+  assert.deepEqual(history.slice(-2), [["1", null], ["1", continuation]]);
+  assert.deepEqual(f.prompts.map(prompt => prompt.messages.at(-1).content), [
+    "legacy\nsecond line", firstBody.replace(/\r\n/g, "\n"),
+  ]);
+  assert.deepEqual(f.posts.map(post => [post.channel, post.thread_ts]), [["123", "4"], ["123", "1"]]);
+  const gateway = f.state().messagingGateways;
+  assert.equal(gateway.configs.slack.checkpointMessageId, "10");
+  assert.equal(gateway.configs.slack.pendingHistory, undefined);
+  assert.deepEqual(Object.values(gateway.ledger).map(row => [row.messageId, row.state, row.receiptProjected]), [
+    ["4", "completed", true], ["9", "completed", true],
+  ]);
+  await f.restart();
+  await f.service().rpc("poll", { platform });
+  assert.equal(f.prompts.length, 2);
+  assert.equal(f.posts.length, 2);
+});
+
+test("Discord ordinary commands use the same exact prefix and body", async t => {
+  const platform = "discord", f = fixture(t, platform);
+  await f.enable();
+  f.add("2", "First line\r\nsecond line", "!agora ");
+  f.add("3", "!agoraish ignored", "");
+  await f.service().rpc("poll", { platform });
+  assert.deepEqual(f.prompts.map(prompt => prompt.messages.at(-1).content), ["First line\nsecond line"]);
+  assert.equal(f.posts.length, 1);
+  assert.equal(f.state().messagingGateways.configs.discord.checkpointMessageId, "3");
+});
+
 test("uncertain post and interrupted reservation survive restart; reconcile never resends",async t=>{
  const f=fixture(t,"discord");await f.enable();f.fail();f.add("2");await f.service().rpc("poll",{platform:"discord"});
  let chat=f.state().conversations.find(c=>c.messagingContext);assert.equal(chat.messages[1].gatewayDelivery,"unknown");assert.equal(f.posts.length,1);
