@@ -121,25 +121,41 @@ test("a failed provider request does not render a success or empty-results card"
   assert.equal(flatten(host).filter(x => x.className === "panel google-workspace-results").length, 0);
 });
 
-test("Drive scope expansion is disclosed and requires a separate explicit checkbox and click", async t => {
-  const calls = [], connects = [];
-  const { host, view } = await setup(t, {
-    googleWorkspace: async (action, input) => { calls.push([action, input]);
-      if (action === "start") return { id: "view", expiresAt: Date.now() + 60000, driveReadAccess: false }; return true; },
-    accounts: async (...args) => { connects.push(args); return { status: "pending" }; },
+test("Drive shows the title-prefix corpus, incomplete page and safe metadata without offering scope expansion", async t => {
+  const calls = [], accountActions = [], controller = new AbortController();
+  const grant = { accountKey: "fixture", generation: 1, signal: controller.signal,
+    accessToken: "synthetic-token", scopes: ["https://www.googleapis.com/auth/drive.metadata.readonly"] };
+  const acquireGrant = async () => grant;
+  const transport = createGoogleWorkspaceMcp({ clientVersion: "0.19.16", acquireGrant, isGrantCurrent: () => true,
+    fetchImpl: async (value, request) => {
+      const url = new URL(value);
+      calls.push({ url, method: request.method });
+      if (!url.searchParams.has("pageToken"))
+        return Response.json({ files: [], incompleteSearch: true, nextPageToken: "synthetic-provider-cursor" });
+      return Response.json({ files: [{
+        name: "Roadmap", webViewLink: "https://drive.google.com/open?id=fixture", contentSnippet: "PRIVATE_CONTENT",
+      }] });
+    },
   });
+  const viewer = createGoogleWorkspaceViewer({ transport, acquireGrant });
+  const { host, view } = await setup(t, { googleWorkspace: viewer.rpc, accounts: (...args) => accountActions.push(args) });
   await view.start();
-  assert.equal(connects.length, 0);
-  assert.match(words(host), /see and download your Drive files/);
-  assert.match(words(host), /does not download file contents or enable agent learning/);
-  const consent = flatten(host).find(x => x.type === "checkbox");
-  const button = flatten(host).find(x => x.textContent === "Enable Drive search in Google");
-  assert.equal(button.disabled, true);
-  button.events.click(); await tick(); assert.equal(connects.length, 0);
-  consent.checked = true; consent.events.change(); assert.equal(button.disabled, false);
-  button.events.click(); button.events.click(); await tick();
-  assert.deepEqual(connects, [["connect", { provider: "google", driveReadAccess: true }]]);
-  assert.ok(calls.some(([action,input]) => action === "close" && input.id === "view"));
-  assert.match(words(host), /Finish the optional Drive consent/);
-  assert.doesNotMatch(words(host), /Results loaded/);
+  assert.match(words(host), /Drive matches the start of file titles in My Drive and files shared with you outside shared drives/);
+  assert.doesNotMatch(words(host), /Enable Drive search in Google|broader Drive read/);
+  const form = flatten(host).find(x => x.tag === "form" && x.children[0].attributes["aria-label"] === "Search Drive query");
+  assert.equal(form.children[0].placeholder, "Start of Drive file title");
+  form.children[0].value = "Road";
+  form.events.submit({ preventDefault() {} }); await tick();
+  assert.match(words(host), /incomplete Drive search.*No matching Drive files on this page/);
+  assert.doesNotMatch(words(host), /No matching results in this view|synthetic-provider-cursor/);
+  click(host, "Load next page"); await tick();
+  assert.match(words(host), /Roadmap.*Link: https:\/\/drive.google.com\/open\?id=fixture/);
+  assert.doesNotMatch(words(host), /PRIVATE_CONTENT/);
+  assert.deepEqual(calls.map(({ url, method }) => [method, url.searchParams.get("q"), url.searchParams.get("pageToken")]), [
+    ["GET", "trashed = false and name contains 'Road'", null],
+    ["GET", "trashed = false and name contains 'Road'", "synthetic-provider-cursor"],
+  ]);
+  assert.deepEqual(accountActions, []);
+  await view.close();
+  assert.doesNotMatch(words(host), /Roadmap/);
 });

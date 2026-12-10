@@ -10,9 +10,10 @@ const PAGE_SIZE = 10;
 const GOOGLE_SCOPE = "https://www.googleapis.com/auth/";
 const ENDPOINT = Object.freeze({
   gmail: "https://gmailmcp.googleapis.com/mcp/v1",
-  drive: "https://drivemcp.googleapis.com/mcp/v1",
   calendar: "https://calendarmcp.googleapis.com/mcp/v1",
 });
+const DRIVE_FILES = "https://www.googleapis.com/drive/v3/files";
+const DRIVE_FIELDS = "nextPageToken,incompleteSearch,files(id,name,mimeType,modifiedTime,webViewLink)";
 const OPTIONS = new Set(["ALLOW_ONCE", "DENY_ONCE"]);
 
 function workspaceError(code, message) {
@@ -62,7 +63,7 @@ function googleDiagnosticMessage(envelope) {
   collectDetails(envelope?.error?.data?._meta?.["google.com/error"], "mcp.googleapis.com");
   // REST error bodies use Google's public ErrorInfo domain.
   collectDetails(envelope?.error, "googleapis.com");
-  // Drive can return an HTTP 403 containing an MCP text error, without ErrorInfo.
+  // An MCP HTTP 403 can contain a text error without ErrorInfo.
   // Classify only this exact public message; never reflect arbitrary provider text.
   const result = envelope?.result;
   if (result?.isError === true && Array.isArray(result.content) && result.content.length === 1 &&
@@ -122,6 +123,27 @@ function eventTime(time) {
   return text(time?.dateTime || time?.date, 100);
 }
 
+function driveArguments(input) {
+  if (typeof input.query !== "string" || !input.query.trim() || input.query.length > 500 || /[\x00-\x1f\x7f]/.test(input.query))
+    throw workspaceError("GOOGLE_WORKSPACE_INPUT", "Enter the start of a Drive file title of up to 500 characters.");
+  const title = input.query.trim().replace(/\\/g, "\\\\").replace(/'/g, "\\'");
+  return { q: "trashed = false and name contains '" + title + "'", corpora: "user", spaces: "drive",
+    includeItemsFromAllDrives: "false", pageSize: String(PAGE_SIZE), fields: DRIVE_FIELDS };
+}
+
+function driveProjection(data) {
+  if (!object(data) || Object.hasOwn(data, "error") ||
+      (data.nextPageToken !== undefined && typeof data.nextPageToken !== "string") ||
+      (data.incompleteSearch !== undefined && typeof data.incompleteSearch !== "boolean")) throw invalidResponse();
+  return {
+    files: rows(data.files).map(row => ({
+      id: text(row.id, 256), name: text(row.name), mimeType: text(row.mimeType, 128),
+      modifiedAt: text(row.modifiedTime, 64), url: safeLink(row.webViewLink, "drive.google.com") || safeLink(row.webViewLink, "docs.google.com"),
+    })),
+    ...(data.incompleteSearch ? { incompleteSearch: true } : {}),
+  };
+}
+
 function calendarArguments(input) {
   const startTime = required(input.startTime, 40), endTime = required(input.endTime, 40);
   const instant = /^\d{4}-\d\d-\d\dT\d\d:\d\d:\d\d(?:\.\d{1,3})?(?:Z|[+-]\d\d:\d\d)$/;
@@ -155,12 +177,8 @@ const OPERATIONS = Object.freeze({
     },
   },
   "drive.search": {
-    product: "drive", name: "search_files", scopes: ["drive.metadata.readonly", "drive.readonly"], keys: ["query"], paged: true,
-    args: input => ({ query: required(input.query, 1024), pageSize: PAGE_SIZE, excludeContentSnippets: true }),
-    output: data => ({ files: rows(data.files).map(row => ({
-      id: text(row.id, 256), name: text(row.title), mimeType: text(row.mimeType, 128),
-      modifiedAt: text(row.modifiedTime, 64), url: safeLink(row.viewUrl, "drive.google.com") || safeLink(row.viewUrl, "docs.google.com"),
-    })) }),
+    product: "drive", scopes: ["drive.metadata.readonly", "drive.readonly"], keys: ["query"], paged: true,
+    args: driveArguments, output: driveProjection,
   },
   "calendar.list": {
     product: "calendar", name: "list_events", scopes: ["calendar.events.readonly", "calendar.readonly"],
@@ -355,71 +373,89 @@ function createGoogleWorkspaceMcp({
 
     async function send(call, grant, extra, denied = false) {
       const { operation, tool, args } = call;
-      const id = ++sequence;
-      const params = {
-        name: tool.name, arguments: args, ...extra,
-        _meta: {
-          "io.modelcontextprotocol/protocolVersion": PROTOCOL,
-          "io.modelcontextprotocol/clientInfo": { name: "Agoragentic Desktop", version: clientVersion },
-          "io.modelcontextprotocol/clientCapabilities": { elicitation: { form: {} } },
-        },
-      };
+      const drive = tool.product === "drive";
+      const id = drive ? null : ++sequence;
+      const headers = { Authorization: "Bearer " + grant.accessToken, ...(locale ? { "Accept-Language": locale } : {}) };
       const combined = AbortSignal.any([taskSignal, AbortSignal.timeout(30_000), ...(grant.signal ? [grant.signal] : [])]);
       guard();
       let dispatched = false;
       try {
         dispatched = true;
-        const response = await fetchImpl(ENDPOINT[tool.product], {
-          method: "POST", redirect: "error", signal: combined,
-          headers: {
-            Authorization: "Bearer " + grant.accessToken, "Content-Type": "application/json",
-            Accept: "application/json, text/event-stream", "MCP-Protocol-Version": PROTOCOL,
-            "Mcp-Method": "tools/call", "Mcp-Name": tool.name,
-            ...(locale ? { "Accept-Language": locale } : {}),
-          },
-          body: JSON.stringify({ jsonrpc: "2.0", id, method: "tools/call", params }),
-        });
+        const response = drive
+          ? await fetchImpl(DRIVE_FILES + "?" + new URLSearchParams(args), {
+            method: "GET", redirect: "error", signal: combined, headers: { ...headers, Accept: "application/json" },
+          })
+          : await fetchImpl(ENDPOINT[tool.product], {
+            method: "POST", redirect: "error", signal: combined,
+            headers: {
+              ...headers, "Content-Type": "application/json",
+              Accept: "application/json, text/event-stream", "MCP-Protocol-Version": PROTOCOL,
+              "Mcp-Method": "tools/call", "Mcp-Name": tool.name,
+            },
+            body: JSON.stringify({
+              jsonrpc: "2.0", id, method: "tools/call",
+              params: {
+                name: tool.name, arguments: args, ...extra,
+                _meta: {
+                  "io.modelcontextprotocol/protocolVersion": PROTOCOL,
+                  "io.modelcontextprotocol/clientInfo": { name: "Agoragentic Desktop", version: clientVersion },
+                  "io.modelcontextprotocol/clientCapabilities": { elicitation: { form: {} } },
+                },
+              },
+            }),
+          });
         guard();
+        if (drive) combined.throwIfAborted();
         if (response.status === 401) {
           dispatched = false;
           close();
           await onUnauthorized?.({ accountKey: grant.accountKey, generation: grant.generation });
           throw workspaceError("GOOGLE_WORKSPACE_GRANT", "Google Workspace access expired or was revoked. Reconnect to continue.");
         }
-        let envelope;
         if (!response.ok) {
           if ([400, 403].includes(response.status)) {
-            envelope = await readBoundedJson(response, combined);
+            const envelope = await readBoundedJson(response, combined);
             guard();
-            if (response.status === 400)
-              throw workspaceError("GOOGLE_WORKSPACE_PROTOCOL", "Google Workspace rejected the request format (HTTP 400). Update Desktop and try again.");
+            if (response.status === 400) {
+              const message = drive
+                ? "Google Drive rejected the request format (HTTP 400). Start a new Drive search."
+                : "Google Workspace rejected the request format (HTTP 400). Update Desktop and try again.";
+              throw workspaceError("GOOGLE_WORKSPACE_PROTOCOL", message);
+            }
             throw workspaceError("GOOGLE_WORKSPACE_BLOCKED", googleDiagnosticMessage(envelope) + " (HTTP 403)");
           }
           if (response.status === 429) throw workspaceError("GOOGLE_WORKSPACE_QUOTA", "Google Workspace is rate limiting requests. Try again later.");
           throw invalidResponse();
         }
-        envelope = await readRpc(response, id, combined);
-        guard();
-        const result = envelope.result;
-        if (denied) {
-          if (result?.isError === true) return { kind: "denied" };
-          throw invalidResponse();
+        let raw;
+        if (drive) {
+          raw = await readBoundedJson(response, combined);
+          guard();
+          combined.throwIfAborted();
+        } else {
+          const envelope = await readRpc(response, id, combined);
+          guard();
+          const result = envelope.result;
+          if (denied) {
+            if (result?.isError === true) return { kind: "denied" };
+            throw invalidResponse();
+          }
+          if (result?.resultType === "input_required") {
+            const prompt = readPrompt(result);
+            if (extra || now() >= deadline) throw invalidResponse();
+            pending = { ...call, requestState: result.requestState, id: randomUUID(), expires: Math.min(deadline, now() + APPROVAL_TTL) };
+            return { kind: "approval", id: pending.id, operation, ...prompt };
+          }
+          if (!object(result) || (result.resultType !== undefined && result.resultType !== "complete"))
+            throw invalidResponse();
+          if (result.isError === true) {
+            const rawReason = result._meta?.["google.com/error"]?.details?.find?.(item =>
+              item?.domain === "mcp.googleapis.com" && typeof item?.reason === "string")?.reason;
+            if (rawReason === "AdminPolicyBlock" || rawReason === "UserDeniedAction") dispatched = false;
+            throw workspaceError("GOOGLE_WORKSPACE_BLOCKED", googleDiagnosticMessage({ result }) + " (MCP tool error)");
+          }
+          raw = resultData(result);
         }
-        if (result?.resultType === "input_required") {
-          const prompt = readPrompt(result);
-          if (extra || now() >= deadline) throw invalidResponse();
-          pending = { ...call, requestState: result.requestState, id: randomUUID(), expires: Math.min(deadline, now() + APPROVAL_TTL) };
-          return { kind: "approval", id: pending.id, operation, ...prompt };
-        }
-        if (!object(result) || (result.resultType !== undefined && result.resultType !== "complete"))
-          throw invalidResponse();
-        if (result.isError === true) {
-          const rawReason = result._meta?.["google.com/error"]?.details?.find?.(item =>
-            item?.domain === "mcp.googleapis.com" && typeof item?.reason === "string")?.reason;
-          if (rawReason === "AdminPolicyBlock" || rawReason === "UserDeniedAction") dispatched = false;
-          throw workspaceError("GOOGLE_WORKSPACE_BLOCKED", googleDiagnosticMessage({ result }) + " (MCP tool error)");
-        }
-        const raw = resultData(result);
         const data = tool.output(raw, args);
         if (tool.paged && text(raw.nextPageToken, 4097)) {
           if (raw.nextPageToken.length > 4096) throw invalidResponse();

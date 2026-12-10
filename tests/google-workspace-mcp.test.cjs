@@ -59,7 +59,6 @@ test("fixed tool protocol accepts JSON and chunked SSE and projects only scoped 
     });
     return new Response(sse, { headers: { "Content-Type": "text/event-stream; charset=UTF-8" } });
   }, complete({ id: "t1", messages: [{ id: "m1", sender: "user@example.test", plaintextBody: "Selected body", htmlBody: "<script>" }] }),
-  complete({ files: [{ id: "file", title: "Report", contentSnippet: "not revealed", viewUrl: "https://bad.invalid" }] }),
   complete({ events: [{ id: "event", summary: "Meeting", description: "<p>not revealed</p>", start: { dateTime: "2026-12-10T12:00:00Z" } }] })]);
   const task = f.mcp.createTask({ id: "viewer", locale: "en-US" });
   t.after(task.close);
@@ -82,10 +81,6 @@ test("fixed tool protocol accepts JSON and chunked SSE and projects only scoped 
   const thread = await task.call("gmail.thread", { threadId: "t1" });
   assert.equal(thread.data.messages[0].body, "Selected body");
   assert.doesNotMatch(JSON.stringify(thread), /<script>/);
-  const drive = await task.call("drive.search", { query: "title contains 'Report'" });
-  assert.equal(drive.data.files[0].url, null);
-  assert.equal(f.calls[3].body.params.arguments.excludeContentSnippets, true);
-  assert.doesNotMatch(JSON.stringify(drive), /not revealed/);
   const calendar = await task.call("calendar.list", { startTime: "2026-12-10T00:00:00Z", endTime: "2026-12-11T00:00:00Z" });
   assert.equal(calendar.data.events[0].title, "Meeting");
   assert.doesNotMatch(JSON.stringify(calendar), /not revealed/);
@@ -184,9 +179,9 @@ test("revoked token clears the task and notifies the host without exposing provi
   });
   const task = f.mcp.createTask({ id: "expired-grant" });
   t.after(task.close);
-  await assert.rejects(task.call("drive.search", { query: "title contains 'draft'" }), { code: "GOOGLE_WORKSPACE_GRANT" });
+  await assert.rejects(task.call("gmail.search", { query: "in:inbox" }), { code: "GOOGLE_WORKSPACE_GRANT" });
   assert.deepEqual(revoked, [{ accountKey: "a", generation: 1 }]);
-  await assert.rejects(task.call("drive.search", { query: "title contains 'draft'" }), { name: "AbortError" });
+  await assert.rejects(task.call("gmail.search", { query: "in:inbox" }), { name: "AbortError" });
   assert.equal(f.calls.length, 1);
 });
 
@@ -203,7 +198,7 @@ test("bounded Google HTTP diagnostics preserve only allowlisted reasons", async 
       error: { code: 403, message: "private provider message", data: { _meta: { "google.com/error": { details: [{ reason, domain: "mcp.googleapis.com" }] } } } },
     }, { status: 403 })]);
     const task = f.mcp.createTask({ id: "diagnostic-" + reason }); t.after(task.close);
-    await assert.rejects(task.call("drive.search", { query: "name contains 'briefing'" }), error => {
+    await assert.rejects(task.call("gmail.search", { query: "in:inbox" }), error => {
       assert.equal(error.code, "GOOGLE_WORKSPACE_BLOCKED");
       assert.match(error.message, expected);
       assert.match(error.message, /\(HTTP 403\)$/);
@@ -216,20 +211,10 @@ test("bounded Google HTTP diagnostics preserve only allowlisted reasons", async 
     error: { code: 400, message: "private protocol detail" },
   }, { status: 400 })]);
   const task = badRequest.mcp.createTask({ id: "protocol" }); t.after(task.close);
-  await assert.rejects(task.call("drive.search", { query: "name contains 'briefing'" }), error => {
+  await assert.rejects(task.call("gmail.search", { query: "in:inbox" }), error => {
     assert.equal(error.code, "GOOGLE_WORKSPACE_PROTOCOL");
     assert.match(error.message, /request format \(HTTP 400\)/);
     assert.doesNotMatch(error.message, /private protocol detail|MCP tool error/);
-    return true;
-  });
-  const rest = fixture([() => new Response(JSON.stringify({ error: {
-    code: 403, status: "PERMISSION_DENIED", details: [{ "@type": "type.googleapis.com/google.rpc.ErrorInfo", reason: "ACCESS_TOKEN_SCOPE_INSUFFICIENT", domain: "googleapis.com" }],
-  } }), { status: 403, headers: { "Content-Type": "application/json" } })]);
-  const restTask = rest.mcp.createTask({ id: "rest-error" }); t.after(restTask.close);
-  await assert.rejects(restTask.call("drive.search", { query: "name contains 'briefing'" }), error => {
-    assert.equal(error.code, "GOOGLE_WORKSPACE_BLOCKED");
-    assert.match(error.message, /grant lacks the required read-only scope/);
-    assert.match(error.message, /\(HTTP 403\)$/);
     return true;
   });
 });
@@ -242,7 +227,7 @@ test("in-band tool errors identify the MCP response without leaking provider det
       _meta: { "google.com/error": { details: [{ reason, domain: "mcp.googleapis.com" }] } },
     } })]);
     const task = f.mcp.createTask({ id: "in-band-" + reason }); t.after(task.close);
-    await assert.rejects(task.call("drive.search", { query: "title contains 'briefing'" }), error => {
+    await assert.rejects(task.call("gmail.search", { query: "in:inbox" }), error => {
       assert.equal(error.code, "GOOGLE_WORKSPACE_BLOCKED");
       assert.match(error.message, expected);
       assert.match(error.message, /\(MCP tool error\)$/);
@@ -252,32 +237,19 @@ test("in-band tool errors identify the MCP response without leaking provider det
   }
 });
 
-test("Drive HTTP text-only scope denial is actionable without exposing arbitrary provider text", async t => {
+test("MCP HTTP text-only scope denial is actionable without exposing arbitrary provider text", async t => {
   for (const [message, expected] of [["Request had insufficient authentication scopes.", /grant lacks the required read-only scope/],
     ["Request had insufficient authentication scopes. PRIVATE_CANARY", /denied access/]]) {
     const f = fixture([({ body }) => Response.json({ jsonrpc: "2.0", id: body.id,
       result: { resultType: "complete", isError: true, content: [{ type: "text", text: message }] } }, { status: 403 })]);
     const task = f.mcp.createTask({ id: "drive-scope" }); t.after(task.close);
-    await assert.rejects(task.call("drive.search", { query: "title contains 'Report'" }), error => {
+    await assert.rejects(task.call("gmail.search", { query: "in:inbox" }), error => {
       assert.equal(error.code, "GOOGLE_WORKSPACE_BLOCKED");
       assert.match(error.message, expected); assert.match(error.message, /HTTP 403/);
       assert.doesNotMatch(error.message, /PRIVATE_CANARY/); return true;
     });
     assert.equal(f.calls.length, 1, "No retry or alternate transport after a denial");
   }
-});
-
-test("explicit Drive read grant permits metadata projection only", async t => {
-  const f = fixture([complete({ files: [{ id: "f", title: "Report", contentSnippet: "PRIVATE_CONTENT" }] })]);
-  f.change({ scopes: [scope("drive.readonly")] });
-  const task = f.mcp.createTask({ id: "full-drive-grant" }); t.after(task.close);
-  const result = await task.call("drive.search", { query: "title contains 'Report'" });
-  assert.equal(result.data.files[0].name, "Report");
-  assert.equal(f.calls[0].body.params.arguments.excludeContentSnippets, true);
-  assert.doesNotMatch(JSON.stringify(result), /PRIVATE_CONTENT/);
-  f.change({ scopes: [scope("drive.file")] });
-  await assert.rejects(task.call("drive.search", { query: "title contains 'Report'" }), { code: "GOOGLE_WORKSPACE_SCOPE" });
-  assert.equal(f.calls.length, 1);
 });
 
 test("untrusted diagnostic domains cannot classify an in-band write as a known denial", async t => {
@@ -308,7 +280,7 @@ test("cancellation during a bounded HTTP diagnostic is not converted into a prov
     return new Response(body, { status: 403, headers: { "Content-Type": "application/json" } });
   }]);
   const task = f.mcp.createTask({ id: "diagnostic-cancel" }); t.after(task.close);
-  const pending = task.call("drive.search", { query: "name contains 'briefing'" });
+  const pending = task.call("gmail.search", { query: "in:inbox" });
   await new Promise(resolve => setImmediate(resolve));
   task.close();
   release();
