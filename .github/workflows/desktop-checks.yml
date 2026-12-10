@@ -30,7 +30,7 @@ jobs:
       - name: Check workspace parity and generated capability inventory
         run: |
           node scripts/generate-capability-inventory.cjs --check
-          node --test tests/runtime-capabilities.test.cjs tests/capability-inventory.test.cjs tests/remote-workspace.test.cjs tests/messaging-gateways.test.cjs tests/messaging-replies.test.cjs tests/messaging-service.test.cjs
+          node --test tests/runtime-capabilities.test.cjs tests/capability-inventory.test.cjs tests/remote-workspace.test.cjs tests/messaging-gateways.test.cjs tests/messaging-gateways-ui.test.cjs tests/messaging-replies.test.cjs tests/messaging-service.test.cjs
       - name: Check proactive privacy, vendored Risk Fork provenance and package dependency closure
         run: node --test tests/proactive.test.cjs tests/package-license.test.cjs tests/component-manifest.test.cjs tests/risk-fork-vendored-admission.test.cjs tests/risk-fork-enforcement.test.cjs tests/risk-fork-enforcement-wiring.test.cjs
       - name: Check setup and wallet recovery behavior
