@@ -27,6 +27,8 @@ jobs:
         run: node --test tests/release-oauth.test.cjs tests/workspace-recovery.test.cjs tests/workspace-backups.test.cjs tests/reply-stream.test.cjs tests/chat-reliability.test.cjs tests/personal-agents.test.cjs tests/inference-stream.test.cjs tests/work-overview.test.cjs tests/work-overview-ui.test.cjs tests/smoke-workspace-storage.test.cjs tests/workspace-transactions.test.cjs tests/profile-local.test.cjs tests/profile-auto-learning.test.cjs tests/chat.test.cjs tests/chat-schedules.test.cjs tests/chat-managed-resources.test.cjs tests/scheduled-specialist-reliability.test.cjs tests/github-repo-watch.test.cjs tests/conversation-work-sources.test.cjs tests/trust-check.test.cjs tests/prime-turn-progress.test.cjs tests/scheduled-chat.test.cjs tests/mcp-connectors.test.cjs tests/mcp-approvals-ui.test.cjs tests/agent-browser.test.cjs tests/agent-commerce.test.cjs tests/spend-assurance.test.cjs tests/x402-pay.test.cjs tests/x402-budget.test.cjs tests/providers.test.cjs tests/subscription-runtimes.test.cjs tests/room-plans.test.cjs tests/room-agents.test.cjs
       - name: Check main process and UI syntax
         run: node scripts/check-source-syntax.cjs
+      - name: Check optional local model servers
+        run: node --test tests/desktop-runtimes.test.cjs tests/local-server-models.test.cjs tests/magnitude-integration.test.cjs tests/prime-agent.test.cjs tests/pi-runtime.test.cjs tests/model-lanes.test.cjs
       - name: Check workspace parity and generated capability inventory
         run: |
           node scripts/generate-capability-inventory.cjs --check

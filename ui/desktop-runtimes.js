@@ -41,18 +41,38 @@ export async function mountRuntimes(root, app, { embedded = false } = {}) {
     const local = section("Local model servers");
     local.append(el("p","muted",data.selectedServer.reason));
     const found = el("div","stack");
-    local.append(button("Test Ollama and LM Studio", async () => {
-      found.replaceChildren(el("p","muted","Testing local model servers…"));
+    local.append(el("p","muted","Magnitude uses its own GPU, RAM and SSD resource manager. Desktop only tests and selects its local OpenAI-compatible endpoint; it does not install, start or stop Magnitude."));
+    local.append(button("Find local model servers", async () => {
+      found.replaceChildren(el("p","muted","Finding local model servers…"));
       try {
         const results = await app.desktopRuntimes("discoverServers");
         found.replaceChildren();
         for (const x of results) {
           const row=el("div","stack");
           row.append(el("strong","",x.label),el("span","muted",x.reason));
-          if (x.runnable) row.append(button("Use " + x.model, async () => {
-            try { await app.desktopRuntimes("selectServer",{proof:x.proof,endpoint:x.endpoint,model:x.model}); await load(); }
-            catch(e) { status.textContent=e.message; }
-          }));
+          if (x.models?.length) {
+            const select = el("select"); select.setAttribute("aria-label", x.label + " model");
+            for (const model of x.models) select.append(new Option(model, model));
+            const result = el("span","muted runtime-test-result");
+            const use = el("div","runtime-test-actions");
+            const test = button("Test selected model", async () => {
+              test.disabled = true;
+              select.disabled = true;
+              use.replaceChildren();
+              result.textContent = "Testing the selected model… The first reply may take time while it loads.";
+              try {
+                const checked = await app.desktopRuntimes("testServer",{id:x.id,model:select.value});
+                result.textContent = checked.reason;
+                if (checked.runnable) use.append(button("Use " + checked.model, async () => {
+                  try { await app.desktopRuntimes("selectServer",{id:checked.id,proof:checked.proof,endpoint:checked.endpoint,model:checked.model}); await load(); }
+                  catch(e) { status.textContent=e.message; }
+                }));
+              } catch(e) { status.textContent=e.message; }
+              finally { test.disabled = false; select.disabled = false; }
+            });
+            select.onchange = () => { result.textContent = ""; use.replaceChildren(); };
+            row.append(select, test, result, use);
+          }
           found.append(row);
         }
       } catch(e) { found.textContent=e.message; }

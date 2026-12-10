@@ -1644,6 +1644,7 @@ async function start() {
   // default chat model and for each agent's own model.
   async function resolveModelChoice(input = {}) {
     const s = store.getState();
+    if (input.kind === "server") return require("./local-server-models.cjs").resolveServerModelChoice(s, input, s.agentRuntime || "prime");
     if (input.kind === "starter") return { provider: "starter", model: "" };
     if (input.kind === "library") {
       if (!s.modelLibrary?.models?.[input.id]) throw new Error("Download that model first.");
@@ -1713,7 +1714,7 @@ async function start() {
           remote:{available:s.settings.provider==="server",status:s.settings.provider==="server"?"unknown":"not_configured",reason:"This row describes model server inference. Remote workspace access uses its own connection."},
         },
       });
-      return { current: { provider: s.settings.provider, model: s.settings.model || "", runtime: s.settings.runtime || null, effort: s.settings.effort || null }, local, subscriptions: subs, subscriptionsChecking: snapshot?.checking || false, hosted, capabilities, workRouting: workRouting.snapshot() };
+      return { current: { provider: s.settings.provider, model: s.settings.model || "", endpoint: s.settings.provider === "server" ? s.settings.endpoint : undefined, runtime: s.settings.runtime || null, effort: s.settings.effort || null }, local, servers: require("./local-server-models.cjs").serverModelChoices(s), subscriptions: subs, subscriptionsChecking: snapshot?.checking || false, hosted, capabilities, workRouting: workRouting.snapshot() };
     }
     // Free marketplace sign-up from Settings: the new key is saved encrypted here and never sent to the page.
     if (action === "marketQuickstart") {

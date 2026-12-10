@@ -127,18 +127,20 @@ impl ModelStream for OneShotStream {
 }
 
 fn local_base(value: &str) -> Result<String> {
-    let u = url::Url::parse(value).context("endpoint")?;
+    let mut u = url::Url::parse(value).context("endpoint")?;
     if u.scheme() != "http"
         || !matches!(u.host_str(), Some("127.0.0.1" | "localhost"))
         || u.username() != ""
         || u.password().is_some()
         || u.query().is_some()
         || u.fragment().is_some()
-        || u.path() != "/v1"
+        || !matches!(u.path().trim_end_matches('/'), "/v1" | "/inference/v1")
     {
-        bail!("only http://127.0.0.1[:port]/v1 is allowed");
+        bail!("only http://127.0.0.1[:port]/v1 or /inference/v1 is allowed");
     }
-    Ok(value.trim_end_matches('/').to_string())
+    let path = u.path().trim_end_matches('/').to_string();
+    u.set_path(&path);
+    Ok(u.to_string())
 }
 
 fn to_openai(m: &Message) -> Value {
@@ -425,5 +427,33 @@ mod tests {
             converted["content"][1],
             json!({"type":"image_url","image_url":{"url":"data:image/png;base64,AQI="}})
         );
+    }
+
+    #[test]
+    fn local_base_accepts_magnitude_inference_path_and_strips_trailing_slash() {
+        assert_eq!(
+            local_base("http://127.0.0.1:10100/inference/v1/").unwrap(),
+            "http://127.0.0.1:10100/inference/v1"
+        );
+        assert_eq!(
+            local_base("http://localhost:10100/v1/").unwrap(),
+            "http://localhost:10100/v1"
+        );
+    }
+
+    #[test]
+    fn local_base_keeps_query_hash_credentials_and_non_loopback_rejected() {
+        for value in [
+            "http://127.0.0.1:10100/inference/v1?x=1",
+            "http://127.0.0.1:10100/inference/v1#x",
+            "http://user@127.0.0.1:10100/inference/v1",
+            "https://127.0.0.1:10100/inference/v1",
+            "http://0.0.0.0:10100/inference/v1",
+        ] {
+            assert!(
+                local_base(value).is_err(),
+                "accepted unsafe endpoint: {value}"
+            );
+        }
     }
 }

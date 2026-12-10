@@ -13,7 +13,7 @@ function normalizeEndpoint(value) {
     url = new URL(value);
   } catch {
     throw new Error(
-      "Enter a local server address such as http://127.0.0.1:1234/v1.",
+      "Enter a local server address such as http://127.0.0.1:1234/v1 or http://127.0.0.1:10100/inference/v1.",
     );
   }
   if (
@@ -23,13 +23,14 @@ function normalizeEndpoint(value) {
     url.password ||
     url.search ||
     url.hash ||
-    !["/", "/v1", "/v1/"].includes(url.pathname)
+    !["/", "/v1", "/v1/", "/inference/v1", "/inference/v1/"].includes(url.pathname)
   ) {
     throw new Error(
-      "The model server must use a loopback address and the /v1 API.",
+      "The model server must use a loopback address and the /v1 or /inference/v1 API.",
     );
   }
-  url.pathname = "/v1";
+  if (url.pathname === "/" || url.pathname === "") url.pathname = "/v1";
+  else url.pathname = url.pathname.replace(/\/+$/, "");
   return url.href;
 }
 
