@@ -15,6 +15,10 @@ export async function mountMessagingGateways(root, app, agents = []) {
       channel.disabled=owner.disabled=agent.disabled=Boolean(row.enabled);
       const modelNote=el("p","","muted");card.append(modelNote);
       const token=field("bot token");token.type="password";token.autocomplete="off";token.parentElement.hidden=Boolean(row.enabled);
+      const tokenHint = el("small", "Enter your bot token each time you enable replies, including after stopping. You can reuse the same valid token.", "muted");
+      tokenHint.id = platform + "-messaging-bot-token-hint";
+      token.setAttribute("aria-describedby", tokenHint.id);
+      token.parentElement.append(tokenHint);
       const confirm=el("input");confirm.type="checkbox";
       const consent=el("label","I confirm this owner, channel and model destination. Automatic replies are visible to channel readers.","muted");consent.prepend(confirm);consent.hidden=Boolean(row.enabled);card.append(consent);
       const enable=el("button","Enable replies","btn primary");enable.type="button";enable.hidden=Boolean(row.enabled);

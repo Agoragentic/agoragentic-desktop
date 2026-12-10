@@ -13,6 +13,57 @@ function fixture(messages, sendReply = async () => ({ id: "reply" })) {
 }
 const base = { id: "1", channelId: "C1", authorId: "U1", text: "/agora hello" };
 
+for (const platform of ["slack", "discord"]) test(platform + " incomplete re-enable reports the missing field without changing state or contacting the provider", async () => {
+  const state = { messagingGateways: { configs: { [platform]: { enabled: false, channelId: "C1", ownerId: "U1", agentId: "a", token: "enc:previous-token", revision: "stopped" } }, ledger: { prior: { id: "prior", state: "completed", providerMessageId: "saved-reply" } } } };
+  const before = structuredClone(state), effects = [];
+  const g = createMessagingGateways({
+    getState: () => state, updateState: fn => { effects.push("write"); return fn(state); },
+    encrypt: value => { effects.push("encrypt"); return "enc:" + value; },
+    decrypt: value => { effects.push("decrypt"); return value.slice(4); },
+    adapters: { [platform]: () => { effects.push("adapter"); return { history: async () => { effects.push("history"); return { messages: [] }; } }; } },
+    send: async () => { effects.push("reply"); return { text: "unexpected" }; },
+  });
+  const input = { platform, channelId: "C1", ownerId: "U1", agentId: "a", replyModel: { provider: "starter", model: "test-local" }, confirmOwnerChannel: true };
+  const missingToken = `Enter the ${platform === "slack" ? "Slack" : "Discord"} bot token before enabling replies.`;
+  for (const token of [undefined, "", " \t\r\n "]) {
+    await assert.rejects(g.rpc("enable", { ...input, token }), { message: missingToken });
+  }
+  await assert.rejects(g.rpc("enable", { ...input, token: "fresh-test-token", confirmOwnerChannel: false }), /Confirm the owner, channel and model destination/);
+  await assert.rejects(g.rpc("enable", { ...input, token: "fresh-test-token", channelId: "invalid channel" }), /Choose a valid channel, owner and agent/);
+  assert.deepEqual(effects, [], "Incomplete setup must not encrypt, write, read history or reply");
+  assert.deepEqual(state, before, "The stopped configuration and prior receipt must survive validation errors");
+  await g.close();
+});
+
+for (const platform of ["slack", "discord"]) test(platform + " re-enable uses the supplied token unchanged and a fresh baseline without replaying stopped-period messages", async () => {
+  const state = { messagingGateways: { configs: { [platform]: { enabled: false, channelId: "C1", ownerId: "U1", agentId: "a", token: "enc:old-token", revision: "stopped", checkpointMessageId: "2" } }, ledger: { prior: { id: "prior", state: "completed", providerMessageId: "saved-reply", receiptProjected: true } } } };
+  const originalReceipt = structuredClone(state.messagingGateways.ledger.prior);
+  const messages = [{ ...base, id: "4", text: "!agora arrived while stopped" }], encrypted = [], observedTokens = [], replies = [], sent = [];
+  let clock = 100000;
+  const g = createMessagingGateways({
+    getState: () => state, updateState: fn => fn(state), now: () => clock,
+    encrypt: value => { encrypted.push(value); return "enc:" + value; }, decrypt: value => value.slice(4),
+    adapters: { [platform]: token => { observedTokens.push(token); return { history: async () => ({ messages }), send: async input => { sent.push(input); return { id: "new-reply" }; } }; } },
+    send: async input => { replies.push(input); return { text: "new owner response" }; },
+  });
+  const token = " synthetic-token-with-surrounding-spaces ";
+  await g.rpc("enable", { platform, channelId: "C1", ownerId: "U1", agentId: "a", token, confirmOwnerChannel: true, replyModel: { provider: "starter", model: "test-local" } });
+  assert.deepEqual(encrypted, [token], "Blank checking must not silently modify a nonblank credential");
+  assert.equal(observedTokens[0], token);
+  assert.notEqual(state.messagingGateways.configs[platform].revision, "stopped");
+  assert.equal(state.messagingGateways.configs[platform].checkpointMessageId, "4");
+  await g.rpc("poll", { platform });
+  assert.equal(replies.length, 0);
+  messages.push({ ...base, id: "5", text: "!agora new owner request" }); clock += 61000;
+  await g.rpc("poll", { platform });
+  assert.deepEqual(replies.map(row => row.text), ["new owner request"]);
+  assert.equal(sent.length, 1);
+  assert.deepEqual(state.messagingGateways.ledger.prior, originalReceipt);
+  const snapshot = JSON.stringify(await g.rpc("snapshot"));
+  assert.ok(!snapshot.includes("synthetic-token") && !snapshot.includes("old-token") && !snapshot.includes("enc:"));
+  await g.close();
+});
+
 test("official adapter routes stay bounded and preserve reply target", async () => {
   const calls = [];
   const slack = createSlackAdapter({ token: "s".repeat(20), fetchImpl: async (url, init) => { calls.push({ url, init }); return Response.json({ ok: true, ts: "2" }); } });
