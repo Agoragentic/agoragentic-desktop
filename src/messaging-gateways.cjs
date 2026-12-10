@@ -2,12 +2,19 @@
 const { randomUUID } = require("node:crypto");
 const { createSlackAdapter, createDiscordAdapter, normalizeReply } = require("./messaging-adapters.cjs");
 const PREFIX = "/agora ";
+const COMMAND_PREFIXES = ["!agora ", PREFIX];
 const PLATFORMS = new Set(["slack", "discord"]);
 const MAX_PAGES = 20, LEDGER_LIMIT = 2048;
 const DEFAULT_AGENT_TIMEOUT_MS = 120000;
 const readState = (getState) => getState().messagingGateways || { configs: {}, ledger: {} };
 const compareMessageId = (a, b) => { const x = String(a || ""), y = String(b || ""); if (/^\d+$/.test(x) && /^\d+$/.test(y)) { try { return BigInt(x) < BigInt(y) ? -1 : BigInt(x) > BigInt(y) ? 1 : 0; } catch {} } return x.localeCompare(y); };
 const safeId = (v, n = 160) => typeof v === "string" && /^[A-Za-z0-9._:-]{1,160}$/.test(v) ? v : null;
+function commandText(message, gateway) {
+  if (message.channelId !== gateway.channelId || message.authorId !== gateway.ownerId || message.automated) return null;
+  const prefix = COMMAND_PREFIXES.find(prefix => message.text.startsWith(prefix));
+  return prefix ? message.text.slice(prefix.length).trim() : null;
+}
+
 function createMessagingGateways({ getState, updateState, encrypt, decrypt, send, adapters = {}, now = () => Date.now(), agentTimeoutMs = DEFAULT_AGENT_TIMEOUT_MS, onLedgerChange = null } = {}) {
   if (typeof getState !== "function" || typeof updateState !== "function" || typeof encrypt !== "function" || typeof decrypt !== "function" || typeof send !== "function") throw new TypeError("gateway dependencies are required");
   const active = new Map(), enabling = new Map(), enableIntent = new Map(); let closed = false;
@@ -68,7 +75,7 @@ function createMessagingGateways({ getState, updateState, encrypt, decrypt, send
         controller.signal.throwIfAborted();if(config(platform)?.revision!==epoch)throw Error("Gateway configuration changed.");
         // Stage only eligible command content. Other messages need an identity
         // for checkpoint ordering, not their author, text or thread metadata.
-        const staged=result.messages.map(m=>m.channelId===c.channelId && m.authorId===c.ownerId && !m.automated && m.text.startsWith(PREFIX)?m:{id:m.id,channelId:c.channelId,authorId:"",automated:true,text:""});
+        const staged=result.messages.map(m=>commandText(m, c) !== null?m:{id:m.id,channelId:c.channelId,authorId:"",automated:true,text:""});
         const combined=[...pending.messages,...staged];
         if(combined.length>MAX_PAGES*100)throw Error("Messaging history exceeded the bounded page limit; no messages were skipped.");
         if(result.nextCursor){write(s=>{const row=s.configs[platform];if(row?.revision===epoch)row.pendingHistory={messages:combined,cursor:result.nextCursor,pages:pending.pages+1};});return {status:"collecting",count:combined.length};}
@@ -81,7 +88,8 @@ function createMessagingGateways({ getState, updateState, encrypt, decrypt, send
       const after = messages.filter(m => !fresh.checkpointMessageId || compareMessageId(m.id, fresh.checkpointMessageId) > 0);
       for (const message of after) {
         if (controller.signal.aborted || config(platform)?.revision !== epoch) return { status: "unknown", reason: "Gateway changed during processing." };
-        if (message.channelId !== fresh.channelId || message.automated || message.authorId !== fresh.ownerId || !message.text.startsWith(PREFIX)) { write(s => { const row = s.configs[platform]; if (row?.revision === epoch) row.checkpointMessageId = message.id; trimLedger(s); }); continue; }
+        const body = commandText(message, fresh);
+        if (body === null) { write(s => { const row = s.configs[platform]; if (row?.revision === epoch) row.checkpointMessageId = message.id; trimLedger(s); }); continue; }
         const id = `${platform}:${fresh.channelId}:${message.id}`;
         const prior = readState(getState).ledger?.[id];
         if (prior?.state === "completed" || prior?.state === "skipped") { write(s => { const row = s.configs[platform]; if (row?.revision === epoch) row.checkpointMessageId = message.id; trimLedger(s); }); continue; }
@@ -92,7 +100,7 @@ function createMessagingGateways({ getState, updateState, encrypt, decrypt, send
         let result;
         let timeout;
         try {
-          const work = send({ agentId: fresh.agentId, replyModel: fresh.replyModel, text: message.text.slice(PREFIX.length).trim(), source: { platform, channelId: fresh.channelId, ownerId: fresh.ownerId, messageId: message.id, revision: epoch }, runId, signal: controller.signal });
+          const work = send({ agentId: fresh.agentId, replyModel: fresh.replyModel, text: body, source: { platform, channelId: fresh.channelId, ownerId: fresh.ownerId, messageId: message.id, revision: epoch }, runId, signal: controller.signal });
           result = await Promise.race([work, new Promise((_, reject) => { timeout = setTimeout(() => { controller.abort(); reject(Error("Agent gateway reply timed out.")); }, agentTimeoutMs); })]);
         }
         catch { write(s => { s.ledger[id].state = "unknown"; const row = s.configs[platform]; if (row?.revision === epoch) row.paused = true; }); return { status: "unknown", runId }; }

@@ -2,7 +2,7 @@ const el = (tag, text = "", cls = "") => { const n=document.createElement(tag);n
 export async function mountMessagingGateways(root, app, agents = []) {
   const panel=el("details","","panel stack"), body=el("div","","stack"), status=el("p","","status");
   status.setAttribute("role","status");
-  panel.append(el("summary","Messaging replies"),el("p","Reply to new /agora messages from one owner in one Slack or Discord channel. Replies use a separate channel conversation and have no private memory, Desktop tools or approval authority.","muted"),status,body);root.append(panel);
+  panel.append(el("summary","Messaging replies"),el("p","To ask for a reply, send a message like !agora Summarize this in the configured Slack or Discord channel. Only the configured owner can request replies. Replies use a separate channel conversation without private memory, Desktop tools or approval authority.","muted"),status,body);root.append(panel);
   async function render() {
     const snap=await app.messagingGateways("snapshot");if(!panel.isConnected)return;body.replaceChildren();
     for(const platform of ["slack","discord"]) {
