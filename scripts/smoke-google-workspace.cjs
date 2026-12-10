@@ -41,16 +41,16 @@ function fixtureFiles() {
     "import { mountGoogleWorkspace } from " + JSON.stringify(moduleUrl) + ";",
     "const host = document.querySelector('main');",
     "const calls = [], sessions = new Set();",
-    "let nextSession = 0, approvalAsked = false, deferredResult = null, closedHandler = null, driveReadAccess = false;",
+    "let nextSession = 0, approvalAsked = false, deferredResult = null, closedHandler = null;",
     "const app = {",
-    "  async accounts(action, input) { calls.push({action: 'accounts:' + action,input}); driveReadAccess = input.driveReadAccess === true; return {status:'pending'}; },",
+    "  async accounts(action, input) { calls.push({action: 'accounts:' + action,input}); throw Error('Unexpected account action from the viewer.'); },",
     "  onGoogleWorkspaceClosed(handler) { closedHandler = handler; return () => { closedHandler = null; }; },",
     "  async googleWorkspace(action, input = {}) {",
     "    calls.push({ action, input });",
     "    if (action === 'start') {",
     "      const id = 'viewer-' + ++nextSession;",
     "      sessions.add(id);",
-    "      return { id, driveReadAccess, expiresAt: new Date(Date.now() + (nextSession === 3 ? 1200 : 300_000)).toISOString() };",
+    "      return { id, expiresAt: new Date(Date.now() + (nextSession === 3 ? 1200 : 300_000)).toISOString() };",
     "    }",
     "    if (action === 'close') { sessions.delete(input.id); return true; }",
     "    if (!sessions.has(input.id)) throw Error('Unknown synthetic viewer session.');",
@@ -59,6 +59,10 @@ function fixtureFiles() {
     "    if (action !== 'call') throw Error('Unexpected synthetic controller action.');",
     "    if (input.operation === 'gmail.thread' && input.input.threadId === 'fixture-thread')",
     "      return { kind: 'complete', data: { messages: [{ subject: 'Approved fixture thread', body: 'SYNTHETIC EPHEMERAL BODY' }] } };",
+    "    if (input.operation === 'drive.search' && input.input.query === 'Fixture') {",
+    "      if (input.input.page === 'fixture-page') return {kind:'complete',data:{files:[{name:'Fixture Drive title',url:'https://drive.google.com/open?id=fixture'}]}};",
+    "      return {kind:'complete',data:{files:[],incompleteSearch:true,nextPage:'fixture-page'}};",
+    "    }",
     "    if (input.operation !== 'gmail.search') throw Error('Unexpected synthetic operation.');",
     "    if (input.input.query === 'wait for reply') return new Promise(resolve => { deferredResult = resolve; });",
     "    if (!approvalAsked) {",
@@ -155,19 +159,18 @@ async function smokeViewer(page) {
   receipt.checks.push("viewer-expiry-closes-session");
 
   await start();
-  const enable = page.getByRole("button", { name: "Enable Drive search in Google", exact: true });
-  assert.equal(await enable.isDisabled(), true);
-  await page.getByText(/see and download your Drive files/).waitFor();
-  assert.equal(await page.evaluate(() => window.fixture.calls.some(call => call.action === "accounts:connect")), false);
-  await page.getByRole("checkbox", { name: "I understand the broader Drive read permission", exact: true }).check();
-  await clickButton(page, "Enable Drive search in Google");
-  await page.getByText(/Finish the optional Drive consent/).waitFor();
-  const optIn = await page.evaluate(() => window.fixture.calls.filter(call => call.action === "accounts:connect"));
-  assert.deepEqual(optIn, [{ action: "accounts:connect", input: { provider: "google", driveReadAccess: true } }]);
-  assert.equal(await page.evaluate(() => window.fixture.calls.some(call => call.action === "close" && call.input.id === "viewer-4")), true);
-  await start();
-  assert.equal(await enable.count(), 0);
-  receipt.checks.push("drive-broader-scope-requires-explicit-checkbox-and-connect-with-view-close");
+  await page.getByText(/matches the start of file titles in My Drive/).waitFor();
+  await page.getByRole("searchbox", { name: "Search Drive query", exact: true }).fill("Fixture");
+  await clickButton(page, "Search Drive");
+  await page.getByText(/incomplete Drive search/).waitFor();
+  await clickButton(page, "Load next page");
+  await page.getByRole("heading", { name: "Fixture Drive title" }).waitFor();
+  await page.getByText("Link: https://drive.google.com/open?id=fixture", { exact: true }).waitFor();
+  assert.equal(await page.getByRole("button", { name: "Enable Drive search in Google", exact: true }).count(), 0);
+  const driveCalls = await page.evaluate(() => window.fixture.calls.filter(call => call.input?.operation === "drive.search"));
+  assert.deepEqual(driveCalls.map(call => call.input.input), [{ query: "Fixture" }, { query: "Fixture", page: "fixture-page" }]);
+  assert.equal(await page.evaluate(() => window.fixture.calls.some(call => call.action.startsWith("accounts:"))), false);
+  receipt.checks.push("drive-title-prefix-incomplete-page-and-link-without-scope-expansion");
 }
 
 (async () => {

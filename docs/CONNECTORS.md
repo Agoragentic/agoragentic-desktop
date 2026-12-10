@@ -4,7 +4,7 @@ Desktop works without connecting an account. Local chat, agents and files do not
 
 | App | Connection | Current access |
 |---|---|---|
-| Google Workspace pilot | Desktop OAuth with PKCE and a loopback callback | Temporary viewer; bounded Gmail/Calendar reads passed on packaged Windows; Drive search has a separate read-access opt-in |
+| Google Workspace pilot | Desktop OAuth with PKCE and a loopback callback | Temporary viewer; bounded Gmail/Calendar reads passed on packaged Windows; Drive title-prefix search uses metadata-only access |
 | GitHub | Signed-in GitHub CLI or device sign-in | Selected repositories; separately reviewed actions |
 | Notion | Hosted sign-in or an integration token | Reads; appends need insert permission and action approval |
 | Outlook, Slack, Linear and other catalog apps | Composio | Depends on the connector and its grant; a user-provided Composio key is configured under Advanced |
@@ -17,7 +17,7 @@ After successful sign-in, Gmail and Google Calendar in Prime's setup card show *
 
 Select **Start read-only Workspace view**, then explicitly search the chosen service. The viewer bounds each result page, keeps pagination inside its five-minute task, and clears results on close, expiry or navigation. Results are not passed to an agent/model, imported into the workspace, or used for background learning. Provider-requested confirmation is presented in the viewer, bound to that task, and usable once.
 
-Drive searches use file titles. If Google rejects the metadata-only grant, the viewer offers **Enable Drive search in Google** with a separate acknowledgement. This requests `drive.readonly`, which permits seeing and downloading Drive files; Google must grant that additional permission. Normal sign-in never requests it automatically. The viewer continues to request metadata without content snippets and does not download files. Cancelling leaves the previous narrower grant intact. A successful grant is distinct from a successful search; native CI uses synthetic providers, and real-account search qualification is recorded separately.
+Drive uses the Google Drive API to match the start of file titles in My Drive and files shared with you outside shared drives. The viewer excludes trashed files and requests titles, file IDs, types, modification times and available browser links. The standard metadata-only Google grant supports this search. The viewer displays incomplete pages as reported by Google and lets you load another page when available. The viewer does not request content snippets or download files. The historical Drive tests above covered the earlier search route. Packaged real-account qualification of this route remains separate.
 
 During this pilot, Google sending, imports, monitoring, schedules and profile learning are unavailable. New learning and profile context exclude historical Google source records too. No migration erases saved source records; ordinary profile refresh can replace derived profile entries using the remaining eligible sources. These controls are specific to the Google pilot, not a blanket guarantee about every connector or historical workspace data.
 
@@ -25,8 +25,8 @@ Disconnect removes the local grant and attempts revocation at Google. If revocat
 
 ### Publisher configuration
 
-1. Configure a Google project and consent screen; enable the Gmail, Drive and Calendar APIs and their Workspace MCP services. Accept the applicable terms through the project owner.
-2. Create an OAuth client of type **Desktop app**, marked for AI-agent use. Normal sign-in requests Gmail read-only (`gmail.readonly`), Drive file metadata (`drive.metadata.readonly`) and Calendar read-only (`calendar.readonly`). Configure `drive.readonly` if offering the separate Drive opt-in. No send scope is requested.
+1. Configure a Google project and consent screen; enable the Gmail, Drive and Calendar APIs and the Gmail and Calendar Workspace MCP services. Accept the applicable terms through the project owner.
+2. Create an OAuth client of type **Desktop app**, marked for AI-agent use. Normal sign-in requests Gmail read-only (`gmail.readonly`), Drive file metadata (`drive.metadata.readonly`) and Calendar read-only (`calendar.readonly`). No send scope is requested.
 3. Supply `AGORAGENTIC_GOOGLE_CLIENT_ID` and `AGORAGENTIC_GOOGLE_DESKTOP_CLIENT_SECRET` for an isolated publisher test. The installed-app client is public by design, but access/refresh tokens and test credentials must never enter Git or release evidence. Packaged defaults, if supplied, use `agoragentic.oauth.googleClientId` and `googleClientSecret` in the package manifest.
 4. In Testing, list the approved test accounts. Public rollout requires Google's applicable verification and accurate privacy disclosures; configuring a client alone is not public approval.
 5. Qualify the actual packaged Windows and Mac sign-in, bounded reads, denial, cancellation, expiry and disconnect. Synthetic tests and API discovery alone do not prove authenticated provider access.

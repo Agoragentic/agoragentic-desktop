@@ -5,6 +5,8 @@ const test = require("node:test");
 const { createConnections, GOOGLE_PILOT_MESSAGE } = require("../src/connections.cjs");
 const { createSelectedSourceAdapters } = require("../src/selected-source-adapters.cjs");
 const { createManagedAccounts } = require("../src/managed-accounts.cjs");
+const { createGoogleWorkspaceMcp } = require("../src/google-workspace-mcp.cjs");
+const { createGoogleWorkspaceViewer } = require("../src/google-workspace-viewer.cjs");
 
 function stateMemory(initial) {
   let state = structuredClone(initial);
@@ -23,7 +25,7 @@ function blocked(promise) {
   return assert.rejects(promise, { message: GOOGLE_PILOT_MESSAGE });
 }
 
-test("Connections rejects Google REST before reading manual/native credentials or writing records", async () => {
+test("interactive Drive metadata does not open the legacy Connections route or persist results", async t => {
   const old = { id: "historic", provenance: { type: "google-account" }, data: { preserved: true } };
   const store = stateMemory({ accounts: { google: { token: "encrypted" } },
     connectorKeys: { google: "encrypted-manual" }, connections: { records: [old] } });
@@ -45,6 +47,28 @@ test("Connections rejects Google REST before reading manual/native credentials o
   assert.deepEqual(credentialRequests, []);
   assert.deepEqual(fetches, []);
   assert.deepEqual(store.getState().connections.records, [old]);
+
+  const beforeViewer = store.getState(), viewerCalls = [];
+  const grant = { accountKey: "synthetic", generation: 1, signal: new AbortController().signal,
+    accessToken: "synthetic-viewer-token", scopes: ["https://www.googleapis.com/auth/drive.metadata.readonly"] };
+  const acquireGrant = async () => grant;
+  const transport = createGoogleWorkspaceMcp({ clientVersion: "0.19.16", acquireGrant, isGrantCurrent: () => true,
+    fetchImpl: async (url, request) => {
+      viewerCalls.push([new URL(url).pathname, request.method]);
+      return Response.json({ files: [{ id: "fixture", name: "TEMPORARY DRIVE RESULT" }] });
+    },
+  });
+  const viewer = createGoogleWorkspaceViewer({ transport, acquireGrant });
+  t.after(() => viewer.close());
+  const view = await viewer.rpc("start");
+  const result = await viewer.rpc("call", { id: view.id, operation: "drive.search", input: { query: "TEMPORARY" } });
+  assert.equal(result.data.files[0].name, "TEMPORARY DRIVE RESULT");
+  viewer.close();
+  assert.deepEqual(viewerCalls, [["/drive/v3/files", "GET"]]);
+  await blocked(connections("readGoogleDrive", { limit: 2 }));
+  assert.deepEqual(store.getState(), beforeViewer);
+  assert.deepEqual(credentialRequests, []);
+  assert.deepEqual(fetches, []);
 
   assert.equal((await connections("readGithub", {})).data.repositories[0].name, "demo/project");
   assert.deepEqual(credentialRequests, ["github"]);

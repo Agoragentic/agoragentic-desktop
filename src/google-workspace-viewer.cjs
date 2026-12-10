@@ -31,8 +31,7 @@ function createGoogleWorkspaceViewer({ transport, acquireGrant, onClosed = () =>
         active = { id, task, grant, close };
         grant.signal.addEventListener("abort", close, { once: true });
         task.signal.addEventListener("abort", () => { if (active?.id === id) close(); }, { once: true });
-        return { id, expiresAt: new Date(now() + 5 * 60_000).toISOString(),
-          driveReadAccess: Array.isArray(grant.scopes) && grant.scopes.includes("https://www.googleapis.com/auth/drive.readonly") };
+        return { id, expiresAt: new Date(now() + 5 * 60_000).toISOString() };
       } finally { starting = false; }
     }
     if (action === "close") {
@@ -43,15 +42,7 @@ function createGoogleWorkspaceViewer({ transport, acquireGrant, onClosed = () =>
     let result;
     if (action === "call") {
       if (!READS.has(input.operation)) throw Error("This Google view supports read-only requests.");
-      let args = input.input || {};
-      if (input.operation === "drive.search") {
-        if (typeof args.query !== "string" || !args.query.trim() || args.query.length > 500 || /[\x00-\x1f\x7f]/.test(args.query))
-          throw Error("Enter a Drive file title of up to 500 characters.");
-        // This viewer accepts a title, not provider query syntax. Quote it as a
-        // literal so a title cannot add fullText or other search clauses.
-        args = { ...args, query: "title contains '" + args.query.trim().replace(/\\/g, "\\\\").replace(/'/g, "\\'") + "'" };
-      }
-      result = await view.task.call(input.operation, args);
+      result = await view.task.call(input.operation, input.input || {});
     } else if (action === "decide") {
       result = await view.task.decide(input.approvalId, input.choice);
     } else throw Error("Unknown Google view action.");

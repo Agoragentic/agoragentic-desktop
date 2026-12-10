@@ -104,7 +104,7 @@ function capabilityCatalog() {
   for (const [id, label, detail, scope] of [
     ["gmail", "Gmail", "Search threads and open a conversation in the temporary Workspace viewer.", "0.19.14 Windows packaged pilot returned bounded Gmail results."],
     ["calendar", "Google Calendar", "List events in a bounded time interval in the temporary Workspace viewer.", "0.19.14 Windows packaged pilot returned an empty bounded Calendar result."],
-    ["drive", "Google Drive", "Search file titles without content snippets. Google can require separate broader Drive read consent.", "0.19.14 Windows source pilot returned matching file titles after additional consent. Final packaged and Mac real-account reads were not qualified."],
+    ["drive", "Google Drive", "Search by file title prefix in My Drive and files shared with you outside shared drives using the metadata-only grant.", "0.19.14 Windows source pilot returned matching file titles after additional consent. Final packaged and Mac real-account reads were not qualified."],
   ]) {
     add("connector", "viewer-" + id, label + " · read-only viewer", "pilot", "requires-setup", "read",
       "Google Desktop OAuth; approved test user or own client; provider approval when requested", source(["account-oauth", "google-workspace-mcp", "google-workspace-viewer"]),
