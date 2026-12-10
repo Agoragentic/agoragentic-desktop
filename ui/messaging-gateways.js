@@ -96,7 +96,6 @@ export async function mountMessagingGateways(root, app, agents = []) {
     const confirm=el("input");confirm.type="checkbox";confirm.setAttribute("aria-label",label+" destination confirmation");
     const consent=el("label","I confirm this owner, channel and model destination. Automatic replies are visible to channel readers.","muted");consent.prepend(confirm);node.append(consent);
     const enable=el("button","Enable replies","btn primary"),stop=el("button","Stop replies","btn");enable.type=stop.type="button";
-    enable.setAttribute("aria-label","Enable "+label+" replies");stop.setAttribute("aria-label","Stop "+label+" replies");
     const note=el("p","","muted"),lastError=el("p","","status"),history=el("p","Collecting channel history before replying. This continues on the next check.","muted");
     const unresolvedHost=el("div","","stack"),receipts=el("p","","muted");
     node.append(enable,stop,note,lastError,history,unresolvedHost,receipts);body.append(node);

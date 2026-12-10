@@ -33,6 +33,7 @@ function dom() {
 }
 const all=node=>[node,...node.children.flatMap(all)];
 const byLabel=(root,label)=>{const result=all(root).find(node=>node.getAttribute("aria-label")===label);assert.ok(result,`Missing ${label}`);return result;};
+const button=(root,platform,text)=>{const card=all(root).find(node=>node.tagName==="article"&&all(node).some(child=>child.getAttribute("aria-label")===platform+" channel ID"));const result=card&&all(card).find(node=>node.tagName==="button"&&node.textContent===text);assert.ok(result,`Missing ${platform} button ${text}`);return result;};
 const named=(root,text)=>all(root).filter(node=>node.tagName==="button"&&node.textContent===text);
 const model=id=>({provider:"starter",model:id,label:id,destination:"this computer"});
 function snapshot(){return {gateways:{slack:{enabled:false,channelId:"C-saved",ownerId:"U-saved",agentId:"alpha"},discord:{enabled:false,channelId:"D-saved",ownerId:"O-saved",agentId:"alpha"}},agentModels:{alpha:{model:model("Alpha")},beta:{model:model("Beta")}},receipts:[]};}
@@ -62,8 +63,8 @@ test("initial enabled destinations and disabled form controls reflect the actual
   const f=await setup(t,{state});
   assert.equal(byLabel(f.root,"Slack channel ID").value,"C-live");assert.equal(byLabel(f.root,"Slack owner ID").value,"U-live");
   assert.equal(byLabel(f.root,"Slack agent").value,"beta");assert.equal(byLabel(f.root,"Slack agent").disabled,true);
-  assert.equal(byLabel(f.root,"Slack bot token").parentElement.hidden,true);assert.equal(byLabel(f.root,"Enable Slack replies").hidden,true);
-  assert.equal(byLabel(f.root,"Stop Slack replies").disabled,false);assert.equal(byLabel(f.root,"Stop Discord replies").disabled,true);
+  assert.equal(byLabel(f.root,"Slack bot token").parentElement.hidden,true);assert.equal(button(f.root,"Slack","Enable replies").hidden,true);
+  assert.equal(button(f.root,"Slack","Stop replies").disabled,false);assert.equal(button(f.root,"Discord","Stop replies").disabled,true);
   assert.match(f.root.textContent,/Pinned model: Pinned/);
   const agent=byLabel(f.root,"Discord agent");agent.value="beta";agent.onchange();assert.match(f.root.textContent,/Reply model: Beta/);
 });
@@ -90,24 +91,24 @@ test("background completion preserves every draft, live typing, focus, caret and
 test("an enable supersedes an older background read, clears the token, and stop never restores it",async t=>{
   const enableDone=deferred(),stale=deferred();
   const f=await setup(t,{async action(operation,input,state){if(operation==="enable"){await enableDone.promise;state.gateways.slack={...input,enabled:true};}else if(operation==="stop")state.gateways.slack.enabled=false;else throw Error("Unexpected action");}});
-  const token=byLabel(f.root,"Slack bot token"),confirm=byLabel(f.root,"Slack destination confirmation"),enable=byLabel(f.root,"Enable Slack replies");
+  const token=byLabel(f.root,"Slack bot token"),confirm=byLabel(f.root,"Slack destination confirmation"),enable=button(f.root,"Slack","Enable replies");
   token.value="synthetic-once";confirm.checked=true;
   f.reads.push(()=>stale.promise);f.emit();await tick();
-  const saving=enable.onclick();assert.equal(enable.disabled,true);assert.equal(token.disabled,true);assert.equal(byLabel(f.root,"Enable Discord replies").disabled,true);
+  const saving=enable.onclick();assert.equal(enable.disabled,true);assert.equal(token.disabled,true);assert.equal(button(f.root,"Discord","Enable replies").disabled,true);
   await enable.onclick();assert.equal(f.calls.filter(call=>call.operation==="enable").length,1);
   enableDone.resolve();await tick();const old=snapshot();old.receipts=[{id:"old",platform:"slack",state:"completed",messageId:"STALE_RESULT"}];stale.resolve(old);await saving;
   assert.doesNotMatch(f.root.textContent,/STALE_RESULT/);assert.ok(f.document.writes.every(value=>!value.includes("STALE_RESULT")),"the stale snapshot is never briefly published");assert.equal(token.value,"");assert.equal(confirm.checked,false);assert.equal(enable.hidden,true);
-  assert.equal(byLabel(f.root,"Stop Slack replies").disabled,false);
-  await byLabel(f.root,"Stop Slack replies").onclick();assert.equal(token.value,"");assert.equal(confirm.checked,false);assert.equal(enable.hidden,false);assert.equal(byLabel(f.root,"Stop Slack replies").disabled,true);
+  assert.equal(button(f.root,"Slack","Stop replies").disabled,false);
+  await button(f.root,"Slack","Stop replies").onclick();assert.equal(token.value,"");assert.equal(confirm.checked,false);assert.equal(enable.hidden,false);assert.equal(button(f.root,"Slack","Stop replies").disabled,true);
 });
 
 test("a failed enable keeps its draft and confirmation available for a deliberate retry",async t=>{
   const f=await setup(t,{action(){throw Error("Synthetic enable failed");}});
   const channel=byLabel(f.root,"Discord channel ID"),token=byLabel(f.root,"Discord bot token"),confirm=byLabel(f.root,"Discord destination confirmation"),agent=byLabel(f.root,"Discord agent");
   channel.value="retry-channel";token.value="synthetic-retry";confirm.checked=true;agent.value="beta";agent.onchange();
-  await byLabel(f.root,"Enable Discord replies").onclick();
+  await button(f.root,"Discord","Enable replies").onclick();
   assert.equal(channel.value,"retry-channel");assert.equal(token.value,"synthetic-retry");assert.equal(confirm.checked,true);assert.equal(agent.value,"beta");
-  assert.match(f.root.textContent,/Synthetic enable failed/);assert.equal(byLabel(f.root,"Enable Discord replies").disabled,false);
+  assert.match(f.root.textContent,/Synthetic enable failed/);assert.equal(button(f.root,"Discord","Enable replies").disabled,false);
 });
 
 test("unresolved acknowledgment and pending history remain usable and do not duplicate",async t=>{
@@ -134,8 +135,8 @@ test("failed initial snapshots release their listener",async t=>{
 });
 
 test("a failed action refresh keeps actions disabled until a fresh snapshot is available",async t=>{
-  const f=await setup(t),enable=byLabel(f.root,"Enable Slack replies");byLabel(f.root,"Slack bot token").value="synthetic-once";
+  const f=await setup(t),enable=button(f.root,"Slack","Enable replies");byLabel(f.root,"Slack bot token").value="synthetic-once";
   f.reads.push(()=>Promise.reject(Error("Synthetic refresh failure")));await enable.onclick();
-  assert.equal(enable.disabled,true);assert.equal(byLabel(f.root,"Enable Discord replies").disabled,true);assert.match(f.root.textContent,/Synthetic refresh failure/);
-  await f.mounted.refresh();assert.equal(enable.hidden,true);assert.equal(byLabel(f.root,"Stop Slack replies").disabled,false);assert.equal(f.calls.filter(call=>call.operation==="enable").length,1);
+  assert.equal(enable.disabled,true);assert.equal(button(f.root,"Discord","Enable replies").disabled,true);assert.match(f.root.textContent,/Synthetic refresh failure/);
+  await f.mounted.refresh();assert.equal(enable.hidden,true);assert.equal(button(f.root,"Slack","Stop replies").disabled,false);assert.equal(f.calls.filter(call=>call.operation==="enable").length,1);
 });
