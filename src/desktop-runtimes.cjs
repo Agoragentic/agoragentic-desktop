@@ -4,6 +4,7 @@ const path = require("node:path");
 const { DatabaseSync } = require("node:sqlite");
 const { randomUUID } = require("node:crypto");
 const { exe, engineLayout } = require("./platform.cjs");
+const { normalizeRuntimeEndpoint } = require("./chat.cjs");
 // Optional command discovery only reads directory entries and package manifests.
 function inspectCommand(command, platform = process.platform) {
   const windows = platform === "win32";
@@ -22,13 +23,12 @@ const EXTERNAL = [
   ["claude", "Claude Code", "claude", ["--version"]],
   ["pi", "Pi", "pi", ["--version"]],
   ["prime", "Prime Agent CLI", "prime-agent", ["--version"]],
+  ["magnitude", "Magnitude local inference", "magnitude", ["--version"]],
 ];
 
 function localEndpoint(value) {
-  try {
-    const u = new URL(String(value || ""));
-    return u.protocol === "http:" && (u.hostname === "127.0.0.1" || u.hostname === "localhost") ? u : null;
-  } catch { return null; }
+  try { return new URL(normalizeRuntimeEndpoint(value, "prime")); }
+  catch { return null; }
 }
 async function version(command, args, probe) {
   try {
@@ -40,14 +40,23 @@ async function version(command, args, probe) {
     return { detected: false, runnable: false, status: code };
   }
 }
-function createDesktopRuntimes({ resources, nativeResources, appVersion, getState, setRuntime, probe, selectServer, fetchImpl, loopbackEndpoints, platform = process.platform, arch = process.arch } = {}) {
+function createDesktopRuntimes({ resources, nativeResources, appVersion, getState, setRuntime, probe, selectServer, fetchImpl, loopbackEndpoints, now = () => Date.now(), platform = process.platform, arch = process.arch } = {}) {
   const root = path.resolve(resources || ".");
   const runProbe = probe || inspectCommand;
   const request = fetchImpl || fetch;
   const endpoints = loopbackEndpoints || [
     { id: "ollama", label: "Ollama", endpoint: "http://127.0.0.1:11434/v1" },
     { id: "lm-studio", label: "LM Studio", endpoint: "http://127.0.0.1:1234/v1" },
+    { id: "magnitude", label: "Magnitude", endpoint: "http://127.0.0.1:10100/inference/v1" },
   ];
+  const candidates = new Map(endpoints.map((candidate) => {
+    const endpoint = localEndpoint(candidate.endpoint);
+    if (!endpoint) throw new Error("A local model server candidate must use a loopback HTTP endpoint.");
+    return [String(candidate.id), { ...candidate, endpoint: endpoint.href.replace(/\/$/, "") }];
+  }));
+  const advertisedModels = (body) => Array.isArray(body?.data)
+    ? body.data.map((x) => typeof x?.id === "string" ? x.id.trim() : "").filter((id) => id && id.length <= 512)
+    : [];
   const proofs = new Map();
   async function bundled() {
     const db = new DatabaseSync(":memory:");
@@ -79,29 +88,40 @@ function createDesktopRuntimes({ resources, nativeResources, appVersion, getStat
       const response = await request(endpoint.href.replace(/\/$/, "") + "/models", { redirect: "error", signal: AbortSignal.timeout(2500) });
       if (!response.ok) return { configured: true, runnable: false, endpoint: endpoint.origin, model: settings.model, reason: "Model server returned HTTP " + response.status + "." };
       const body = await response.json();
-      const models = Array.isArray(body.data) ? body.data.map((x) => x.id).filter(Boolean) : [];
+      const models = advertisedModels(body);
       return { configured: true, runnable: models.includes(settings.model), endpoint: endpoint.origin, model: settings.model, models, reason: models.includes(settings.model) ? "Selected model is available." : "Selected model was not advertised." };
     } catch {
       return { configured: true, runnable: false, endpoint: endpoint.origin, model: settings.model, reason: "Loopback model server did not respond." };
     }
   }
-  async function probeServer(candidate) {
+  async function discoverServer(candidate) {
     const base = candidate.endpoint.endsWith("/") ? candidate.endpoint.slice(0, -1) : candidate.endpoint;
     try {
       const modelsResponse = await request(base + "/models", { redirect: "error", signal: AbortSignal.timeout(2500) });
-      if (!modelsResponse.ok) return { ...candidate, detected: true, runnable: false, reason: "Model server returned HTTP " + modelsResponse.status + "." };
+      if (!modelsResponse.ok) return { ...candidate, detected: true, runnable: false, models: [], reason: "Model server returned HTTP " + modelsResponse.status + "." };
       const modelBody = await modelsResponse.json();
-      const models = Array.isArray(modelBody.data) ? modelBody.data.map((x) => String(x.id || "")).filter(Boolean) : [];
-      if (!models.length) return { ...candidate, detected: true, runnable: false, models, reason: "No models were advertised." };
-      const model = models[0];
-      const response = await request(base + "/chat/completions", { method: "POST", redirect: "error", signal: AbortSignal.timeout(60000), headers: { "Content-Type": "application/json" }, body: JSON.stringify({ model, messages: [{ role: "user", content: "Reply with READY only." }], max_tokens: 8, temperature: 0, stream: false }) });
-      if (!response.ok) return { ...candidate, detected: true, runnable: false, models, model, reason: "Chat test returned HTTP " + response.status + "." };
+      const models = advertisedModels(modelBody);
+      return { ...candidate, detected: true, runnable: false, models, reason: models.length ? "Models found. Test one before selecting it." : "No models were advertised." };
+    } catch { return { ...candidate, detected: false, runnable: false, models: [], reason: "Loopback server did not respond." }; }
+  }
+  async function testServer(id, model) {
+    const candidate = candidates.get(String(id));
+    if (!candidate) throw new Error("Choose one of the discovered local model servers.");
+    const advertised = await discoverServer(candidate);
+    const requested = String(model || "");
+    if (!advertised.detected || !advertised.models.length) return advertised;
+    if (!requested || !advertised.models.includes(requested))
+      return { ...advertised, model: requested, reason: "Choose a model advertised by this server." };
+    const base = candidate.endpoint.endsWith("/") ? candidate.endpoint.slice(0, -1) : candidate.endpoint;
+    try {
+      const response = await request(base + "/chat/completions", { method: "POST", redirect: "error", signal: AbortSignal.timeout(120000), headers: { "Content-Type": "application/json" }, body: JSON.stringify({ model: requested, messages: [{ role: "user", content: "Reply with READY only." }], max_tokens: 128, temperature: 0, stream: false }) });
+      if (!response.ok) return { ...candidate, detected: true, runnable: false, models: advertised.models, model: requested, reason: "Chat test returned HTTP " + response.status + "." };
       const body = await response.json();
-      if (!body.choices?.[0]?.message?.content?.trim()) return { ...candidate, detected: true, runnable: false, models, model, reason: "Chat test returned no text." };
+      if (!body.choices?.[0]?.message?.content?.trim()) return { ...candidate, detected: true, runnable: false, models: advertised.models, model: requested, reason: "Chat test returned no text." };
       const proof = randomUUID();
-      proofs.set(proof, { endpoint: candidate.endpoint, model, at: Date.now() });
-      return { ...candidate, detected: true, runnable: true, models, model, proof, reason: "Connected and passed a local chat test." };
-    } catch { return { ...candidate, detected: false, runnable: false, reason: "Loopback server did not respond." }; }
+      proofs.set(proof, { id: candidate.id, endpoint: candidate.endpoint, model: requested, at: now() });
+      return { ...candidate, detected: true, runnable: true, models: advertised.models, model: requested, proof, reason: "Connected and passed a local chat test." };
+    } catch { return { ...candidate, detected: false, runnable: false, models: advertised.models, model: requested, reason: "Loopback server did not respond." }; }
   }
   return async function rpc(action, p = {}) {
     if (action === "inventory" || action === "snapshot") {
@@ -120,16 +140,19 @@ function createDesktopRuntimes({ resources, nativeResources, appVersion, getStat
     }
     if (action === "discoverServers") {
       proofs.clear();
-      return Promise.all(endpoints.map(probeServer));
+      return Promise.all([...candidates.values()].map(discoverServer));
+    }
+    if (action === "testServer") {
+      return testServer(p.id, p.model);
     }
     if (action === "selectServer") {
       const proof = proofs.get(String(p.proof || ""));
-      if (!proof || Date.now() - proof.at > 60000 || proof.endpoint !== p.endpoint || proof.model !== p.model)
+      if (!proof || now() - proof.at > 60000 || proof.id !== String(p.id || "") || proof.endpoint !== p.endpoint || proof.model !== p.model)
         throw new Error("Run the local server test again before selecting it.");
       if (typeof selectServer !== "function") throw new Error("Server selection is unavailable.");
       proofs.delete(String(p.proof));
       await selectServer({ endpoint: proof.endpoint, model: proof.model });
-      return { selected: true, endpoint: proof.endpoint, model: proof.model };
+      return { selected: true, id: proof.id, endpoint: proof.endpoint, model: proof.model };
     }
     throw new Error("Unknown desktop runtime action.");
   };

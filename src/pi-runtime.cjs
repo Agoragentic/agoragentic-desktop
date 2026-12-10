@@ -2,13 +2,13 @@
 
 const MAX_MESSAGES = 40;
 const MAX_TOOLS = 12;
-const LOOPBACK = /^(http:)\/\/(127\.0\.0\.1|localhost)(?::\d+)?\/v1\/?$/i;
+const LOOPBACK = /^(http:)\/\/(127\.0\.0\.1|localhost)(?::\d+)?\/(?:v1|inference\/v1)\/?$/i;
 
 function endpoint(value) {
   let url;
   try { url = new URL(String(value || "")); } catch { return null; }
   if (!LOOPBACK.test(url.href) || url.username || url.password || url.search || url.hash) return null;
-  url.pathname = "/v1";
+  url.pathname = url.pathname.replace(/\/+$/, "");
   return url.href;
 }
 
