@@ -115,6 +115,8 @@ test("account change after connect closes the local connection and retires pendi
   h.pending(h.request()); await h.poll(); h.events.accountsChanged(["0x" + "2".repeat(40)]); await tick();
   assert.equal(h.node("request").hidden, true); assert.equal(h.node("sign").disabled, true);
   assert.equal(h.node("details").textContent, ""); assert.equal(h.node("account").textContent, "");
+  assert.equal(h.node("connect").disabled, true);
+  assert.equal(h.node("connect").textContent, "Connection ended");
   assert.equal(h.calls.at(-1).url, "/browser-wallet/cancel");
 });
 

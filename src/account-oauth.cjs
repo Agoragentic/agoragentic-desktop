@@ -250,12 +250,27 @@ function createAccountOAuth({
         if (error?.error === "invalid_grant")
           throw Object.assign(Error("Google authorization expired. Connect again."), { code: "GOOGLE_GRANT_EXPIRED" });
       }
-      throw Error("Provider returned HTTP " + res.status + ".");
+      throw Object.assign(Error("Provider returned HTTP " + res.status + "."), { providerHttpStatus: res.status });
     }
     const json = await res.json();
     if (json == null || typeof json !== "object")
       throw Error("Provider returned an invalid response.");
     return json;
+  }
+  function googleCallbackError(stage, error) {
+    if (stage === "authorization" || error?.name === "AbortError" || error?.code === "ABORT_ERR")
+      return Object.assign(Error("Google sign-in was cancelled."), { googleSafe: true });
+    const status = Number.isInteger(error?.providerHttpStatus) && error.providerHttpStatus >= 100 && error.providerHttpStatus <= 599
+      ? " (HTTP " + error.providerHttpStatus + ")" : "";
+    const message = {
+      token: "Google token exchange failed",
+      profile: "Google account lookup failed",
+      identity: "Google account identity was invalid",
+      scopes: "Google authorization scopes were invalid",
+      credential: "Google sign-in could not protect credentials on this computer",
+      persistence: "Google sign-in could not save the connection on this computer",
+    }[stage] || "Google sign-in failed";
+    return Object.assign(Error(message + status + "."), { googleSafe: true });
   }
   const form = (params) => ({
     method: "POST",
@@ -315,18 +330,30 @@ function createAccountOAuth({
 
   function saveGoogleConnection(token, profile, session, client) {
     current("google", session);
-    if (typeof profile.sub !== "string" || !profile.sub || profile.sub.length > 256)
-      throw Error("Google did not provide a valid account identity.");
-    save("google", {
-      ...googleTokenFields(token),
+    try {
+      if (typeof profile.sub !== "string" || !profile.sub || profile.sub.length > 256)
+        throw Error("Google did not provide a valid account identity.");
+    } catch (error) { throw googleCallbackError("identity", error); }
+    let scopes;
+    try { scopes = googleGrantedScopes(token.scope, session.requestedScopes); }
+    catch (error) { throw googleCallbackError("scopes", error); }
+    let fields, refreshToken;
+    try {
+      fields = googleTokenFields(token);
       // A fresh authorization never inherits the previous account's refresh token.
-      refreshToken: token.refresh_token ? encrypt(token.refresh_token) : null,
-      scopes: googleGrantedScopes(token.scope, session.requestedScopes),
-      grantId: crypto.randomUUID(),
-      grantClientId: client.id,
-      account: { id: profile.sub, email: typeof profile.email === "string" ? profile.email : "" },
-      cliLinked: false,
-    });
+      refreshToken = token.refresh_token ? encrypt(token.refresh_token) : null;
+    } catch (error) { throw googleCallbackError("credential", error); }
+    try {
+      save("google", {
+        ...fields,
+        refreshToken,
+        scopes,
+        grantId: crypto.randomUUID(),
+        grantClientId: client.id,
+        account: { id: profile.sub, email: typeof profile.email === "string" ? profile.email : "" },
+        cliLinked: false,
+      });
+    } catch (error) { throw googleCallbackError("persistence", error); }
   }
 
   async function google(s, c, driveReadAccess) {
@@ -353,32 +380,41 @@ function createAccountOAuth({
         return out(400, "Sign-in state did not match.");
       s.busy = true;
       try {
-        const code = u.searchParams.get("code");
-        if (!code || code.length > 4096 || u.searchParams.has("error"))
-          throw Error("Google sign-in was cancelled.");
-        const t = await fetchJson(
-          ENDPOINTS.google.token,
-          form({
-            grant_type: "authorization_code",
-            client_id: c.id,
-            client_secret: c.secret,
-            code,
-            code_verifier: s.verifier,
-            redirect_uri: s.redirect,
-          }),
-          s.controller.signal,
-        );
-        if (!t.access_token)
-          throw Error("Google did not issue a usable token.");
-        const profile = await fetchJson(
-          ENDPOINTS.google.user,
-          authHeaders(t.access_token),
-          s.controller.signal,
-        );
+        let code;
+        try {
+          code = u.searchParams.get("code");
+          if (!code || code.length > 4096 || u.searchParams.has("error"))
+            throw Error("Google sign-in was cancelled.");
+        } catch (error) { throw googleCallbackError("authorization", error); }
+        let t;
+        try {
+          t = await fetchJson(
+            ENDPOINTS.google.token,
+            form({
+              grant_type: "authorization_code",
+              client_id: c.id,
+              client_secret: c.secret,
+              code,
+              code_verifier: s.verifier,
+              redirect_uri: s.redirect,
+            }),
+            s.controller.signal,
+          );
+          if (!t.access_token) throw Error("Google did not issue a usable token.");
+        } catch (error) { throw googleCallbackError("token", error); }
+        let profile;
+        try {
+          profile = await fetchJson(
+            ENDPOINTS.google.user,
+            authHeaders(t.access_token),
+            s.controller.signal,
+          );
+        } catch (error) { throw googleCallbackError("profile", error); }
         saveGoogleConnection(t, profile, s, c);
         out(200, "Google is connected. Return to Agoragentic Desktop.");
-      } catch {
-        if (sessions.get("google") === s) errors.set("google", "Google sign-in did not finish. Connect again.");
+      } catch (error) {
+        if (sessions.get("google") === s)
+          errors.set("google", error?.googleSafe ? error.message : "Google sign-in failed.");
         out(400, "Sign-in did not finish. Return to Agoragentic Desktop.");
       } finally {
         if (sessions.get("google") === s) end("google");

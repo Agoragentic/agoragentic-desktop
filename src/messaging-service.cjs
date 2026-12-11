@@ -6,13 +6,13 @@ const { createMessagingReplies, syncMessagingReceipts, resolveMessagingModel, va
 function createMessagingService({ getState, readState = pick => pick(getState()), updateState, encrypt, decrypt, localRunner, providers, notify = () => {}, adapters, now }) {
   const store = { getState, readState, updateState }, sync = () => syncMessagingReceipts({ ...store, notify });
   const reply = createMessagingReplies({ ...store, notify,
-    runnerFor: async (signal, selected) => {
+    runnerFor: async (signal, selected, _admissionKind = "background", options = {}) => {
       const model = validateReplyModel(selected);
       if (Object.hasOwn(PROVIDERS, model.provider)) return { model:model.model,
         complete:(messages, completionSignal = signal) => providers.complete({ provider:model.provider, model:model.model, messages, signal:completionSignal }) };
       // forAgent=false: direct completion only, no Prime/Pi tools or routing.
       // Explicit model + resourceFallback=false: no silent provider/model move.
-      return localRunner(signal, false, model, "background");
+      return localRunner(signal, false, model, "background", options);
     },
   });
   const gateways = createMessagingGateways({ ...store, getState:() => ({messagingGateways:readState(s=>s.messagingGateways)}), encrypt, decrypt, adapters, now, send:reply, onLedgerChange:sync });

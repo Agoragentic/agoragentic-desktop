@@ -46,7 +46,10 @@ function createMessagingReplies({ getState, readState = pick => pick(getState())
     const confirmed = new Set((conversation?.messages || []).filter(m => m.role === "assistant" && m.kind === "gateway-reply" && m.gatewayDelivery === "confirmed").map(m => m.gatewayRunId));
     const history = (conversation?.messages || []).filter(m => confirmed.has(m.gatewayRunId) && (m.role === "user" || m.role === "assistant" && m.kind === "gateway-reply" && m.gatewayDelivery === "confirmed")).slice(-8).map(m => ({ role:m.role, content:String(m.content).slice(0,4000) }));
     const model = validateReplyModel(grant.replyModel);
-    const runner = await runnerFor(request.signal, model, "background");
+    const runner = await runnerFor(request.signal, model, "background", {
+      onResourceWait: details => request.onProgress?.({ type: "resource-wait", details }),
+      onResourceReady: details => request.onProgress?.({ type: "model-request", details }),
+    });
     current(request);
     const result = await runner.complete([
       { role:"system", content:"You are " + String(agent.name || "Agent").slice(0,80) + ", replying through an explicitly enabled messaging gateway. You have no tools, private memory, personal chat history or background automation in this reply context. Answer only from the supplied conversation. Never claim to have browsed, run a tool, sent another message, approved an action or scheduled work. If asked to do those things, explain that the user must open Desktop. Do not invent sources or completion evidence." },

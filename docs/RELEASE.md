@@ -1,17 +1,21 @@
-# Agoragentic Desktop 0.19.16
+# Agoragentic Desktop 0.19.17
 
-This update fixes a browser compatibility failure during Coinbase / Base connection setup. Coinbase checks the connection page with an HTTP HEAD request before opening its sign-in popup. Desktop now answers that probe successfully with the same browser policy headers as the page itself.
+Slack and Discord activity now updates in open chats and connector panels as work progresses. You can see whether a reply is waiting for resources, preparing a model, or being delivered, without losing unsaved settings or your cursor position. Completed replies retain their delivery receipts after restart.
 
-- The connection page retains its host checks and existing browser isolation policy. The probe cannot connect an account, change a wallet session, request a signature or authorize a payment.
-- Regression tests cover successful HEAD requests, matching page headers, rejected hosts and rejected non-page routes. The real Coinbase SDK also completed the corrected policy probe. This is connection-page evidence, not a successful new account-pairing claim.
-- The generated capability inventory has been refreshed to match the repaired source and tests. Release publication, native package tests and upgrade acceptance are recorded separately by the release workflow.
+Wallet connection panels now refresh when the connection changes, show refresh failures, and release their listeners when you navigate away. A closed Coinbase / Base browser connection says **Connection ended**. Google sign-in failures identify the failed stage without exposing credentials or provider response details.
 
-Optional Slack and Discord owner-channel gateways remain available, with live Slack/Discord account qualification still pending. Their reply contexts exclude personal history, private memory and Desktop tools; uncertain posts pause without automatic resending.
+## Qualification and limits
 
-Google remains optional and its publisher project is in Testing. The packaged Windows pilot completed bounded Gmail and Calendar reads. After explicit additional permission, the Windows source app's Drive title search returned five matching records and disconnected; this resolves the observed metadata-only HTTP 403 for that test account. Final packaged Drive and live Mac account tests remain pending, and public Google onboarding remains unqualified. The [connection guide](CONNECTORS.md) describes these limits and custom-client setup.
+- Native Windows and Apple Silicon package, recovery, and wallet fixture checks passed for the application changes. Stable publication additionally requires the release workflow's signed manifests, Mac notarization, and native upgrade acceptance.
+- Live Google read-only Gmail, Drive metadata, and Calendar tests passed on the AWS Mac. After a GUI restart, the connection persisted and another bounded Drive title lookup succeeded. The test account was then disconnected. Earlier Windows Google receipts remain separate evidence. Google stays optional and in **Testing**; public onboarding is not yet qualified, and the temporary viewer does not import data into agent memory or automation.
+- Live Coinbase / Base pairing and disconnect passed on Windows and Mac with the preceding candidate, without signatures or transactions. These results do not qualify WalletConnect QR pairing or wallet settlement.
+- Private Slack and Discord reply delivery and restart receipts were exercised on Windows and Mac. The Mac Discord gateway remained enabled across restart without duplicating its completed reply. Test gateways were stopped afterward.
+- **Known model limitation:** both Mac replies from the included Qwen starter returned `DOKOKOK` instead of the requested exact phrase. Delivery and persistence passed; response fidelity failed. The cause is not established, and this release does not claim to fix model response quality. Review generated replies before relying on them and choose a suitable model for your work.
 
-Wallet settings offer a Coinbase / Base account browser connection alongside WalletConnect QR pairing. The browser route packages the pinned Coinbase SDK, requires explicit signature review, and closes its temporary authority on disconnect or restart. The packaged Windows pilot completed a real Coinbase browser connection on Base Sepolia and a zero-balance observation without signing, spending or payment authorization. WalletConnect QR pairing, Mac live-account pairing and smart-wallet settlement remain unqualified. See the [wallet preview guide](WALLET_FUNDING_PREVIEW.md).
+See the [connection guide](CONNECTORS.md) and [wallet preview guide](WALLET_FUNDING_PREVIEW.md) for the supported paths and remaining qualification gaps.
 
-Updates preserve the existing workspace. Use **Restart to Update** when Desktop offers the update; uninstalling is unnecessary. See [reliability and recovery](RELIABILITY-AND-RECOVERY.md) before downgrading or restoring an older build.
+## Updating
 
-Windows remains unsigned. Stable Mac publication requires Developer ID signing and notarization; stable updates require signed manifests and native Windows/Mac upgrade acceptance. A prepared candidate or passing local test is not a published update.
+Use **Restart to Update** when Desktop offers this version. Updates preserve the existing workspace; uninstalling is unnecessary. See [reliability and recovery](RELIABILITY-AND-RECOVERY.md) before downgrading or restoring an older build.
+
+Windows remains unsigned. The stable Mac installer requires Developer ID signing and notarization. Candidate builds are not offered as the stable update until native Windows and Mac upgrade acceptance passes.
