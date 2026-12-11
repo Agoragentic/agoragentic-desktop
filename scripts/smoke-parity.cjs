@@ -10,7 +10,7 @@ if (!output || !path.isAbsolute(output) || fs.existsSync(output)) throw Error("S
 fs.mkdirSync(output, { recursive:true }); const profile = path.join(output,"profile"); fs.mkdirSync(profile);
 fs.writeFileSync(path.join(profile,"workspace.json"),JSON.stringify({version:1,setupComplete:true,agentRuntime:"desktop",settings:{provider:"starter",model:""},updates:{auto:false},usageReporting:{enabled:false},autopilot:{enabled:false,everEnabled:true,paused:true},
  personalAgents:{agents:[{id:"gateway-agent",name:"Gateway agent",model:{provider:"openai",model:"unconfigured-model"}}]},
- messagingGateways:{configs:{discord:{enabled:true,paused:true,channelId:"123",ownerId:"77",agentId:"gateway-agent",revision:"synthetic-grant",replyModel:{provider:"starter",model:"agoragentic-starter",label:"Included Qwen starter",destination:"This computer"}}},ledger:{old:{id:"old",runId:"old-run",platform:"discord",state:"unknown",messageId:"1"},...Object.fromEntries(Array.from({length:6},(_,i)=>["recent"+i,{id:"recent"+i,runId:"recent"+i,platform:"discord",state:"completed",receiptProjected:true,messageId:String(i+2)}]))}},
+ messagingGateways:{configs:{discord:{enabled:true,paused:true,channelId:"123",ownerId:"77",agentId:"gateway-agent",revision:"synthetic-grant",replyModel:{provider:"starter",model:"agoragentic-starter",label:"Included Qwen starter",destination:"This computer"}}},ledger:{old:{id:"old",runId:"old-run",platform:"discord",state:"unknown",messageId:"1",failureStage:"resource-wait",progress:{stage:"resource-wait",reasonCode:"memory-headroom",at:1}},...Object.fromEntries(Array.from({length:6},(_,i)=>["recent"+i,{id:"recent"+i,runId:"recent"+i,platform:"discord",state:"completed",receiptProjected:true,messageId:String(i+2)}]))}},
  conversations:[{id:"local-test",title:"Parity smoke",messages:[{role:"user",content:"LOCAL SYNTHETIC CANARY"}]},{id:"gateway-test",title:"Gateway transcript",messagingContext:"synthetic-context",messages:[{role:"assistant",content:"Synthetic prepared reply",kind:"gateway-reply",gatewayRunId:"native-prepared",gatewayDelivery:"prepared",gatewaySource:{platform:"discord"}}]}]}));
 let hostState={conversations:[{id:"remote-test",title:"REMOTE SYNTHETIC ROADMAP",messages:[{role:"assistant",content:"REMOTE SYNTHETIC RESULT"}]},{id:"private-test",title:"NOT SHARED",messages:[{content:"UNSHARED CANARY"}]}],chatSchedules:[],modelLibrary:{models:{}}};
 let deferNext=false,requestBegan,releaseServer;
@@ -30,6 +30,7 @@ async function click(p,name){await (name==="Messages"?p.locator('button[data-pag
   await p.getByText(/^Pinned model: Included Qwen starter\. Destination: This computer\./).waitFor();
   assert.equal(await p.getByLabel("Discord channel ID",{exact:true}).inputValue(),"123");
   await p.getByRole("button",{name:"Acknowledge without retry",exact:true}).waitFor();
+  await p.getByText("Unconfirmed · source message 1 · Waiting for resources (memory headroom)",{exact:true}).waitFor();
   // Leave a real connector form focused while a separate ledger write reaches
   // the main process through IPC. Do not remount or manually refresh the panel.
   const slackChannel=p.getByLabel("Slack channel ID",{exact:true}),slackOwner=p.getByLabel("Slack owner ID",{exact:true}),slackToken=p.getByLabel("Slack bot token",{exact:true});
@@ -82,6 +83,10 @@ async function click(p,name){await (name==="Messages"?p.locator('button[data-pag
   assert.equal(preview.provenance.sha256.length,64);
   await p.evaluate(token=>window.workspace.settings("restoreBackupHistory",{token}),preview.token);
   await desktop.close();desktop=null;p=await launch();
+  const restoredGateway=await p.evaluate(()=>window.workspace.messagingGateways("snapshot"));
+  const unresolved=restoredGateway.receipts.find(r=>r.id==="old");
+  assert.equal(unresolved.failureStage,"resource-wait");assert.equal(unresolved.progress.reasonCode,"memory-headroom");
+  receipt.checks.push("bounded failure stage renders in the native panel and persists through restart");
   const after=await p.evaluate(()=>window.workspace.remoteWorkspaces("snapshot"));assert.equal(after.connections[0].id,before.connections[0].id);assert.equal(after.receipts.length,2);
   const backup=await p.evaluate(()=>window.workspace.settings("backupStatus"));assert.equal(backup.receipts.length,2);
   const result=await p.evaluate(id=>window.workspace.remoteWorkspaces("read",{id,operation:"models"}),after.connections[0].id);assert.equal(result.data.entries[0].provider,"starter");

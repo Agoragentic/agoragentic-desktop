@@ -128,10 +128,14 @@ export async function mountMessagingGateways(root, app, agents = []) {
         button.onclick=()=>action(card,"reconcile",{id:receipt.id,decision:"accept-unknown"});
         node.append(text,button);card.unresolvedHost.append(node);item={node,text,button};card.unresolved.set(receipt.id,item);
       }
-      item.text.textContent="Unconfirmed · source message "+receipt.messageId;
+      const stage=receipt.failureStage||receipt.progress?.stage;
+      const labels={"resource-wait":"Waiting for resources","model-request":"Preparing model response",sending:"Sending reply"};
+      const reason=receipt.progress?.reasonCode;
+      item.text.textContent="Unconfirmed · source message "+receipt.messageId+(stage?" · "+(labels[stage]||"Work in progress"):"")+(reason?" ("+reason.replaceAll("-"," ")+")":"");
     }
     const recent=receipts.filter(r=>r.state!=="unknown").slice(-5);
-    card.receipts.textContent=recent.length?recent.map(r=>r.state+" · "+r.messageId).join("\n"):"No completed replies yet.";
+    const labels={"resource-wait":"Waiting for resources","model-request":"Preparing model response",sending:"Sending reply"};
+    card.receipts.textContent=recent.length?recent.map(r=>{const stage=r.state==="reserved"?r.progress?.stage:null;return r.state+" · "+r.messageId+(stage?" · "+(labels[stage]||"Work in progress"):"")+(r.providerMessageId?" · delivered":"");}).join("\n"):"No completed replies yet.";
   }
 
   if(typeof app.onState==="function")unsubscribe=app.onState(()=>{revision++;void refresh().catch(report);})||(()=>{});

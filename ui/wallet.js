@@ -14,12 +14,17 @@ export async function mountWallet(host, app) {
   let pairingLink = null;
   let pairingMessage = null;
   let statusMessage = null;
+  let activeRender = null;
+  let renderAgain = false;
+  let closed = false;
+  let unsubscribe = null;
+  let observer = null;
   let selectedNetwork = "eip155:8453";
   const setStatus = (message) => { statusMessage = message || ""; status.textContent = statusMessage; };
-  async function render() {
+  async function renderOnce() {
     const version = ++renderVersion;
     const [funding, pay] = await Promise.all([app.walletFunding("snapshot"), app.payments("payments")]);
-    if (version !== renderVersion) return;
+    if (!host.isConnected || version !== renderVersion) return;
     const w = funding.wallet;
     if (w.connected) { pairingPhase = "idle"; pairingVisible = false; pairingLink = null; pairingMessage = null; }
     else if (w.error && !w.pairing && pairingPhase === "awaiting") { pairingPhase = "idle"; pairingVisible = false; pairingLink = null; pairingMessage = null; }
@@ -217,9 +222,43 @@ export async function mountWallet(host, app) {
       row.append(detail);
       list.append(row);
     }
-    status.textContent = pairingMessage || statusMessage || "";
+    status.textContent = statusMessage || pairingMessage || "";
     host.append(list, status);
   }
-  app.onWallet?.(() => { if (host.isConnected) render(); });
-  await render();
+  async function render() {
+    if (closed || !host.isConnected) return;
+    if (activeRender) { renderAgain = true; return activeRender; }
+    activeRender = (async () => {
+      do {
+        renderAgain = false;
+        try { await renderOnce(); }
+        catch (error) { if (!renderAgain || closed || !host.isConnected) throw error; }
+      } while (renderAgain && !closed && host.isConnected);
+    })();
+    try { return await activeRender; }
+    finally { activeRender = null; }
+  }
+  const close = () => {
+    if (closed) return;
+    closed = true;
+    renderVersion++;
+    renderAgain = false;
+    unsubscribe?.();
+    observer?.disconnect();
+  };
+  // A settings route can finish importing after navigation already detached
+  // its host. Do not subscribe to wallet events or retain the app facade in
+  // that case; there is no mounted panel to refresh.
+  if (!host.isConnected) {
+    close();
+    return { close };
+  }
+  unsubscribe = app.onWallet?.(() => { if (!closed && host.isConnected) void render().catch(error => setStatus(error?.message || String(error))); });
+  if (typeof MutationObserver === "function" && document.body) {
+    observer = new MutationObserver(() => { if (!host.isConnected) close(); });
+    observer.observe(document.body, { childList: true, subtree: true });
+  }
+  try { await render(); }
+  catch (error) { close(); throw error; }
+  return { close };
 }

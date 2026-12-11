@@ -690,6 +690,7 @@
       ],
       "tests": [
         "tests/messaging-gateways.test.cjs",
+        "tests/messaging-progress.test.cjs",
         "tests/messaging-replies.test.cjs",
         "tests/messaging-service.test.cjs"
       ],
@@ -802,6 +803,7 @@
       ],
       "tests": [
         "tests/messaging-gateways.test.cjs",
+        "tests/messaging-progress.test.cjs",
         "tests/messaging-replies.test.cjs",
         "tests/messaging-service.test.cjs"
       ],
@@ -897,6 +899,7 @@
       "tests": [
         "tests/wallet-browser-ui.test.cjs",
         "tests/wallet-browser.test.cjs",
+        "tests/wallet-ui.test.cjs",
         "tests/wallet.test.cjs",
         "tests/x402-pay.test.cjs"
       ],
@@ -998,6 +1001,7 @@
         "tests/wallet-connect-relay.test.cjs",
         "tests/wallet-connect.test.cjs",
         "tests/wallet-funding.test.cjs",
+        "tests/wallet-ui.test.cjs",
         "tests/x402-pay.test.cjs"
       ],
       "testsPresent": true,
@@ -1880,7 +1884,7 @@
     "src/agent-commerce.cjs": "500ad892fcb0388def891f0d5fbe7399de2fd5105de3cb1bfb09bd7ea49aa663",
     "src/agent-memory.cjs": "085f478edf104f227aa53c3b608cff6e6b7a0f12064acb62e487251858fa6411",
     "src/assistant-tools.cjs": "1023b89ce086f0b4687852452d990f24b1582267634e3fdee7580e7ff920df0c",
-    "src/capability-catalog.cjs": "855501ea244b797a7c3193fdec080ce6e3f5511317cac9bccc9517aa7d2e3cd8",
+    "src/capability-catalog.cjs": "9dba3821e20eb3bf8445279203da98151ba014073121c62a6216d9a994934cb6",
     "src/chat.cjs": "05a64ccce15a4fac07d4bfe93b8a37ad799664ed55f6e3de3ce6809d32f484ea",
     "src/composio.cjs": "20f73071acc9d3c0349de25380feee47fa1fe81494ca6d9d6e2fc95e6ddc91b0",
     "src/connections.cjs": "6e25116ca3ea0abeb485e6ef8b15e3a4f1d807cb5beb6aa036a0dedcb8d1e9ca",
@@ -1901,9 +1905,9 @@
     "src/market.cjs": "9c83484a46000910c26ef9e9a546e7fa26d17c5bf617edadb21dd8e1553e2821",
     "src/mcp-connectors.cjs": "8f4c0c6970d18f74e66f25946064c70ece28066b2645b2060d7826562a197104",
     "src/messaging-adapters.cjs": "f2cd087dbf1244f9432a690f48a9961f1313f928abfb391280c59000ec92a9ad",
-    "src/messaging-gateways.cjs": "6abd9fd310da4563498d7b2d65c980258e6cc711c466d40d46d534e53279611f",
-    "src/messaging-replies.cjs": "8ba6b9659b1536d733bb0755601aa87a8d42548b28d7d9db741b49036b319478",
-    "src/messaging-service.cjs": "b90dd1e99d087f7892a678ea0caecbfd1f70f86cccb69677069a12cdca294886",
+    "src/messaging-gateways.cjs": "c306cfb0518d705a10015237c4c4884d37a50cd7f14b45ddf4671b471acc6d4a",
+    "src/messaging-replies.cjs": "4680ddf642a4c1feac79e250a9861d90e2201d2d1511d8796285f42c31a08a77",
+    "src/messaging-service.cjs": "469525d63e12a86d007f33ef1545912e53dd4ae51bac3a2272d75bcc662f6788",
     "src/model-library.cjs": "66d9817e444461738f24b16a635b0b042a630db453308553a1aae5f390c3ba4a",
     "src/notion-hosted.cjs": "5f91699c0ae13ee0bcdde7af7d892ba9ee8bb420be650f4b8611b9bd36cde86d",
     "src/owner-memory.cjs": "8db691c09c230095b1eae06dd3fb97bd72c458c14e91dc5ef8c5ec940e182efd",
@@ -1960,6 +1964,7 @@
     "tests/mcp-approvals-ui.test.cjs": "57303fb433f96d81d2f4bb5cd6759d3777b933eeb9998b3bbcb66d63dcc98f54",
     "tests/mcp-connectors.test.cjs": "bec17cb8281595e070de528cab7f1da141c9a747f85f605048cee479b743456c",
     "tests/messaging-gateways.test.cjs": "08fc9466f67e1867f765190bdc129dbf51d9916c5aa3c00dd4ea953da7365898",
+    "tests/messaging-progress.test.cjs": "29ced71614f041b3342fe2d2ed8d630f162e92b5fd9c32e46d36eaf86e70fe58",
     "tests/messaging-replies.test.cjs": "c9fd6ae1663138a8029ade075615aaa1a131d19b42ec07d71b3cc6a4f841ff28",
     "tests/messaging-service.test.cjs": "7a0c40c2634c2febd41daf747d88bfbec9b4fa68a5047d06cafa1650ca04c6f3",
     "tests/model-library.test.cjs": "a5ed6844353379eb5a0dcaf6a2195cab79bb2d0dd9d4f8ef9e994cc5c838bcc6",
@@ -1987,6 +1992,7 @@
     "tests/wallet-connect-relay.test.cjs": "d098ec65eb4a9493a6b1c8b3437deeea1730e7fdb97583b8aaff7fcf3e3c7fbc",
     "tests/wallet-connect.test.cjs": "e26d00187e66910c44003bd8f025cd23b384e7052b968161033de44e182874d1",
     "tests/wallet-funding.test.cjs": "5546211c57d5fc0b8a9efaf6a4a3dfc243727c48b76fa0d838a12b0d83f2fddb",
+    "tests/wallet-ui.test.cjs": "1896dc4ef4efe8604d08a67121088a13e293184b3556a5e2b73d1528d459bcc2",
     "tests/wallet.test.cjs": "df04d83ba0622d65d1a3ad3319163c6818aa552d5e074842efd75ba25e7f1024",
     "tests/web-search.test.cjs": "119e3a25bd5066a6a11450f6ecc5e65bd6ebfbe2eb6a134b960cbec0acfb65a3",
     "tests/workspace-backups.test.cjs": "0de9b0d3e7e308f01035baa5df6d519bebb2cefd456fbdc81cc5813b5dd8ca93",

@@ -106,6 +106,50 @@ async function launch() {
   assert.equal(canceled.wallet.pairing, false); assert.equal(canceled.wallet.connected, false);
   assert.equal(await page.getByRole("button", { name: "Coinbase / Base account", exact: true }).isEnabled(), true);
   assert.equal(await page.getByLabel("Coinbase wallet network", { exact: true }).inputValue(), "eip155:84532", "Cancel must keep the selected network for retry");
+  // Complete only this isolated loopback handshake with a manufactured public
+  // address. No Coinbase SDK method, signature, balance lookup or RPC is called.
+  // The production main/preload event must update the already-mounted panel.
+  await desktop.evaluate(() => { global.__walletSmokeOpen = null; });
+  await page.getByRole("button", { name: "Coinbase / Base account", exact: true }).click();
+  await page.getByText(/Continue in your browser with Coinbase/).waitFor();
+  const syntheticPairing = await desktop.evaluate(async () => {
+    for (let i = 0; i < 200 && !global.__walletSmokeOpen; i++) await new Promise(resolve => setTimeout(resolve, 50));
+    if (!global.__walletSmokeOpen) throw Error("Synthetic browser wallet launch did not complete");
+    const url = new URL(global.__walletSmokeOpen);
+    const params = new URLSearchParams(url.hash.slice(1));
+    const response = await fetch(url.origin + "/browser-wallet/connect", {
+      method: "POST", headers: { "Content-Type": "application/json", Origin: url.origin, Authorization: "Bearer " + params.get("token") },
+      body: JSON.stringify({ address: "0x" + "8".repeat(40), chain: "eip155:84532" }),
+    });
+    return { status: response.status };
+  });
+  assert.equal(syntheticPairing.status, 200);
+  await page.getByRole("button", { name: "Disconnect", exact: true }).waitFor();
+  await page.getByText("Browser wallet · 0x8888…8888", { exact: true }).waitFor();
+  await page.getByRole("button", { name: "Disconnect", exact: true }).click();
+  await page.getByRole("button", { name: "Other wallets · QR", exact: true }).waitFor();
+  assert.equal((await page.evaluate(() => window.workspace.walletFunding("snapshot"))).wallet.connected, false);
+  // Real Chromium DOM removal must release the subscription, including when a
+  // dynamic import resolves after its Settings section has already gone away.
+  const lifecycle = await page.evaluate(async () => {
+    const { mountWallet } = await import("./wallet.js");
+    const host = document.createElement("div"); document.body.append(host);
+    const callbacks = new Set(); let release;
+    const funding = { wallet: { connected: false, usingDefaultProjectId: true }, agents: [] };
+    const payment = { payments: [], reservations: [], spentThisMonth: 0, limits: { perPaymentUsd: 0, monthlyUsd: 0 } };
+    const api = { onWallet: fn => { callbacks.add(fn); return () => callbacks.delete(fn); }, walletFunding: async () => funding, payments: async () => payment };
+    await mountWallet(host, api);
+    api.walletFunding = () => new Promise(resolve => { release = resolve; });
+    for (const fn of callbacks) fn();
+    host.remove(); await new Promise(resolve => requestAnimationFrame(resolve));
+    const afterRemoval = callbacks.size;
+    host.replaceChildren(); release(funding); await new Promise(resolve => requestAnimationFrame(resolve));
+    const lateChildren = host.childElementCount;
+    const detached = document.createElement("div");
+    await mountWallet(detached, api);
+    return { afterRemoval, lateChildren, afterDetachedMount: callbacks.size };
+  });
+  assert.deepEqual(lifecycle, { afterRemoval: 0, lateChildren: 0, afterDetachedMount: 0 });
   await desktop.evaluate(({ shell }) => { shell.openExternal = global.__walletSmokeOriginalOpen; delete global.__walletSmokeOriginalOpen; delete global.__walletSmokeOpen; });
   await page.screenshot({ path: path.join(out, "wallet-onboarding.png") });
   assert.deepEqual(errors, []);
@@ -113,7 +157,7 @@ async function launch() {
   assert.equal(runtime.encryptionAvailable, true);
   if (process.argv[2]) assert.equal(runtime.packaged, true);
   fs.writeFileSync(path.join(out, "receipt.json"), JSON.stringify({ schema: "agoragentic.wallet-installed-smoke.v1", status: "passed", platform: process.platform, ...runtime,
-    checks: ["actual-main-preload", "default-project", "settings-ui", "override-restart", "reset-default", "browser-launch-route", "pending-network-label", "bridge-network-match", "cancel-network-retained", "pinned-sdk-served", "browser-cancel", "OS-encryption-available"], walletRelay: false, realFunds: false, errors }, null, 2));
+    checks: ["actual-main-preload", "default-project", "settings-ui", "override-restart", "reset-default", "browser-launch-route", "pending-network-label", "bridge-network-match", "cancel-network-retained", "pinned-sdk-served", "browser-cancel", "synthetic-connect-event-updates-open-panel", "disconnect-updates-open-panel", "real-DOM-detach-releases-listener", "detached-mount-does-not-subscribe", "OS-encryption-available"], walletRelay: false, realWallet: false, realFunds: false, errors }, null, 2));
   console.log("Installed wallet onboarding passed: " + out);
 })().catch(async e => {
   console.error(e.stack || e.message); process.exitCode = 1;
