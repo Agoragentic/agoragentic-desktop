@@ -17,14 +17,54 @@ let app;
   await page.getByRole("button",{name:"New conversation",exact:true}).last().click();
   const hero=page.locator('.workroom-cover');
   await hero.waitFor();
-  await page.waitForFunction(()=>Array.from(document.querySelectorAll('.agent-artwork canvas')).length===3 && Array.from(document.querySelectorAll('.agent-artwork canvas')).every(c=>c._motion));
+  await page.waitForFunction(()=>Array.from(document.querySelectorAll('.agent-artwork canvas')).length===3 && Array.from(document.querySelectorAll('.agent-artwork canvas')).every(c=>c._motion || c.dataset.avatarLoop));
+  await page.waitForFunction(()=>Array.from(document.querySelectorAll('.agent-artwork canvas')).filter(c=>c.dataset.avatarLoop).length>=2);
   assert.equal(await hero.evaluate(e=>getComputedStyle(e).backgroundImage),'none');
-  const portrait=page.locator('.agent-artwork canvas').nth(1);
-  await portrait.hover();
-  await page.waitForFunction(()=>document.querySelectorAll('.agent-artwork canvas')[1]?._motion.hover===true);
-  await page.waitForFunction(()=>document.querySelectorAll('.agent-artwork canvas')[1]?._motion.s.lift>1);
-  const hover=await portrait.evaluate(c=>({hover:c._motion.hover,working:c._motion.working,species:c.title}));
-  assert.equal(hover.working,false);
+  const portrait=page.locator('.agent-artwork canvas[data-avatar-loop]').first();
+  const firstFrame=await portrait.evaluate(c=>c.toDataURL());
+  await page.waitForFunction(previous=>document.querySelector('.agent-artwork canvas[data-avatar-loop]').toDataURL()!==previous,firstFrame);
+  const playback=await portrait.evaluate(c=>({species:c.title,rosterId:c.dataset.avatarLoop,state:c.dataset.avatarLoopState,videoBacked:!c._motion}));
+  assert.equal(playback.state,'idle');
+  assert.equal(playback.videoBacked,true);
+  await app.evaluate(({BrowserWindow})=>BrowserWindow.getAllWindows()[0].webContents.send('desk:resource-state',{level:'critical'}));
+  await page.evaluate(()=>new Promise(r=>requestAnimationFrame(()=>requestAnimationFrame(r))));
+  const pressureFrame=await portrait.evaluate(c=>c.toDataURL());
+  await page.evaluate(()=>new Promise(r=>setTimeout(r,125)));
+  assert.equal(await portrait.evaluate(c=>c.toDataURL()),pressureFrame,'memory pressure must stop portrait frames');
+  await app.evaluate(({BrowserWindow})=>BrowserWindow.getAllWindows()[0].webContents.send('desk:resource-state',{level:'normal'}));
+  await page.waitForFunction(previous=>document.querySelector('.agent-artwork canvas[data-avatar-loop]').toDataURL()!==previous,pressureFrame);
+  const media = await page.evaluate(async () => {
+    const {avatarLoopIds,avatarLoopPath}=await import('./avatar-video.js');
+    const results=[];
+    for(const id of avatarLoopIds) for(const variant of ['idle','working']) {
+      const video=document.createElement('video');
+      video.muted=video.defaultMuted=video.playsInline=video.loop=true;
+      let timeout;
+      try {
+        video.src=avatarLoopPath(id,variant);
+        const decoded=(async()=>{
+          await video.play();
+          if(typeof video.requestVideoFrameCallback !== 'function') throw Error('Pinned Electron runtime lacks requestVideoFrameCallback');
+          const frame=()=>new Promise(resolve=>video.requestVideoFrameCallback((_,m)=>resolve(m.mediaTime)));
+          const first=await frame();
+          await new Promise(resolve=>setTimeout(resolve,125));
+          const second=await frame();
+          if(!(second>first)||video.videoWidth!==480||video.videoHeight!==480||video.error)
+            throw Error('Portrait media did not decode and advance: '+id+':'+variant);
+          return {id,variant,width:video.videoWidth,height:video.videoHeight,duration:video.duration,first,second};
+        })();
+        results.push(await Promise.race([decoded,new Promise((_,reject)=>{timeout=setTimeout(()=>reject(Error('Portrait media deadline: '+id+':'+variant)),8000);})]));
+      } finally {
+        clearTimeout(timeout); video.pause(); video.removeAttribute('src'); video.load();
+      }
+    }
+    return results;
+  });
+  await page.evaluate(async()=>{const {setAvatarWorking}=await import('./avatar-gen.js');setAvatarWorking(document.querySelector('.agent-artwork'),true);});
+  await page.waitForFunction(()=>document.querySelector('.agent-artwork canvas[data-avatar-loop]')?.dataset.avatarLoopState==='working');
+  const workingFrame=await portrait.evaluate(c=>c.toDataURL());
+  await page.waitForFunction(previous=>document.querySelector('.agent-artwork canvas[data-avatar-loop]').toDataURL()!==previous,workingFrame);
+  await page.evaluate(async()=>{const {setAvatarWorking}=await import('./avatar-gen.js');setAvatarWorking(document.querySelector('.agent-artwork'),false);});
   for(const theme of ['light','dark']){
     await page.evaluate(t=>{document.documentElement.dataset.theme=t;},theme);
     await hero.screenshot({path:path.join(out,`agent-artwork-${theme}.png`)});
@@ -37,12 +77,12 @@ let app;
   await page.evaluate(()=>new Promise(r=>requestAnimationFrame(()=>requestAnimationFrame(r))));
   const stopped=await portrait.evaluate(c=>c.toDataURL());
   await page.evaluate(()=>new Promise(r=>setTimeout(r,250)));
-  assert.equal(await portrait.evaluate(c=>c.toDataURL()),stopped,'reduced motion must stop an active hover animation');
+  assert.equal(await portrait.evaluate(c=>c.toDataURL()),stopped,'reduced motion must stop local portrait playback');
   const windowHandle=await app.browserWindow(page);
   await windowHandle.evaluate(win=>{win.setFullScreen(false);win.unmaximize();win.setMinimumSize(600,600);win.setSize(780,900);});
   await page.waitForFunction(()=>innerWidth<800);
   assert.equal(await page.evaluate(()=>document.documentElement.scrollWidth>innerWidth),false);
   await page.screenshot({path:path.join(out,'workspace-narrow.png')});
-  fs.writeFileSync(path.join(out,'receipt.json'),JSON.stringify({status:'passed',platform:process.platform,hover,realAgentWork:false,checks:['real-chat-empty-state','three-animal-portraits','no-logo-scene','hover-motion','reduced-motion-stops-frames','light-and-dark','narrow-no-overflow']},null,2));
+  fs.writeFileSync(path.join(out,'receipt.json'),JSON.stringify({status:'passed',platform:process.platform,playback,media,realAgentWork:false,checks:['real-chat-empty-state','three-animal-portraits','video-frames-change-without-hover','resource-pressure-ipc-pauses-and-resumes','every-bundled-idle-and-working-clip-decodes','synthetic-working-transition','no-logo-scene','reduced-motion-stops-frames','light-and-dark','narrow-no-overflow']},null,2));
   console.log('Artwork smoke passed: '+out);
-})().catch(e=>{console.error(e.stack||e.message);process.exitCode=1;}).finally(async()=>{await app?.close().catch(()=>{});});
+})().catch(e=>{fs.writeFileSync(path.join(out,'failure.txt'),String(e.stack||e.message));console.error(e.stack||e.message);process.exitCode=1;}).finally(async()=>{await app?.close().catch(()=>{});});

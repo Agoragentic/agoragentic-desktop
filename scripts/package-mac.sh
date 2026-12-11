@@ -32,6 +32,7 @@ for tool in node npm cargo rustup curl shasum tar ditto codesign xcrun file; do
 done
 [ -d node_modules/electron-builder ] || { echo "Run npm ci first." >&2; exit 1; }
 node scripts/generate-capability-inventory.cjs --check
+node scripts/generate-avatar-loops-manifest.cjs --check
 
 # The app icon for macOS 26 and later (Tahoe, Golden Gate) is the Icon Composer project build/agoragentic.icon, which
 # electron-builder compiles with Xcode 26's actool into Assets.car. Without it macOS shows the icon shrunk on a light
@@ -236,6 +237,7 @@ for ARCH in "${ARCHES[@]}"; do
     AG_RISK_FORK_SMOKE_DIR="$BUILD/risk-fork" node scripts/smoke-risk-fork-packaged.cjs "$APP/Contents/MacOS/$PRODUCT" || { echo "The verified app failed local Risk Fork enforcement acceptance." >&2; exit 1; }
     AG_GOOGLE_SMOKE_DIR="$BUILD/google-workspace" node scripts/smoke-google-workspace.cjs "$APP/Contents/MacOS/$PRODUCT" || { echo "The verified app failed support IPC or synthetic Google viewer checks." >&2; exit 1; }
     AG_PARITY_SMOKE_DIR="$BUILD/parity" node scripts/smoke-parity.cjs "$APP/Contents/MacOS/$PRODUCT" || { echo "The verified app failed capability, remote workspace or backup provenance checks." >&2; exit 1; }
+    AG_ARTWORK_SMOKE_DIR="$BUILD/artwork" node scripts/smoke-agent-artwork.cjs "$APP/Contents/MacOS/$PRODUCT" || { echo "The verified app failed portrait playback checks." >&2; exit 1; }
   fi
 
   # 6. dmg and .app.tar.gz from the verified app. With your Developer ID electron-builder signs with the hardened

@@ -26,6 +26,8 @@ jobs:
     steps:
       - uses: actions/checkout@v4
         with: {fetch-depth: 0, persist-credentials: false}
+      - name: Install ffprobe for bundled media validation
+        run: sudo apt-get update && sudo apt-get install -y --no-install-recommends ffmpeg
       - id: version
         shell: bash
         run: |
@@ -35,6 +37,7 @@ jobs:
           cd "$project"
           version="$(node -p 'require("./package.json").version')"
           [[ "$(node -p 'require("./package.json").name')" == agoragentic-desktop ]]
+          node scripts/generate-avatar-loops-manifest.cjs --check --probe
           [[ "$version" =~ ^(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)$ ]]
           publish=false
           channel=build
@@ -189,6 +192,9 @@ jobs:
             ${{ needs.prepare.outputs.project }}/.build-cache/packages/**/parity/receipt.json
             ${{ needs.prepare.outputs.project }}/.build-cache/packages/**/parity/*.png
             ${{ needs.prepare.outputs.project }}/.build-cache/packages/**/parity/failure.txt
+            ${{ needs.prepare.outputs.project }}/.build-cache/packages/**/artwork/receipt.json
+            ${{ needs.prepare.outputs.project }}/.build-cache/packages/**/artwork/*.png
+            ${{ needs.prepare.outputs.project }}/.build-cache/packages/**/artwork/failure.txt
           include-hidden-files: true
           if-no-files-found: warn
           retention-days: 7
@@ -359,6 +365,9 @@ jobs:
             ${{ needs.prepare.outputs.project }}/.build-cache/**/parity/receipt.json
             ${{ needs.prepare.outputs.project }}/.build-cache/**/parity/*.png
             ${{ needs.prepare.outputs.project }}/.build-cache/**/parity/failure.txt
+            ${{ needs.prepare.outputs.project }}/.build-cache/**/artwork/receipt.json
+            ${{ needs.prepare.outputs.project }}/.build-cache/**/artwork/*.png
+            ${{ needs.prepare.outputs.project }}/.build-cache/**/artwork/failure.txt
           include-hidden-files: true
           if-no-files-found: warn
           retention-days: 7

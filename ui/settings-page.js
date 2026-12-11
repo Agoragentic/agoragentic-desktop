@@ -364,10 +364,10 @@ export async function mountSettingsPage(root, settings, { app, navigate, notify,
     select.setAttribute("aria-label", "Agent portrait motion");
     for (const [v, t] of [["calm", "Calm"], ["normal", "Normal"], ["lively", "Lively"], ["off", "Off"]]) select.append(new Option(t, v));
     select.value = motionLevel();
-    select.onchange = () => { try { localStorage.setItem("agoragentic.portraitMotion", select.value); } catch {} notify?.("Portrait motion: " + select.options[select.selectedIndex].text + "."); };
+    select.onchange = () => { try { localStorage.setItem("agoragentic.portraitMotion", select.value); } catch {} window.dispatchEvent(new CustomEvent("agoragentic:portrait-motion")); notify?.("Portrait motion: " + select.options[select.selectedIndex].text + "."); };
     const row = el("label", "settings-kv");
     row.append(el("span", "", "Agent portrait motion"), select);
-    card.append(row, el("p", "muted", "How much the animal agents move: on hover, while they work or talk, and the occasional blink. Off keeps them still, as does Windows' reduce motion setting."));
+    card.append(row, el("p", "muted", "How much the animal agents move while visible. Some portraits use short local loops; others use the lightweight procedural painting. Off keeps them still, as does Windows' reduce motion setting."));
     sections.desktop.append(card);
   }
 
