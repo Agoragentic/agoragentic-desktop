@@ -401,6 +401,7 @@ function createModelLibrary({
         hw,
         catalog.map((x) => ({ ...x, installed: present(installed()[x.id]) })),
         availableDiskMiB,
+        { preferStarter: true },
       );
       return details.model
         ? { ...details.model, recommendation: { reason: details.reason, budgetMiB: details.budgetMiB, availableDiskMiB, backend: hw.backend } }

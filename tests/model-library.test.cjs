@@ -13,6 +13,7 @@ const {
   parseVulkanDevices,
   inspectHardware,
   recommendModel,
+  recommendationDetails,
 } = require("../src/hardware.cjs");
 const parent = path.resolve(__dirname, "..");
 
@@ -150,6 +151,31 @@ test("recommendation includes fit guidance without changing the selected model",
   assert.equal(choice.recommendation.backend, "vulkan");
   assert.ok(choice.recommendation.budgetMiB > choice.sizeMiB);
   assert.equal(f.state().modelLibrary?.selected, undefined);
+});
+
+test("Quick Setup prefers Liquid over larger fitting models and never changes saved choices", async t => {
+  const f = await fixture(t, undefined, CATALOG);
+  const choice = await f.lib("recommend");
+  assert.equal(choice.id, "liquid-fusion-vl-2b-q4km");
+  assert.match(choice.recommendation.reason, /Preferred local starter/);
+  assert.equal(choice.totalBytes, choice.bytes + choice.projector.bytes);
+  assert.equal(f.state().modelLibrary?.selected, undefined);
+  assert.equal(f.state().settings, undefined);
+});
+
+test("preferred starter reserves runtime memory and returns to the included fallback when it cannot fit", () => {
+  const pick = (hw, disk = Infinity, catalog = CATALOG) => recommendationDetails(hw, catalog, disk, {preferStarter:true}).model;
+  const cpu = {backend:"cpu",ramMiB:32000,availableRamMiB:16000};
+  assert.equal(pick(cpu).id, "liquid-fusion-vl-2b-q4km");
+  assert.equal(pick({...cpu,availableRamMiB:3000}), null);
+  assert.equal(pick(cpu, 200), null);
+  assert.equal(pick({...cpu,availableRamMiB:NaN}), null);
+  const gpu = {...cpu,backend:"vulkan",vulkanDevice:{index:1,freeMiB:8000}};
+  assert.equal(pick(gpu).id, "liquid-fusion-vl-2b-q4km");
+  assert.equal(pick({...gpu,availableRamMiB:2000}), null, "loading also needs host RAM");
+  assert.equal(pick({...gpu,vulkanDevice:{index:1,freeMiB:3300}}), null, "leave the execution reserve in GPU memory");
+  assert.equal(pick(cpu, 0, CATALOG.map(x=>({...x,installed:true}))).id, "liquid-fusion-vl-2b-q4km");
+  assert.equal(recommendModel(cpu,CATALOG).id, "qwen3-14b-q4km", "generic planner still compares all models");
 });
 test("hardware selects discrete Vulkan even when Intel advertises more shared VRAM", async () => {
   if (process.platform !== "win32") return;

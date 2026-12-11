@@ -1435,8 +1435,8 @@ function renderChat(root, chat, settings, { historyScroll } = {}) {
   switchModel.replaceWith(pick);
   if ((chipAgent?.model?.provider || settings.provider) === "starter") {
     const upgrade = el("div", "model-upgrade-hint");
-    const modelHint = el("span", "", "Using the basic offline starter. Find and test a model matched to this computer.");
-    upgrade.append(modelHint, button("Model setup", "btn ghost small", () => navigate("setup")));
+    const modelHint = el("span", "", "Using Qwen 0.5B for low-memory replies. Try Liquid Fusion 2B if this computer has room.");
+    upgrade.append(modelHint, button("Try Liquid Fusion", "btn ghost small", () => navigate("setup")));
     compose.append(upgrade);
     void api.settings("workRouting").then(route => {
       if (!upgrade.isConnected || !route.ready || !route.enabled) return;

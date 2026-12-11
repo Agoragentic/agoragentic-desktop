@@ -119,7 +119,7 @@ export async function openModelPicker(app, { onSaved, openSettings, openSetup, a
     body.replaceChildren(row("Runtime", rtSelect), modelRow, effortRow, note);
     const routing = data.workRouting;
     if (routing?.ready) body.append(el("p", "muted model-picker-note", "Automatic local routing is " + (routing.enabled ? "on" : "off") + ". Work model: " + (routing.target?.label || routing.model?.model) + ". " + (agent ? "Choose Default to allow harder work to use it; a specific model pins this agent to that choice." : "Harder requests can use it when you select a smaller local model. Change routing in Settings → Models.")));
-    else body.append(el("p", "muted model-picker-note", "The included 0.5B model is a basic offline starter. Find a model for this computer to download, test and enable a stronger local Work model."));
+    else body.append(el("p", "muted model-picker-note", "Qwen 0.5B is the low-memory fallback. Quick setup checks whether Liquid Fusion VL 2B fits this computer, downloads it to your chosen drive and tests a reply before switching."));
     const selectedAgent = data.capabilities?.selectedAgentRuntime && data.capabilities.agentRuntimes?.[data.capabilities.selectedAgentRuntime];
     if (selectedAgent) body.append(el("p", "muted model-picker-note", "Local conversation mode: " + selectedAgent.label + ". " + capabilityDetails(selectedAgent)));
 

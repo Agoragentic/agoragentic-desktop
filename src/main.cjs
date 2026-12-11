@@ -802,6 +802,8 @@ async function start() {
   let market = createMarket({ getToken });
   let verified;
   async function setup(action, input) {
+    if (action === "openLicense")
+      return shell.openExternal("https://huggingface.co/adriandj3/Liquid-Fusion-VL-2B/blob/7c95c7bbfb2cf7d97ca23f36ffb266e2ee491dbc/LICENSE").then(() => true);
     if (action === "inspect") {
       const cpus = os.cpus(),
         disk = fs.statfsSync(directory);
@@ -857,6 +859,7 @@ async function start() {
               ? { chat_template_kwargs: { enable_thinking: false } }
               : {}),
             max_tokens: 64,
+            temperature: 0,
             stream: false,
           }),
         },
@@ -865,6 +868,8 @@ async function start() {
       );
       const reply = data.choices?.[0]?.message?.content?.trim();
       if (!reply) throw new Error("The model returned no text.");
+      if (!/^ready[.!]?$/i.test(reply))
+        throw new Error("The model replied but did not pass the instruction check. Retry the test or choose another model.");
       verified = {
         provider: input.provider,
         ...(input.provider === "library" ? { libraryId: input.id } : {}),
