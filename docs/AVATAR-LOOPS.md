@@ -8,7 +8,8 @@ download media, or persist playback state on a customer's computer.
 The source candidate includes the six existing website characters and the
 six reviewed pilot characters: otter, falcon, axolotl, elephant, puffin and
 snow leopard, plus the hummingbird, badger, tree frog, lemur, penguin, hippo,
-peacock, anteater, turtle, koala, hoopoe, walrus, mantis, lynx and wombat. The remaining 73
+peacock, anteater, turtle, koala, hoopoe, walrus, mantis, lynx, wombat,
+fire salamander, giraffe, secretary bird, hedgehog and eagle ray. The remaining 68
 portraits are still in the generation batch;
 this candidate does not claim that those clips exist yet.
 

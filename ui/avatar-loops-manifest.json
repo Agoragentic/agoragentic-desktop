@@ -26,6 +26,11 @@
     23,
     24,
     25,
+    26,
+    27,
+    28,
+    29,
+    30,
     31,
     55
   ],
@@ -233,6 +238,46 @@
     "avatar-loop-025-working.mp4": {
       "bytes": 285366,
       "sha256": "e9c8d4b381915bc6d468ce75a8b5f45fec1c0810007436ac0c4e8bffa8fb53d3"
+    },
+    "avatar-loop-026-idle.mp4": {
+      "bytes": 277155,
+      "sha256": "825e96f960637ff76f088bbacfe77f04cb033eb4623f165d2165e03e6c4f8f75"
+    },
+    "avatar-loop-026-working.mp4": {
+      "bytes": 255268,
+      "sha256": "f30d476c124743744d17e6c52e95d806774ea6238bf291b4662de9abc308e7bc"
+    },
+    "avatar-loop-027-idle.mp4": {
+      "bytes": 248553,
+      "sha256": "d67e9a0c6febfd0c4eb22b0c7349416dbb80f7821ebabd46704948501139329f"
+    },
+    "avatar-loop-027-working.mp4": {
+      "bytes": 239815,
+      "sha256": "e96db1198e3bca59e6133f0004658623d921eaa69826cafb1994ea720e1f6bec"
+    },
+    "avatar-loop-028-idle.mp4": {
+      "bytes": 229953,
+      "sha256": "8170d5d9baf2774025c08316ee02620fa427944778c9b66df58f48796bc0ca30"
+    },
+    "avatar-loop-028-working.mp4": {
+      "bytes": 232449,
+      "sha256": "7ee23852fce19a63aedf03f552787756ddd56dfdadf50773a2807e072b907e52"
+    },
+    "avatar-loop-029-idle.mp4": {
+      "bytes": 315856,
+      "sha256": "0395c80c4ac124ab7193817953f292701ab916d816731a1e14c4df8500aa24d9"
+    },
+    "avatar-loop-029-working.mp4": {
+      "bytes": 362297,
+      "sha256": "87751cf36b97d783bccb7e2785a8c40346f8007ec83c10906527f9115fdda36b"
+    },
+    "avatar-loop-030-idle.mp4": {
+      "bytes": 302537,
+      "sha256": "80469c7c00c6d7b754233635f050fae8434087950beb0ec17f8734a8f53bfeab"
+    },
+    "avatar-loop-030-working.mp4": {
+      "bytes": 259552,
+      "sha256": "9922af3a8a51191e73f4ee1628f1bb0b090552cf30427865181719564c554fcb"
     },
     "avatar-loop-031-idle.mp4": {
       "bytes": 285596,
