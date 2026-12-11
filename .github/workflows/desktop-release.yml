@@ -212,7 +212,10 @@ jobs:
 
   macos:
     needs: prepare
-    runs-on: macos-15
+    # The standard 7 GB VM is retained in PR behavior/recovery checks. Native
+    # Liquid setup needs enough actual free memory to preserve the app's reserve.
+    runs-on: macos-15-xlarge
+    timeout-minutes: 60
     env:
       AG_LIQUID_MODEL_DIR: ${{ github.workspace }}/.build-cache/liquid-models
     environment: ${{ needs.prepare.outputs.channel == 'stable' && 'desktop-macos-signing' || 'desktop-build' }}

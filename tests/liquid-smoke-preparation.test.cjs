@@ -39,6 +39,8 @@ test("clean opt-in directory downloads and verifies the pinned pair", async (t) 
   const fetchImpl = async () => { calls++; return new Response(calls === 1 ? blob : projectorBlob); };
   const result = await prepareLiquidModel({ modelRoot: f.root, catalog: [spec], fetchImpl });
   assert.equal(result.verified, true); assert.equal(result.reused, false); assert.equal(calls, 2);
+  assert.equal(result.modelPath, path.join(f.root, spec.file));
+  assert.equal(result.projectorPath, path.join(f.root, spec.projector.file));
   assert.equal(JSON.parse(await fs.readFile(result.noticePath, "utf8")).license, "lfm-1.0");
 });
 

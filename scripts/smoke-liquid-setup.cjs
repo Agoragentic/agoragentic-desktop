@@ -8,14 +8,15 @@ const modelDirectory = process.env.AG_LIQUID_MODEL_DIR;
 if (!output || !path.isAbsolute(output) || fs.existsSync(output)) throw Error("Set AG_LIQUID_SMOKE_DIR to a new absolute directory.");
 if (!modelDirectory || !path.isAbsolute(modelDirectory)) throw Error("Set AG_LIQUID_MODEL_DIR to the existing model directory.");
 const spec = require("../src/catalog.json").find(x => x.preferredStarter);
-for (const file of [spec.file, spec.projector.file])
-  assert.ok(fs.existsSync(path.join(modelDirectory, "Liquid-Fusion-VL-2B", file)), "This test reuses existing files; it must not download a model.");
+const preparedDirectory = [modelDirectory, path.join(modelDirectory, "Liquid-Fusion-VL-2B")]
+  .find(directory => [spec.file, spec.projector.file].every(file => fs.existsSync(path.join(directory, file))));
+assert.ok(preparedDirectory, "This test reuses an existing complete pair in the model folder or its publisher subfolder; it must not download a model.");
 const profile = path.join(output, "profile"); fs.mkdirSync(profile, { recursive: true });
 fs.writeFileSync(path.join(profile, "workspace.json"), JSON.stringify({ version: 1, conversations: [],
   settings: { provider: "starter", model: "", theme: "light", uiScale: 1.1 },
   modelLibrary: { directory: modelDirectory, models: {} },
   autopilot: { enabled: false, everEnabled: true, paused: true, running: false } }));
-const report = { ok: false, platform: process.platform, arch: process.arch, checks: [], pageErrors: [], output, profile, startedAt: new Date().toISOString() };
+const report = { ok: false, platform: process.platform, arch: process.arch, preparedDirectory, checks: [], pageErrors: [], output, profile, startedAt: new Date().toISOString() };
 let desktop, page;
 const save = () => fs.writeFileSync(path.join(output, "receipt.json"), JSON.stringify(report, null, 2));
 const launch = () => _electron.launch({ executablePath: path.resolve(process.argv[2]), args: [], timeout: 45000,
@@ -25,6 +26,7 @@ async function ready() { page = await desktop.firstWindow(); page.setDefaultTime
   try {
     desktop = await launch(); await ready();
     report.version = await desktop.evaluate(({ app }) => app.getVersion());
+    report.hardware = await page.evaluate(() => window.workspace.library("hardware", { refresh: true }));
     await page.getByRole("button", { name: "Set up a local model", exact: true }).click();
     const quick = page.locator('[data-action="quick"]');
     await quick.filter({ hasText: "Liquid Fusion" }).waitFor();
