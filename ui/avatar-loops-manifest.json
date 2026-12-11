@@ -32,6 +32,7 @@
     29,
     30,
     31,
+    32,
     55
   ],
   "variants": [
@@ -286,6 +287,14 @@
     "avatar-loop-031-working.mp4": {
       "bytes": 301799,
       "sha256": "81bab6efdd99db6eb42c08f391422603153d6bad04e0f0724a69891092aaeb3d"
+    },
+    "avatar-loop-032-idle.mp4": {
+      "bytes": 255811,
+      "sha256": "fd8087cb3dcb31827bd569ebdebe92a464effa94a7584d7c519fa7d951624227"
+    },
+    "avatar-loop-032-working.mp4": {
+      "bytes": 256114,
+      "sha256": "72f0904e782f801067464c69c7957afdf3bef72e33377e5cb8ef57e9dab71d80"
     },
     "avatar-loop-055-idle.mp4": {
       "bytes": 328969,
