@@ -7,7 +7,8 @@ download media, or persist playback state on a customer's computer.
 
 The source candidate includes the six existing website characters and the
 six reviewed pilot characters: otter, falcon, axolotl, elephant, puffin and
-snow leopard. The remaining 88 portraits are still in the generation batch;
+snow leopard, plus the hummingbird, badger and tree frog. The remaining 85
+portraits are still in the generation batch;
 this candidate does not claim that those clips exist yet.
 
 ## Adding reviewed media
