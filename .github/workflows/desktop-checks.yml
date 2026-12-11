@@ -34,7 +34,7 @@ jobs:
       - name: Check proactive privacy, vendored Risk Fork provenance and package dependency closure
         run: node --test tests/proactive.test.cjs tests/package-license.test.cjs tests/component-manifest.test.cjs tests/risk-fork-vendored-admission.test.cjs tests/risk-fork-enforcement.test.cjs tests/risk-fork-enforcement-wiring.test.cjs
       - name: Check setup and wallet recovery behavior
-        run: node --test tests/setup-managed-resources.test.cjs tests/resource-plan.test.cjs tests/wallet-connect.test.cjs tests/wallet-funding.test.cjs tests/wallet-connect-relay.test.cjs tests/wallet-browser.test.cjs tests/wallet.test.cjs tests/wallet-browser-ui.test.cjs tests/wallet-browser-assets.test.cjs tests/wallet-ui.test.cjs
+        run: node --test tests/model-library.test.cjs tests/liquid-smoke-preparation.test.cjs tests/work-routing.test.cjs tests/work-routing-integration.test.cjs tests/setup-managed-resources.test.cjs tests/resource-plan.test.cjs tests/wallet-connect.test.cjs tests/wallet-funding.test.cjs tests/wallet-connect-relay.test.cjs tests/wallet-browser.test.cjs tests/wallet.test.cjs tests/wallet-browser-ui.test.cjs tests/wallet-browser-assets.test.cjs tests/wallet-ui.test.cjs
       - name: Check optional Google access and large chat histories
         run: node --test tests/account-oauth.test.cjs tests/google-workspace-mcp.test.cjs tests/google-workspace-viewer.test.cjs tests/google-workspace-ui.test.cjs tests/google-workspace-isolation.test.cjs tests/connected-apps.test.cjs tests/profile-setup-ui.test.cjs tests/connections-status.test.cjs tests/user-profile.test.cjs tests/history-performance.test.cjs tests/scan-scheduler.test.cjs
 

@@ -228,6 +228,9 @@ for ARCH in "${ARCHES[@]}"; do
     node scripts/smoke-personal-agent.cjs "$APP/Contents/MacOS/$PRODUCT" || { echo "The verified app failed its startup test." >&2; exit 1; }
     node scripts/smoke-usage-reporting.cjs "$APP/Contents/MacOS/$PRODUCT" || { echo "The verified app failed its usage consent and restart test." >&2; exit 1; }
     node scripts/smoke-local-setup.cjs "$APP/Contents/MacOS/$PRODUCT" || { echo "The verified app failed local model inference and restart checks." >&2; exit 1; }
+    if [ -n "${AG_LIQUID_MODEL_DIR:-}" ]; then
+      AG_LIQUID_SMOKE_DIR="$BUILD/liquid" node scripts/smoke-liquid-setup.cjs "$APP/Contents/MacOS/$PRODUCT" || { echo "The verified app failed Liquid inference, restart or Qwen fallback checks." >&2; exit 1; }
+    fi
     node scripts/smoke-model-discovery.cjs "$APP/Contents/MacOS/$PRODUCT" || { echo "The verified app failed responsive model discovery checks." >&2; exit 1; }
     node scripts/smoke-wallet-installed.cjs "$APP/Contents/MacOS/$PRODUCT" || { echo "The verified app failed wallet onboarding and restart checks." >&2; exit 1; }
     AG_RISK_FORK_SMOKE_DIR="$BUILD/risk-fork" node scripts/smoke-risk-fork-packaged.cjs "$APP/Contents/MacOS/$PRODUCT" || { echo "The verified app failed local Risk Fork enforcement acceptance." >&2; exit 1; }

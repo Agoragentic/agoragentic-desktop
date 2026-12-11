@@ -52,6 +52,8 @@ jobs:
   windows:
     needs: prepare
     runs-on: windows-2022
+    env:
+      AG_LIQUID_MODEL_DIR: ${{ github.workspace }}/.build-cache/liquid-models
     defaults:
       run:
         working-directory: ${{ needs.prepare.outputs.project }}
@@ -75,6 +77,14 @@ jobs:
           $env:TEMP = (node -p "require('node:fs').realpathSync.native(process.argv[1])" $scratch)
           $env:TMP = $env:TEMP
           node --test --test-reporter=tap tests/*.test.cjs
+      - name: Cache checksum-pinned Liquid test weights
+        uses: actions/cache@v4
+        with:
+          path: ${{ env.AG_LIQUID_MODEL_DIR }}
+          key: liquid-smoke-${{ runner.os }}-7c95c7bb-1e6ff29f-af1c740e
+      - name: Prepare Liquid model and projector for native qualification
+        timeout-minutes: 15
+        run: node scripts/prepare-liquid-smoke.cjs
       - name: Package and launch the Windows app
         shell: pwsh
         env:
@@ -122,10 +132,23 @@ jobs:
           if ($LASTEXITCODE) { exit $LASTEXITCODE }
           node scripts/smoke-local-setup.cjs $exe
           if ($LASTEXITCODE) { exit $LASTEXITCODE }
+          $env:AG_LIQUID_SMOKE_DIR = Join-Path $env:RUNNER_TEMP 'desktop-liquid-smoke'
+          node scripts/smoke-liquid-setup.cjs $exe
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
           node scripts/smoke-model-discovery.cjs $exe
           if ($LASTEXITCODE) { exit $LASTEXITCODE }
           node scripts/smoke-wallet-installed.cjs $exe
           if ($LASTEXITCODE) { exit $LASTEXITCODE }
+      - name: Retain Windows Liquid qualification
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: liquid-model-windows
+          path: |
+            ${{ runner.temp }}/desktop-liquid-smoke/receipt.json
+            ${{ runner.temp }}/desktop-liquid-smoke/*.png
+          if-no-files-found: warn
+          retention-days: 7
       - name: Retain Windows wallet qualification
         if: always()
         uses: actions/upload-artifact@v4
@@ -189,7 +212,12 @@ jobs:
 
   macos:
     needs: prepare
-    runs-on: macos-15
+    # The standard 7 GB VM is retained in PR behavior/recovery checks. Native
+    # Liquid setup needs enough actual free memory to preserve the app's reserve.
+    runs-on: macos-15-xlarge
+    timeout-minutes: 60
+    env:
+      AG_LIQUID_MODEL_DIR: ${{ github.workspace }}/.build-cache/liquid-models
     environment: ${{ needs.prepare.outputs.channel == 'stable' && 'desktop-macos-signing' || 'desktop-build' }}
     defaults:
       run:
@@ -209,7 +237,7 @@ jobs:
             "$ELECTRON_BIN" >/dev/null
       - name: Test Mac models, scheduling, privacy and updates
         run: >-
-          node --test tests/mac-platform.test.cjs tests/model-library.test.cjs
+          node --test tests/mac-platform.test.cjs tests/model-library.test.cjs tests/liquid-smoke-preparation.test.cjs
           tests/work-routing.test.cjs tests/work-routing-integration.test.cjs
           tests/subscription-runtimes.test.cjs tests/models-page-ui.test.cjs
           tests/messaging-gateways.test.cjs tests/messaging-gateways-ui.test.cjs tests/messaging-replies.test.cjs tests/messaging-service.test.cjs tests/messaging-progress.test.cjs
@@ -227,6 +255,14 @@ jobs:
           export AG_FUNDING_SMOKE_DIR="$PWD/.smoke-wallet-funding"
           node scripts/smoke-wallet-funding.cjs
           AG_WALLET_RELAY_DIR="$PWD/.smoke-wallet-relay" node scripts/smoke-wallet-relay.cjs
+      - name: Cache checksum-pinned Liquid test weights
+        uses: actions/cache@v4
+        with:
+          path: ${{ env.AG_LIQUID_MODEL_DIR }}
+          key: liquid-smoke-${{ runner.os }}-7c95c7bb-1e6ff29f-af1c740e
+      - name: Prepare Liquid model and projector for native qualification
+        timeout-minutes: 15
+        run: node scripts/prepare-liquid-smoke.cjs
       - name: Package and launch the Apple Silicon disk image
         env:
           CSC_LINK: ${{ needs.prepare.outputs.channel == 'stable' && secrets.MACOS_CSC_LINK || '' }}
@@ -255,6 +291,17 @@ jobs:
           package_status=${PIPESTATUS[0]}
           set -e
           exit "$package_status"
+      - name: Retain Mac Liquid qualification
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: liquid-model-macos
+          path: |
+            ${{ needs.prepare.outputs.project }}/.build-cache/**/liquid/receipt.json
+            ${{ needs.prepare.outputs.project }}/.build-cache/**/liquid/*.png
+          include-hidden-files: true
+          if-no-files-found: warn
+          retention-days: 7
       - name: Retain Mac packaging diagnostic
         if: ${{ always() && needs.prepare.outputs.channel != 'stable' }}
         uses: actions/upload-artifact@v4

@@ -14,6 +14,30 @@ const setupEnd = mainSource.indexOf("\n  const projectIO = {", setupStart);
 assert.ok(setupStart >= 0 && setupEnd > setupStart, "actual setup function must remain extractable");
 const setupSource = mainSource.slice(setupStart, setupEnd).trim();
 
+test("setup rejects a nonempty nonsense reply and cannot activate it", async () => {
+  const f = harness({query:async()=>({choices:[{message:{content:"DOKOKOK"}}]})});
+  await assert.rejects(f.setup("verify",{provider:"library",id:"selected"}), /instruction check/);
+  assert.equal(f.context.verified, null);
+  assert.equal(f.active, 0);
+  await assert.rejects(f.setup("finish",{provider:"library",id:"selected",model:"selected"}), /Verify the selected model/);
+});
+
+test("setup accepts the requested word with ordinary casing or punctuation", async () => {
+  for(const content of ["Ready", "ready.", "READY!"]){
+    const f = harness({query:async()=>({choices:[{message:{content}}]})});
+    assert.equal((await f.setup("verify",{provider:"library",id:"selected"})).reply, content);
+    assert.equal(f.active, 0);
+  }
+});
+
+test("setup license opens the pinned publisher license without accepting a supplied URL", async () => {
+  const f = harness(), opened = [];
+  f.context.shell = {openExternal: async url => opened.push(url)};
+  await f.setup("openLicense", {url:"https://example.invalid"});
+  assert.deepEqual(opened, ["https://huggingface.co/adriandj3/Liquid-Fusion-VL-2B/blob/7c95c7bbfb2cf7d97ca23f36ffb266e2ee491dbc/LICENSE"]);
+  assert.equal(f.queryCalls, 0);
+});
+
 function harness({ query = async () => ({ choices: [{ message: { content: "Ready" } }] }), libraryFailure = false } = {}) {
   const state = {
     modelLibrary: { selected: "selected", models: { selected: { id: "selected", sha256: "sha", path: "D:/selected.gguf" } } },

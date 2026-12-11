@@ -1,21 +1,20 @@
-# Agoragentic Desktop 0.19.17
+# Agoragentic Desktop 0.19.18
 
-Slack and Discord activity now updates in open chats and connector panels as work progresses. You can see whether a reply is waiting for resources, preparing a model, or being delivered, without losing unsaved settings or your cursor position. Completed replies retain their delivery receipts after restart.
+Quick Setup now recommends **Liquid Fusion VL 2B** when the computer has enough available memory and storage. It verifies the pinned model and vision files, checks a real response, and selects the model only after that check passes. The recommendation leaves memory available for other applications. Existing verified files are reused.
 
-Wallet connection panels now refresh when the connection changes, show refresh failures, and release their listeners when you navigate away. A closed Coinbase / Base browser connection says **Connection ended**. Google sign-in failures identify the failed stage without exposing credentials or provider response details.
+**Qwen2.5 0.5B stays included as the offline, low-memory fallback.** Liquid is a separate setup download, not an addition to the installer. Review its linked LFM license before downloading. Existing users keep their model settings and can choose **Try Liquid Fusion** in chat or open **Settings → Models**. Explicit model choices and approved Slack/Discord model selections are preserved.
 
-## Qualification and limits
+## Reliability and qualification
 
-- Native Windows and Apple Silicon package, recovery, and wallet fixture checks passed for the application changes. Stable publication additionally requires the release workflow's signed manifests, Mac notarization, and native upgrade acceptance.
-- Live Google read-only Gmail, Drive metadata, and Calendar tests passed on the AWS Mac. After a GUI restart, the connection persisted and another bounded Drive title lookup succeeded. The test account was then disconnected. Earlier Windows Google receipts remain separate evidence. Google stays optional and in **Testing**; public onboarding is not yet qualified, and the temporary viewer does not import data into agent memory or automation.
-- Live Coinbase / Base pairing and disconnect passed on Windows and Mac with the preceding candidate, without signatures or transactions. These results do not qualify WalletConnect QR pairing or wallet settlement.
-- Private Slack and Discord reply delivery and restart receipts were exercised on Windows and Mac. The Mac Discord gateway remained enabled across restart without duplicating its completed reply. Test gateways were stopped afterward.
-- **Known model limitation:** both Mac replies from the included Qwen starter returned `DOKOKOK` instead of the requested exact phrase. Delivery and persistence passed; response fidelity failed. The cause is not established, and this release does not claim to fix model response quality. Review generated replies before relying on them and choose a suitable model for your work.
+- Setup now rejects responses that fail its instruction check instead of treating any nonempty answer as success. Settings such as UI scale are preserved when setup finishes.
+- A suitable, verified local model can handle harder agent work through the existing work-routing controls. Under memory pressure, ordinary text chat can fall back through CPU execution to Qwen. Image requests cannot fall back to a text-only model; pinned Slack and Discord replies wait for their approved model.
+- Native release checks exercise Liquid setup, an exact chat reply, model and chat persistence after restart, and the included Qwen fallback on Windows and Apple Silicon. The Mac check requires actual Metal inference.
+- A basic reply check is not a general accuracy guarantee. Review agent results and their tool receipts. This release does not claim that a larger model can perform actions without tools, sources, schedules or the necessary approvals.
 
-See the [connection guide](CONNECTORS.md) and [wallet preview guide](WALLET_FUNDING_PREVIEW.md) for the supported paths and remaining qualification gaps.
+Google remains optional and in Testing. The existing connection and wallet qualification limits are documented in the [connection guide](CONNECTORS.md) and [wallet preview guide](WALLET_FUNDING_PREVIEW.md).
 
 ## Updating
 
 Use **Restart to Update** when Desktop offers this version. Updates preserve the existing workspace; uninstalling is unnecessary. See [reliability and recovery](RELIABILITY-AND-RECOVERY.md) before downgrading or restoring an older build.
 
-Windows remains unsigned. The stable Mac installer requires Developer ID signing and notarization. Candidate builds are not offered as the stable update until native Windows and Mac upgrade acceptance passes.
+Windows remains unsigned. Stable Mac installers use Developer ID signing and notarization. The candidate is not offered as the stable update until native Windows and Mac upgrade acceptance passes.
