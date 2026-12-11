@@ -28,7 +28,7 @@
   }
   function finish(message) {
     active = false; generation++; token = null; session = null; pending = null;
-    clearInterval(timer); connect.disabled = true; sign.disabled = true; reject.disabled = true; disconnect.disabled = true;
+    clearInterval(timer); connect.disabled = true; connect.textContent = "Connection ended"; sign.disabled = true; reject.disabled = true; disconnect.disabled = true;
     $("request").hidden = true; $("details").textContent = ""; $("account").textContent = ""; report(message);
   }
   async function cancel(message) {
