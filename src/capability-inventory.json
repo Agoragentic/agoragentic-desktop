@@ -1876,8 +1876,8 @@
     }
   ],
   "bindings": {
-    "docs/CONNECTORS.md": "fbf635e4e5e5af53f2d94411e6bb7a74c42adc4b0a4cfb2c0ca1c48b2b23a003",
-    "docs/WALLET_FUNDING_PREVIEW.md": "75f4acf60d62bf76532793b17171749080bde340814a88fde664eda3da670e26",
+    "docs/CONNECTORS.md": "447972de8b0f585eb70bb1f7852db5cbac6b11177532a8fe77fff0cb3118bac3",
+    "docs/WALLET_FUNDING_PREVIEW.md": "f575a12bf878dfd5bd5a1e82670d57860c940dc23de5baeaae526ce08385c7a5",
     "scripts/generate-capability-inventory.cjs": "47a7e41f5be0a05b9d678eca6bb6917bb546a55ba5b6977be60a9e8277b515ad",
     "src/account-oauth.cjs": "50d2f7c9ac2a1d7c96f6cae51f8d0713c00ddf84af68bb4bf967522d30d5c05a",
     "src/agent-browser.cjs": "c17c5936d1675c870477db3aae04628f4eeaf4c509f108eb1ebeb660d4db8f58",

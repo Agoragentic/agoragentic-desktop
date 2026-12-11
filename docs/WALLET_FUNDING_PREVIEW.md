@@ -67,22 +67,25 @@ The opt-in `scripts/smoke-wallet-relay.cjs` uses the actual Desktop adapter and
 two real SDK clients over the WalletConnect relay. Its disposable peer approves
 a synthetic Base Sepolia account and rejects signing with code 4001. This checks
 the transport boundary; it is not a MetaMask/Coinbase wallet UI test or a payment.
-The synthetic Windows run passed. The packaged Windows pilot separately completed
-a real Coinbase browser connection on Base Sepolia with a zero-balance observation;
-no signing, transfer or paid request was made. Native CI repeats the synthetic route on Windows and Apple Silicon,
-alongside the synthetic funding UI and actual packaged main/preload onboarding
-and configuration-restart checks (`scripts/smoke-wallet-installed.cjs`). CI
-results must be observed before claiming the Mac route is qualified. The real
-Windows Coinbase result does not qualify Mac live-account pairing or WalletConnect
-QR interoperability.
+The synthetic Windows run passed. A packaged Coinbase/Base browser connection on
+Base Sepolia also completed on the Windows candidate, and the isolated Mac
+predecessor source `816c94cbc87890e850b21cf9df66b0ebe5426cbc` completed a real
+Coinbase browser connection and disconnect on Base Sepolia. In the latest Mac
+pairing test, no balance query, signing, transfer, spending grant or paid request
+was made; the receipt recorded only the public wallet suffix and did not verify
+provider-side revocation. Native CI repeats the synthetic route on Windows and
+Apple Silicon, alongside the synthetic funding UI and actual packaged main/preload
+onboarding and configuration-restart checks (`scripts/smoke-wallet-installed.cjs`).
+These results do not qualify Coinbase settlement, WalletConnect QR interoperability,
+or real-money use.
 
 `scripts/smoke-wallet-browser.cjs` loads the actual pinned Coinbase SDK in native
 Electron without invoking a wallet method, then exercises a separate synthetic
 provider with external network blocked. It verifies explicit signing, rejection,
 disconnect and restart. This is not a real Coinbase account or popup test.
 
-For 0.19.14, native Mac CI qualifies the synthetic route; live Mac wallet account
-tests remain pending. Release acceptance still requires exact packaged Windows
+Native Mac CI exercised the synthetic route for candidate source `29237f8`, and
+the isolated Mac predecessor qualifies pairing/disconnect only. Release 0.19.17 acceptance still requires exact packaged Windows
 and macOS dependencies/OS encryption, upgrade migration and recovery. Real-money
 use additionally needs consumer-wallet settlement qualification and a production-suitable RPC service. Base's public RPC
 is rate-limited/best effort. No real-money payment has been qualified by these
