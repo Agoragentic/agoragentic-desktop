@@ -115,6 +115,6 @@ jobs:
       - uses: actions/setup-node@v4
         with: { node-version: 24 }
       - name: Install ffprobe
-        run: sudo apt-get update && sudo apt-get install -y --no-install-recommends ffmpeg
+        run: bash scripts/ensure-ci-ffprobe.sh
       - run: node scripts/generate-avatar-loops-manifest.cjs --check --probe
       - run: node --test tests/avatar-video-media-validation.test.cjs
