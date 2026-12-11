@@ -9,6 +9,7 @@ let app;
   app=await _electron.launch({executablePath:process.argv[2]||require("electron"),args:process.argv[2]?[]:[root],
     env:{...process.env,ELECTRON_RUN_AS_NODE:undefined,AGORAGENTIC_DESKTOP_DATA:path.join(out,"profile")},timeout:45000});
   const page=await app.firstWindow();page.setDefaultTimeout(20000);
+  const windowHandle=await app.browserWindow(page);
   if(!(await page.evaluate(()=>window.workspace.settings("get"))).setupComplete){
     await page.getByRole("button",{name:"Set up a local model",exact:true}).click();
     await page.getByRole("button",{name:"Open workspace without setup",exact:true}).click();
@@ -26,12 +27,12 @@ let app;
   const playback=await portrait.evaluate(c=>({species:c.title,rosterId:c.dataset.avatarLoop,state:c.dataset.avatarLoopState,videoBacked:!c._motion}));
   assert.equal(playback.state,'idle');
   assert.equal(playback.videoBacked,true);
-  await app.evaluate(({BrowserWindow})=>BrowserWindow.getAllWindows()[0].webContents.send('desk:resource-state',{level:'critical'}));
+  await windowHandle.evaluate(win=>win.webContents.send('desk:resource-state',{level:'critical'}));
   await page.evaluate(()=>new Promise(r=>requestAnimationFrame(()=>requestAnimationFrame(r))));
   const pressureFrame=await portrait.evaluate(c=>c.toDataURL());
   await page.evaluate(()=>new Promise(r=>setTimeout(r,125)));
-  assert.equal(await portrait.evaluate(c=>c.toDataURL()),pressureFrame,'memory pressure must stop portrait frames');
-  await app.evaluate(({BrowserWindow})=>BrowserWindow.getAllWindows()[0].webContents.send('desk:resource-state',{level:'normal'}));
+  assert.ok((await portrait.evaluate(c=>c.toDataURL()))===pressureFrame,'memory pressure must stop portrait frames');
+  await windowHandle.evaluate(win=>win.webContents.send('desk:resource-state',{level:'normal'}));
   await page.waitForFunction(previous=>document.querySelector('.agent-artwork canvas[data-avatar-loop]').toDataURL()!==previous,pressureFrame);
   const media = await page.evaluate(async () => {
     const {avatarLoopIds,avatarLoopPath}=await import('./avatar-video.js');
@@ -77,8 +78,7 @@ let app;
   await page.evaluate(()=>new Promise(r=>requestAnimationFrame(()=>requestAnimationFrame(r))));
   const stopped=await portrait.evaluate(c=>c.toDataURL());
   await page.evaluate(()=>new Promise(r=>setTimeout(r,250)));
-  assert.equal(await portrait.evaluate(c=>c.toDataURL()),stopped,'reduced motion must stop local portrait playback');
-  const windowHandle=await app.browserWindow(page);
+  assert.ok((await portrait.evaluate(c=>c.toDataURL()))===stopped,'reduced motion must stop local portrait playback');
   await windowHandle.evaluate(win=>{win.setFullScreen(false);win.unmaximize();win.setMinimumSize(600,600);win.setSize(780,900);});
   await page.waitForFunction(()=>innerWidth<800);
   assert.equal(await page.evaluate(()=>document.documentElement.scrollWidth>innerWidth),false);
