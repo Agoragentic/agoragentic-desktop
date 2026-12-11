@@ -15,7 +15,7 @@ fs.writeFileSync(path.join(profile, "workspace.json"), JSON.stringify({ version:
   settings: { provider: "starter", model: "", theme: "light", uiScale: 1.1 },
   modelLibrary: { directory: modelDirectory, models: {} },
   autopilot: { enabled: false, everEnabled: true, paused: true, running: false } }));
-const report = { ok: false, checks: [], pageErrors: [], output, profile, startedAt: new Date().toISOString() };
+const report = { ok: false, platform: process.platform, arch: process.arch, checks: [], pageErrors: [], output, profile, startedAt: new Date().toISOString() };
 let desktop, page;
 const save = () => fs.writeFileSync(path.join(output, "receipt.json"), JSON.stringify(report, null, 2));
 const launch = () => _electron.launch({ executablePath: path.resolve(process.argv[2]), args: [], timeout: 45000,
@@ -34,7 +34,7 @@ async function ready() { page = await desktop.firstWindow(); page.setDefaultTime
     assert.equal(report.recommendation.id, spec.id);
     report.reuse = await page.evaluate(id => window.workspace.library("download", { id }), spec.id);
     assert.equal(report.reuse.verified, true); assert.equal(report.reuse.reused, true);
-    report.checks.push("Pinned Liquid model and projector reused from D without a model download");
+    report.checks.push("Pinned Liquid model and projector reused from the verified model directory without a model download");
     await page.screenshot({ path: path.join(output, "setup.png") });
     // Real UI transfer -> checksum reuse -> managed reply test -> activation.
     await quick.click();
@@ -49,6 +49,10 @@ async function ready() { page = await desktop.firstWindow(); page.setDefaultTime
     assert.equal(settings.provider, "library"); assert.equal(settings.model, spec.id);
     assert.equal(settings.uiScale, 1.1);
     report.library = await page.evaluate(() => window.workspace.library("list"));
+    report.liquid = report.library.catalog.find(item => item.id === spec.id).testReceipt;
+    assert.ok(report.liquid?.testedAt, "Liquid setup did not retain its real reply receipt");
+    if (process.platform === "darwin" && process.arch === "arm64")
+      assert.equal(report.liquid.backend, "metal", "Apple Silicon must qualify Liquid on the native Metal path");
     report.routing = await page.evaluate(() => window.workspace.settings("workRouting"));
     assert.equal(report.routing.target.model, spec.id);
     report.checks.push("Quick Setup selected Liquid only after verified local instruction test; unrelated settings preserved");
