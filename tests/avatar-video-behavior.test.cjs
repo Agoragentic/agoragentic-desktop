@@ -76,6 +76,27 @@ test("restore restarts only stalled decoders once and cancels recovery under ren
   assert.equal(h.videos.length, 7);
   h.controller.dispose();
 });
+test("native restore retries interrupted plays once, preserving earlier media failures", async t => {
+  t.mock.timers.enable({ apis: ["setTimeout"] });
+  const h = harness({ deferred: true }), a = h.add(3), b = h.add(8), broken = h.add(9);
+  h.visible([a.c, b.c, broken.c]); await h.flush();
+  h.videos[2].emit("error"); await h.flush();
+  h.doc.hidden = true; h.doc.emit("visibilitychange"); await h.flush();
+  h.doc.hidden = false; h.doc.emit("visibilitychange"); await h.flush();
+  h.videos[3].reject(Error("interrupted")); h.videos[4].emit("error"); await h.flush();
+  assert.equal(h.controller.snapshot().streams, 0);
+  t.mock.timers.tick(1499); await h.flush();
+  assert.equal(h.videos.length, 5);
+  t.mock.timers.tick(1); await h.flush();
+  assert.deepEqual(h.controller.snapshot().failed, ["9:idle"]);
+  assert.equal(h.controller.snapshot().streams, 2);
+  h.videos[5].resolve(); h.videos[6].reject(Error("persistent")); await h.flush();
+  h.videos[5].tick(); assert.equal(a.c.draws, 1);
+  t.mock.timers.tick(60000); await h.flush();
+  assert.equal(h.videos.length, 7, "a second failure must not cause another retry");
+  assert.equal(h.controller.snapshot().streams, 1);
+  h.controller.dispose();
+});
 test("same portrait shares exactly one play request and one frame callback", async () => {
   const h = harness(), a = h.add(), b = h.add();
   h.visible([a.c, b.c]); await h.flush();

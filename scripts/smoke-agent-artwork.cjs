@@ -67,13 +67,17 @@ let app;
     await page.waitForFunction(previous=>document.querySelector('.agent-artwork canvas[data-avatar-loop]')?.toDataURL()!==previous,restored);
   }
   await expectPauseAndResume(()=>gameMode("on"),()=>gameMode("off"),"active");
-  await expectPauseAndResume(()=>windowHandle.evaluate(win=>win.minimize()),
-    async()=>{
-      await windowHandle.evaluate(win=>win.restore());
-      await page.waitForFunction(()=>window.artworkPower?.away===false,null,{polling:100});
-      await windowHandle.evaluate(win=>{win.show();win.focus();});
-      await page.bringToFront();
-    },"away");
+  for (let cycle = 0; cycle < 2; cycle++) {
+    await expectPauseAndResume(()=>windowHandle.evaluate(win=>win.minimize()),
+      async()=>{
+        await windowHandle.evaluate(win=>win.restore());
+        await page.waitForFunction(()=>window.artworkPower?.away===false,null,{polling:100});
+        await windowHandle.evaluate(win=>{win.show();win.focus();});
+        await page.bringToFront();
+      },"away");
+    console.log("Portrait restore cycle",cycle + 1,await page.evaluate(async ()=>
+      (await import("./avatar-video.js")).avatarPlaybackState()));
+  }
   console.log("Game Mode and native minimize/restore playback passed on "+process.platform);
   const media = await page.evaluate(async () => {
     const {avatarLoopIds,avatarLoopPath}=await import('./avatar-video.js');
