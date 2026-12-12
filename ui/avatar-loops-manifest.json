@@ -92,6 +92,7 @@
     91,
     92,
     94,
+    95,
     96,
     98,
     99
@@ -828,6 +829,14 @@
     "avatar-loop-094-working.mp4": {
       "bytes": 260219,
       "sha256": "dd3f5ff5d56e259ae7455ca91171a04fd9067b95daf085b476c900aece91d7a1"
+    },
+    "avatar-loop-095-idle.mp4": {
+      "bytes": 283601,
+      "sha256": "28ba3fba1451d69a7d7341f868b1c5adc311ca08737a8fc2acbba71a675917d2"
+    },
+    "avatar-loop-095-working.mp4": {
+      "bytes": 280971,
+      "sha256": "fac81bf0de0ee0a9b8875f25bc0be9aff5af5d6fca32fec4932a129152ad530a"
     },
     "avatar-loop-096-idle.mp4": {
       "bytes": 310133,
