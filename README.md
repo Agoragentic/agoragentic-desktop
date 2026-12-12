@@ -75,7 +75,7 @@ Examples from this version’s bundled model recommender, with 16 GiB of RAM ava
 
 Under **Settings → Desktop → Game Mode**, Automatic pauses portraits and shifts new built-in replies to two lower-priority CPU threads during fullscreen activity or sustained CPU or GPU load. Active replies can finish. Choose **On** before launching a demanding app or **Off** to disable the monitor.
 
-On Mac, Desktop checks the foreground window's bounds and any GPU utilization reported by the driver. It skips aggregate GPU readings during its own active Metal turns. If the GPU counter is unavailable, fullscreen and CPU detection still work. Window titles and pixels aren't used. All measurements stay on the computer.
+On Mac, Desktop checks the foreground window's bounds and any GPU utilization reported by the driver. It skips aggregate GPU readings during its own active Metal turns while Desktop has focus. If the GPU counter is unavailable, fullscreen and CPU detection still work. Window titles and pixels aren't used. All measurements stay on the computer.
 
 ### Give GPU memory back between jobs
 

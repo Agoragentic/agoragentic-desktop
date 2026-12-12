@@ -1,10 +1,18 @@
 import Foundation
 import Metal
+import IOKit
 
 // A headless external compute load, with no fullscreen signal.
 guard let device = MTLCreateSystemDefaultDevice(), let queue = device.makeCommandQueue() else {
     print("Metal device unavailable")
     exit(0)
+}
+let service = IOServiceGetMatchingService(kIOMainPortDefault, IORegistryEntryIDMatching(device.registryID))
+if service != 0 {
+    let stats = IORegistryEntryCreateCFProperty(service, "PerformanceStatistics" as CFString,
+                 kCFAllocatorDefault, 0)?.takeRetainedValue() as? [String: Any]
+    print("Metal GPU:", device.name, "utilization keys:", stats?.keys.filter { $0.contains("Utilization") } ?? [])
+    IOObjectRelease(service)
 }
 let source = """
 #include <metal_stdlib>

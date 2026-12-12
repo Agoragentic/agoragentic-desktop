@@ -26,7 +26,7 @@ function readCpu() {
 }
 
 function createGameMode({ binary, onChange, platform = process.platform, launch = spawn,
-  clock = Date.now, countCpu = readCpu, tickMs = 2000, ownMetalBusy = () => false }) {
+  clock = Date.now, countCpu = readCpu, tickMs = 2000, ownMetalBusy = () => false, desktopFocused = () => false }) {
   let mode = "off", reason = "", policy = createPolicy(), previous, timer, child;
   let last, retryAt = 0, started, stopped = false;
   const snapshot = () => ({ mode, active: !!reason, reason });
@@ -73,9 +73,9 @@ function createGameMode({ binary, onChange, platform = process.platform, launch 
         try { value = JSON.parse(line); } catch { continue; }
         const { fullscreen, gpu } = value || {};
         if (typeof fullscreen !== "boolean" || !(gpu === null || (Number.isFinite(gpu) && gpu >= 0 && gpu <= 100))) continue;
-        // IOKit measures the device as a whole. Don't attribute a running
-        // Desktop Metal turn to another app. Fullscreen remains independent.
-        const own = platform === "darwin" && ownMetalBusy();
+        // IOKit measures the device as a whole. Avoid self-triggering on a
+        // focused Metal turn, but yield to busy windowed apps in front of us.
+        const own = platform === "darwin" && desktopFocused() && ownMetalBusy();
         last = { fullscreen, gpu: own ? null : gpu, at: clock() };
       }
     });

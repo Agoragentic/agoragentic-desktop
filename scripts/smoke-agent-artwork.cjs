@@ -21,8 +21,7 @@ let app;
       await gameMode("off");
       assert.equal((await page.evaluate(()=>window.workspace.settings("modelState"))).gameMode.active, false);
       await gameMode("auto");
-      await page.waitForFunction(async () => (await window.workspace.settings("modelState")).gameMode.reason === "Fullscreen app", null, {polling:300});
-    });
+    }, { restartMonitor: true });
   }
   // Keep unrelated runner load from gating the media checks in this isolated profile.
   await gameMode("off");

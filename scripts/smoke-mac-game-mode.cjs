@@ -21,7 +21,7 @@ async function until(read, predicate, ms = 20000) {
   throw Error("Mac Game Mode timeout: " + JSON.stringify(value));
 }
 
-async function withMacGame(page, work) {
+async function withMacGame(page, work, { restartMonitor = false } = {}) {
   execFileSync("xcrun", ["swiftc", "native/mac-game-load/GameLoad.swift", "tests/mac-game-load/main.swift", "-o", fixture],
     { cwd: root, timeout: 90000 });
   const policy = createPolicy();
@@ -35,6 +35,7 @@ async function withMacGame(page, work) {
   try {
     await until(state, s => s.active && s.reason === "Fullscreen app");
     await work();
+    if (restartMonitor) await until(state, s => s.mode === "auto" && s.active && s.reason === "Fullscreen app");
     assert.equal((await state()).reason, "Fullscreen app");
   } finally {
     game.kill();

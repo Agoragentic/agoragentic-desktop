@@ -224,6 +224,9 @@ for ARCH in "${ARCHES[@]}"; do
   echo "Runs on macOS $MIN_OS and later; this Mac has macOS $(sw_vers -productVersion)."
   node scripts/verify-package.cjs "$APP/Contents" "$STAGE" --signed | tee "$BUILD/archive-verification.json"
   if [ "${SKIP_SMOKE:-0}" != 1 ]; then
+    if [ "$ARCH" = arm64 ] && [ "$(uname -m)" = arm64 ]; then
+      node scripts/check-mac-gpu.cjs "$APP/Contents/Resources/prime/agoragentic-game-load"
+    fi
     AG_RELIABILITY_SMOKE_DIR="$BUILD/reliability" node scripts/smoke-reliability.cjs "$APP/Contents/MacOS/$PRODUCT" || { echo "The verified app failed chat, cancellation, storage or backup checks." >&2; exit 1; }
     AG_RECOVERY_SMOKE_DIR="$BUILD/recovery" node scripts/smoke-workspace-recovery.cjs "$APP/Contents/MacOS/$PRODUCT" || { echo "The verified app failed isolated history recovery checks." >&2; exit 1; }
     AG_HISTORY_SMOKE_DIR="$BUILD/history" node scripts/smoke-chat-history.cjs "$APP/Contents/MacOS/$PRODUCT" || { echo "The verified app failed earlier-history navigation checks." >&2; exit 1; }

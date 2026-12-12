@@ -1900,7 +1900,7 @@
     "src/inference-stream.cjs": "8a910745f44d8c7f36b50ca227fde8252bfd80f8da8b93fd23a2fc8832f8f67c",
     "src/integration-discovery.cjs": "7af460eb4a8af67a38c3926d6e712ec0782bbbdffbbc46ecadbc26089412348a",
     "src/knowledge.cjs": "58e25d3d68ec31a26d9437d360f7efc9977c7b35b69647367f408d1fd21ee413",
-    "src/main.cjs": "8a817578c66ad0926417c503da1850254fe55ebda51875f56879997277eec3dd",
+    "src/main.cjs": "4bd593b59d7adfe0cc5401c9578eacc194258691eba5d88d97f99afb2c8384a0",
     "src/managed-accounts.cjs": "05f4014311b9ff842442d045fab85e3c6b3b8e8e8a536dec0d95b091a17835a1",
     "src/market.cjs": "9c83484a46000910c26ef9e9a546e7fa26d17c5bf617edadb21dd8e1553e2821",
     "src/mcp-connectors.cjs": "8f4c0c6970d18f74e66f25946064c70ece28066b2645b2060d7826562a197104",

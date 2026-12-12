@@ -39,11 +39,11 @@ test("macOS preserves CPU and manual controls when the native helper is unavaila
   assert.equal(launches, 1);
 });
 
-test("Mac samples require sustained independent GPU demand and exclude active Desktop Metal", t => {
+test("Mac filters focused Metal turns but yields to competing windowed and fullscreen apps", t => {
   t.mock.timers.enable({ apis: ["setInterval", "Date"] });
-  let child, busy = false;
+  let child, busy = false, focused = true;
   const game = createGameMode({ platform: "darwin", binary: "/app/prime/agoragentic-game-load",
-    ownMetalBusy: () => busy, countCpu: () => ({ idle: 1, total: 2 }),
+    desktopFocused: () => focused, ownMetalBusy: () => busy, countCpu: () => ({ idle: 1, total: 2 }),
     launch(binary, args) {
       assert.equal(binary, "/app/prime/agoragentic-game-load");
       assert.deepEqual(args, ["--game-load", String(process.pid)]);
@@ -62,7 +62,7 @@ test("Mac samples require sustained independent GPU demand and exclude active De
   assert.equal(game.snapshot().active, false);
   sample(null, true);
   assert.equal(game.snapshot().reason, "Fullscreen app");
-  busy = false;
+  focused = false;
   for (let i=0; i<4; i++) sample(10);
   assert.equal(game.snapshot().active, false);
   sample(92); sample(85);
