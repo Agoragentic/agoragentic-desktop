@@ -20,10 +20,10 @@ test("sustained external graphics or CPU pressure enters and quiet dwell restore
   assert.equal(sample(0, 10, true), "Fullscreen app");
 });
 
-test("macOS uses CPU pressure and manual controls without the Windows meter", t => {
+test("macOS preserves CPU and manual controls when the native helper is unavailable", t => {
   t.mock.timers.enable({ apis: ["setInterval"] });
   let total = 0, idle = 0, busy = true, launches = 0;
-  const game = createGameMode({ platform: "darwin", launch() { launches++; },
+  const game = createGameMode({ platform: "darwin", launch() { launches++; throw Error("absent"); },
     countCpu: () => ({ total: total += 100, idle: idle += busy ? 5 : 90 }) });
   game.setMode("auto");
   t.mock.timers.tick(4000);
@@ -36,7 +36,40 @@ test("macOS uses CPU pressure and manual controls without the Windows meter", t 
   game.setMode("off");
   assert.equal(game.snapshot().active, false);
   game.stop();
-  assert.equal(launches, 0);
+  assert.equal(launches, 1);
+});
+
+test("Mac samples require sustained independent GPU demand and exclude active Desktop Metal", t => {
+  t.mock.timers.enable({ apis: ["setInterval", "Date"] });
+  let child, busy = false;
+  const game = createGameMode({ platform: "darwin", binary: "/app/prime/agoragentic-game-load",
+    ownMetalBusy: () => busy, countCpu: () => ({ idle: 1, total: 2 }),
+    launch(binary, args) {
+      assert.equal(binary, "/app/prime/agoragentic-game-load");
+      assert.deepEqual(args, ["--game-load", String(process.pid)]);
+      return child = Object.assign(new EventEmitter(), { stdout: new EventEmitter(), kill() { this.killed = true; } });
+    } });
+  game.setMode("auto");
+  function sample(gpu, fullscreen = false) {
+    child.stdout.emit("data", JSON.stringify({ fullscreen, gpu }) + "\n");
+    t.mock.timers.tick(2000);
+  }
+  sample(99);
+  t.mock.timers.tick(2000);
+  assert.equal(game.snapshot().active, false, "one reading must not trigger the policy");
+  busy = true;
+  sample(95); sample(100);
+  assert.equal(game.snapshot().active, false);
+  sample(null, true);
+  assert.equal(game.snapshot().reason, "Fullscreen app");
+  busy = false;
+  for (let i=0; i<4; i++) sample(10);
+  assert.equal(game.snapshot().active, false);
+  sample(92); sample(85);
+  assert.equal(game.snapshot().reason, "High GPU use");
+  game.setMode("off");
+  assert.ok(child.killed);
+  assert.equal(game.snapshot().active, false);
 });
 
 test("meter handles split output, stale data, opt-out, and late events", t => {
@@ -70,14 +103,14 @@ test("meter handles split output, stale data, opt-out, and late events", t => {
   game.stop();
 });
 
-function harness(sizeMiB = 1600) {
+function harness(sizeMiB = 1600, accelerator = "vulkan") {
   let conserving = true;
   const connections = [], leases = [];
   const host = createLocalExecution({
     gameMode: () => conserving,
     readSnapshot: async () => ({}),
     library: { plan: async ({ id, preferCpu, vision }) => ({
-      modelId: id, sizeMiB, backend: preferCpu ? "cpu" : "vulkan", vision, ...(vision ? { projectorPath: "p" } : {}),
+      modelId: id, sizeMiB, backend: preferCpu ? "cpu" : accelerator, vision, ...(vision ? { projectorPath: "p" } : {}),
     }) },
     engine: { connect: async plan => { connections.push(plan); return { model: plan.modelId }; } },
     coordinator: { acquire: async plan => {
@@ -87,6 +120,17 @@ function harness(sizeMiB = 1600) {
   return { host, connections, leases, set: value => { conserving = value; } };
 }
 const library = { provider: "library", model: "liquid" };
+
+test("Mac work falls back from Metal to CPU and returns after pressure clears", async () => {
+  const h = harness(1600, "metal");
+  for (const active of [false, true, false]) {
+    h.set(active);
+    const turn = await h.host.begin(library, { kind: "background" });
+    assert.equal(turn.plan.backend, active ? "cpu" : "metal");
+    assert.equal(!!turn.plan.gameMode, active);
+    turn.release();
+  }
+});
 
 test("new work yields GPU, including vision and background turns, and preferences survive", async () => {
   const h = harness();

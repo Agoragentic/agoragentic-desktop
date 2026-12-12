@@ -16,6 +16,14 @@ let app;
   }
   const gameMode = mode => page.evaluate(mode => window.workspace.settings("gameMode", {mode}), mode);
   assert.equal((await page.evaluate(()=>window.workspace.settings("modelState"))).gameMode.mode, "auto");
+  if (process.platform === "darwin" && !process.argv[2]) {
+    await require("./smoke-mac-game-mode.cjs").withMacGame(page, async () => {
+      await gameMode("off");
+      assert.equal((await page.evaluate(()=>window.workspace.settings("modelState"))).gameMode.active, false);
+      await gameMode("auto");
+      await page.waitForFunction(async () => (await window.workspace.settings("modelState")).gameMode.reason === "Fullscreen app", null, {polling:300});
+    });
+  }
   // Keep unrelated runner load from gating the media checks in this isolated profile.
   await gameMode("off");
   await page.locator('#add-chat').click();

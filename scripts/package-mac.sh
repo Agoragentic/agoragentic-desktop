@@ -151,6 +151,7 @@ for ARCH in "${ARCHES[@]}"; do
   CARGO_TARGET_DIR="$CACHE/prime-goal-target" cargo build --locked --release --target "$TRIPLE" --manifest-path prime-sidecar/Cargo.toml
   CARGO_TARGET_DIR="$ROOT/prime-agent-loop/target" cargo build --locked --release --target "$TRIPLE" --manifest-path prime-agent-loop/Cargo.toml
   mkdir -p "$STAGE/vendor/prime" "$STAGE/vendor/prime-agent"
+  bash scripts/build-mac-game-load.sh "$ARCH" "$STAGE/vendor/prime"
   cp "$CACHE/prime-goal-target/$TRIPLE/release/agoragentic-prime-sidecar" prime-sidecar/LICENSE "$STAGE/vendor/prime/"
   [ -f vendor/prime/README.md ] && cp vendor/prime/README.md "$STAGE/vendor/prime/"
   cp "$ROOT/prime-agent-loop/target/$TRIPLE/release/agoragentic-pa-runner" "$STAGE/vendor/prime-agent/"

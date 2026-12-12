@@ -51,7 +51,7 @@ function checkProgram(relative, bytes) {
 // app's Contents/Resources (pass "<name>.app/Contents" as appDir).
 function runtimeFiles(mac){
   return mac
-    ? [["prime","agoragentic-prime-sidecar"],["prime-agent","agoragentic-pa-runner"],["github-cli","gh"],["github-cli","LICENSE"],["starter","llama-server"]]
+    ? [["prime","agoragentic-prime-sidecar"],["prime","agoragentic-game-load"],["prime-agent","agoragentic-pa-runner"],["github-cli","gh"],["github-cli","LICENSE"],["starter","llama-server"]]
     : [["prime","agoragentic-prime-sidecar.exe"],["prime-agent","agoragentic-pa-runner.exe"],["github-cli","gh.exe"],["github-cli","LICENSE"],["voice","recognize.ps1"],["voice","README.md"]];
 }
 const MACHO=new Set(["feedfacf","cffaedfe","cafebabe","bebafeca"]);
