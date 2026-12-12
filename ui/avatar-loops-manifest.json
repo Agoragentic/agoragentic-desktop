@@ -52,6 +52,9 @@
     49,
     50,
     51,
+    52,
+    53,
+    54,
     55
   ],
   "variants": [
@@ -466,6 +469,30 @@
     "avatar-loop-051-working.mp4": {
       "bytes": 235234,
       "sha256": "cbadfd526a8185ca7c00aa959e633e16ca8da7e6ed0b303fe9d31bf4ed229e9d"
+    },
+    "avatar-loop-052-idle.mp4": {
+      "bytes": 249309,
+      "sha256": "117e610b7a31b1e3ac2e759b32e1ccaf51492b14c53ed6381e82c2e601bb02d6"
+    },
+    "avatar-loop-052-working.mp4": {
+      "bytes": 261335,
+      "sha256": "a56820af6d6d685cbcd61bd705c7560404bc01e94f2ec8b985378663a4d33053"
+    },
+    "avatar-loop-053-idle.mp4": {
+      "bytes": 257454,
+      "sha256": "22bbdeb3f59bcff938f1b8570dd6f788a61c8e3dab3ade1acf558d76e0b500d2"
+    },
+    "avatar-loop-053-working.mp4": {
+      "bytes": 239468,
+      "sha256": "589efafebe33db4047960a72516195adc5d17400765a337af53ae79ea1e961ba"
+    },
+    "avatar-loop-054-idle.mp4": {
+      "bytes": 274706,
+      "sha256": "56b6eb2531b17457a118f26f23453b65a211422ffcfb2effde1501a9a5995d6a"
+    },
+    "avatar-loop-054-working.mp4": {
+      "bytes": 264578,
+      "sha256": "ecc754dbc9121a269eb1c8963928062fa7f6dff027cee2c2865040c1b653c8a0"
     },
     "avatar-loop-055-idle.mp4": {
       "bytes": 328969,
