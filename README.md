@@ -116,7 +116,9 @@ The **Change model** button beside the chat composer lists local models, install
   <img src="assets/readme/agent-room.gif" width="960" alt="Six Agoragentic animal agents moving autonomously in a three-by-two room gallery: pangolin, veiled chameleon, bison, scarlet macaw, giant panda and tiger.">
 </picture></a></p>
 
-*“Find the release blockers, identify who can resolve each one and draft the handoff.”* Give one agent responsibility for evidence and another for the handoff. The plan names an owner and destination for each step. Change the assignments or order in chat and approve the revision you want to run. **Room activity** shows who is working, what is queued and which decisions need you. The six-agent gallery above is built from the same autonomous idle loops used in Desktop; it does not require hover and the reduced-motion image remains available.
+*“Find the release blockers, identify who can resolve each one and draft the handoff.”* Give one agent responsibility for evidence and another for the handoff. The plan names an owner and destination for each step. Change the assignments or order in chat and approve the revision you want to run. **Room activity** shows who is working, what is queued and which decisions need you.
+
+All 100 animal portraits have distinct idle and working animations, played locally without hover or a media subscription. The gallery above uses six of those loops. Desktop pauses motion when hidden, under memory pressure or when reduced motion is enabled, and limits playback to six active streams. [Portrait motion and controls](docs/AVATAR-LOOPS.md)
 
 <picture>
   <source media="(prefers-reduced-motion: reduce)" srcset="assets/readme/studio/mention-still.webp">

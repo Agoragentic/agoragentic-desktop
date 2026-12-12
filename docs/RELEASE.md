@@ -1,6 +1,6 @@
 # Agoragentic Desktop 0.19.19
 
-Agent portraits now move on their own, with separate idle and working loops. The silent clips are bundled with Desktop and play locally; they do not contact a media service or require a subscription. The original artwork remains available whenever motion is paused or a clip cannot play.
+All 100 agent portraits now move on their own, with 200 separate idle and working loops. The silent clips are bundled with Desktop and play locally; they do not contact a media service or require a subscription. The original artwork remains available whenever motion is paused or a clip cannot play.
 
 Playback shares decoders between matching portraits and allows at most six active streams, prioritizing working agents. Offscreen portraits and hidden windows stop playback. Reduced motion, the Off preference, Smart power saving and constrained memory restore the still artwork. The refreshed GitHub gallery demonstrates the motion while preserving the parrot hero.
 
