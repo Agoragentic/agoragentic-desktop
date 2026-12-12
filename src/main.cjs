@@ -97,6 +97,7 @@ protocol.registerSchemesAsPrivileged([
       standard: true,
       secure: true,
       supportFetchAPI: true,
+      stream: true,
       corsEnabled: false,
     },
   },
@@ -220,7 +221,7 @@ async function start() {
       .filter((x) => x.isFile())
       .map((x) => x.name),
   );
-  const mimeTypes = {".html":"text/html; charset=utf-8",".css":"text/css; charset=utf-8",".js":"text/javascript; charset=utf-8",".png":"image/png",".woff2":"font/woff2",".webp":"image/webp",".svg":"image/svg+xml"};
+  const mimeTypes = {".html":"text/html; charset=utf-8",".css":"text/css; charset=utf-8",".js":"text/javascript; charset=utf-8",".png":"image/png",".woff2":"font/woff2",".webp":"image/webp",".svg":"image/svg+xml",".mp4":"video/mp4"};
   protocol.handle("workspace", async (request) => {
     const u = new URL(request.url);
     const name = u.pathname.slice(1);

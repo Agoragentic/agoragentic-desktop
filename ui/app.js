@@ -12,6 +12,7 @@ import {appendFollowUp,appendDetachedReceipts} from "./follow-up.js";
 import {addWorkInbox} from "./work-inbox.js";
 import {agentAvatar as renderAgentAvatar} from "./agent-avatar.js";
 import {avatarElement,newSeed,nextSeed,cheerAvatars} from "./avatar-gen.js";
+import {updateAvatarModelState,updateAvatarResourceState} from "./avatar-video.js";
 import {agentArtwork} from "./agent-artwork.js";
 // Replies whose agent portrait already did its happy hop.
 const cheeredReplies=new Set();
@@ -1919,8 +1920,9 @@ document.querySelector("#add-chat").addEventListener("click", openCreateMenu);
     const when=st.idleMinutes===0?"stays loaded (Always)":"unloads after "+(st.idleMinutes===1?"1 minute":st.idleMinutes+" minutes")+" unused";
     badge.title=(on?"Loaded: "+st.loaded.join(", ")+". It ":"No local model is using your GPU or memory. One loads when a chat or agent needs it, and ")+when+(st.smart&&(st.onBattery||st.away)?" ("+(st.onBattery?"on battery":"app in the background")+", so sooner)":"")+(st.smart&&st.onBattery?". Background learning waits for the charger.":".");
   };
-  api.onModelState?.(show);
-  app.refreshModelState=()=>api.settings?.("modelState").then(show).catch(()=>{});
+  api.onModelState?.((st) => { show(st); updateAvatarModelState(st); window.dispatchEvent(new CustomEvent("agoragentic:model-state", { detail: st })); });
+  api.onResourceState?.(updateAvatarResourceState);
+  app.refreshModelState=()=>api.settings?.("modelState").then((st)=>{ show(st); updateAvatarModelState(st); window.dispatchEvent(new CustomEvent("agoragentic:model-state", { detail: st })); }).catch(()=>{});
   void app.refreshModelState();
 }
 document.querySelector("#quick-notes")?.addEventListener("click",()=>togglePocketNotes(app,api));
