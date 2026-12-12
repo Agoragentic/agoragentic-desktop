@@ -49,7 +49,15 @@ profiles and does not overwrite the checked-in media inputs. Review the captures
 before copying the selected PNGs and report into this directory. Never use a
 personal workspace as the capture profile.
 
-`render.cjs` produces 2x desktop and narrow-layout WebP figures.
+`render.cjs` produces 2x desktop and narrow-layout WebP figures. `avatar-gallery.cjs`
+builds the README's six-agent `agent-room.gif` and reduced-motion `agent-room.png`
+from Desktop's existing bundled idle loops (IDs 3, 8, 9, 24, 31 and 55). It uses
+fixed ffmpeg filters, 15 FPS motion, deterministic Bayer dithering, strips
+metadata and keeps a full-color tiled MP4 in the scratch directory for review.
+The default scratch directory is `.media-work/avatar-gallery`; for the approved
+D: review run, set
+`AG_AVATAR_GALLERY_SCRATCH=D:/Agoragentic/artwork/desktop-agent-loops-remaining-20261211/readme-gallery`.
+No provider generation is involved.
 `motion.cjs` produces fixed-size GIF sequences, high-density still alternatives
 and MP4/WebM website clips. Clean states hold for several seconds. Transitions
 fade through the matte so two different forms are never superimposed. One GIF
@@ -57,9 +65,12 @@ palette prevents palette changes from making text shimmer. Stills and GIFs use
 the same displayed width in the README; the higher-density stills improve
 readability on Retina displays.
 
-GitHub receives reduced-motion still alternatives via `<picture>`. Website video
-is user initiated and keeps a poster before playback. Keep the existing dark
-portrait artwork, its hover behavior and its reduced-motion alternative.
+GitHub receives reduced-motion still alternatives via `<picture>`. The existing
+website tour videos are user-initiated demonstrations and keep posters before
+playback. The README gallery is different: its six local idle loops animate
+autonomously, have no pointer-interaction requirement, and use the still PNG
+when reduced motion is requested. Keep the existing dark portrait artwork
+unchanged.
 
 ## Release checklist
 
