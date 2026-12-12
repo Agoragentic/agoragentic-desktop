@@ -84,6 +84,7 @@
     82,
     83,
     84,
+    85,
     86,
     87,
     91,
@@ -761,6 +762,14 @@
     "avatar-loop-084-working.mp4": {
       "bytes": 310875,
       "sha256": "52d6dbd98d1739a3b114ac1d5e5da2b76e4c625eb93b061617c189a9c47e225a"
+    },
+    "avatar-loop-085-idle.mp4": {
+      "bytes": 188393,
+      "sha256": "3ec05e52e8ea6fb806eba5d3bc387517e4071b67d867105c5773ab85afd46ea6"
+    },
+    "avatar-loop-085-working.mp4": {
+      "bytes": 204117,
+      "sha256": "bd81c8c18d8843edc17e34a9dc7a6d9f28316d13cc45b16a4b4606b913377786"
     },
     "avatar-loop-086-idle.mp4": {
       "bytes": 285472,
