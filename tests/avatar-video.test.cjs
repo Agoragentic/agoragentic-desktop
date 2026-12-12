@@ -8,7 +8,7 @@ const crypto = require("node:crypto");
 const ui = path.join(__dirname, "..", "ui");
 const manifest = JSON.parse(fs.readFileSync(path.join(ui, "avatar-loops-manifest.json"), "utf8"));
 test("the checked-in roster manifest covers every packaged idle/working MP4", () => {
-  assert.deepEqual(manifest.rosterIds, [1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19, 20, 21, 22, 23, 24, 25, 26, 27, 28, 29, 30, 31, 32, 33, 34, 35, 36, 37, 38, 39, 40, 41, 42, 43, 44, 45, 46, 47, 48, 49, 50, 51, 52, 53, 54, 55]);
+  assert.deepEqual(manifest.rosterIds, [1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19, 20, 21, 22, 23, 24, 25, 26, 27, 28, 29, 30, 31, 32, 33, 34, 35, 36, 37, 38, 39, 40, 41, 42, 43, 44, 45, 46, 47, 48, 49, 50, 51, 52, 53, 54, 55, 56, 57, 58]);
   for (const id of manifest.rosterIds) for (const state of manifest.variants) {
     const name = `avatar-loop-${String(id).padStart(3, "0")}-${state}.mp4`;
     const file = path.join(ui, name), bytes = fs.readFileSync(file);
