@@ -63,6 +63,7 @@
     60,
     61,
     62,
+    63,
     64,
     65,
     66,
@@ -597,6 +598,14 @@
     "avatar-loop-062-working.mp4": {
       "bytes": 260761,
       "sha256": "e0363a28ba502d6f90e46cd54c19fd907afbf67df463e94fc34f4ae4a795eb91"
+    },
+    "avatar-loop-063-idle.mp4": {
+      "bytes": 235677,
+      "sha256": "cef7c08e3848c71efaf53007240d145eb2045c4a871fae06d2764576c4688d89"
+    },
+    "avatar-loop-063-working.mp4": {
+      "bytes": 201059,
+      "sha256": "c62706fbcfc43ac5ffebacada6083afa7817d8c9e3e03fed78ee0edb5c12d000"
     },
     "avatar-loop-064-idle.mp4": {
       "bytes": 256901,
