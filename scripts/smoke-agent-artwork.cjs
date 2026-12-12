@@ -50,13 +50,29 @@ let app;
     assert.ok((await portrait.evaluate(c=>c.toDataURL()))===paused,field+" must stop portrait frames");
     await resume();
     await page.waitForFunction(key=>window.artworkPower?.[key]===false,field,{polling:100});
-    await page.waitForFunction(previous=>document.querySelector('.agent-artwork canvas[data-avatar-loop]')?.toDataURL()!==previous,paused);
+    try {
+      await page.waitForFunction(previous=>document.querySelector('.agent-artwork canvas[data-avatar-loop]')?.toDataURL()!==previous,paused);
+    } catch (error) {
+      console.error("Portrait restore",field,JSON.stringify(await windowHandle.evaluate(win=>({
+        visible:win.isVisible(),focused:win.isFocused(),minimized:win.isMinimized()
+      }))),JSON.stringify(await page.evaluate(async()=>{
+        const s=await window.workspace.settings("modelState");
+        return {hidden:document.hidden,focus:document.hasFocus(),away:s.away,active:s.gameMode.active,
+          level:s.resource?.level,battery:s.onBattery,canvases:document.querySelectorAll('.agent-artwork canvas[data-avatar-loop]').length};
+      })));
+      throw error;
+    }
     const restored=await portrait.evaluate(c=>c.toDataURL());
     await page.waitForFunction(previous=>document.querySelector('.agent-artwork canvas[data-avatar-loop]')?.toDataURL()!==previous,restored);
   }
   await expectPauseAndResume(()=>gameMode("on"),()=>gameMode("off"),"active");
   await expectPauseAndResume(()=>windowHandle.evaluate(win=>win.minimize()),
-    ()=>windowHandle.evaluate(win=>{win.restore();win.show();}),"away");
+    async()=>{
+      await windowHandle.evaluate(win=>win.restore());
+      await page.waitForFunction(()=>window.artworkPower?.away===false,null,{polling:100});
+      await windowHandle.evaluate(win=>{win.show();win.focus();});
+      await page.bringToFront();
+    },"away");
   console.log("Game Mode and native minimize/restore playback passed on "+process.platform);
   const media = await page.evaluate(async () => {
     const {avatarLoopIds,avatarLoopPath}=await import('./avatar-video.js');
