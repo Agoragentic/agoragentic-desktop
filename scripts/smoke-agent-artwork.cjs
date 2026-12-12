@@ -14,6 +14,10 @@ let app;
     await page.getByRole("button",{name:"Set up a local model",exact:true}).click();
     await page.getByRole("button",{name:"Open workspace without setup",exact:true}).click();
   }
+  const gameMode = mode => page.evaluate(mode => window.workspace.settings("gameMode", {mode}), mode);
+  assert.equal((await page.evaluate(()=>window.workspace.settings("modelState"))).gameMode.mode, "auto");
+  // Keep unrelated runner load from gating the media checks in this isolated profile.
+  await gameMode("off");
   await page.locator('#add-chat').click();
   await page.getByRole("button",{name:"New conversation",exact:true}).last().click();
   const hero=page.locator('.workroom-cover');
@@ -34,6 +38,26 @@ let app;
   assert.ok((await portrait.evaluate(c=>c.toDataURL()))===pressureFrame,'memory pressure must stop portrait frames');
   await windowHandle.evaluate(win=>win.webContents.send('desk:resource-state',{level:'normal'}));
   await page.waitForFunction(previous=>document.querySelector('.agent-artwork canvas[data-avatar-loop]').toDataURL()!==previous,pressureFrame);
+  await page.evaluate(()=>window.addEventListener("agoragentic:model-state", e=>{
+    window.artworkPower = {away:e.detail.away, active:e.detail.gameMode?.active};
+  }));
+  async function expectPauseAndResume(pause, resume, field) {
+    await pause();
+    await page.waitForFunction(key=>window.artworkPower?.[key]===true,field,{polling:100});
+    await new Promise(r=>setTimeout(r,250));
+    const paused=await portrait.evaluate(c=>c.toDataURL());
+    await new Promise(r=>setTimeout(r,500));
+    assert.ok((await portrait.evaluate(c=>c.toDataURL()))===paused,field+" must stop portrait frames");
+    await resume();
+    await page.waitForFunction(key=>window.artworkPower?.[key]===false,field,{polling:100});
+    await page.waitForFunction(previous=>document.querySelector('.agent-artwork canvas[data-avatar-loop]')?.toDataURL()!==previous,paused);
+    const restored=await portrait.evaluate(c=>c.toDataURL());
+    await page.waitForFunction(previous=>document.querySelector('.agent-artwork canvas[data-avatar-loop]')?.toDataURL()!==previous,restored);
+  }
+  await expectPauseAndResume(()=>gameMode("on"),()=>gameMode("off"),"active");
+  await expectPauseAndResume(()=>windowHandle.evaluate(win=>win.minimize()),
+    ()=>windowHandle.evaluate(win=>{win.restore();win.show();}),"away");
+  console.log("Game Mode and native minimize/restore playback passed on "+process.platform);
   const media = await page.evaluate(async () => {
     const {avatarLoopIds,avatarLoopPath}=await import('./avatar-video.js');
     const results=[];

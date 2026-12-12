@@ -37,6 +37,21 @@ function harness({ raf = false, deferred = false, initialModelState = null } = {
     smart(value) { win.emit("agoragentic:model-state", { detail: { smart: true, onBattery: value } }); },
   };
 }
+test("minimize pauses even without Smart, restore respects Game Mode and memory pressure", async () => {
+  const h = harness(), a = h.add(3, "working");
+  h.visible([a.c]); await h.flush();
+  assert.equal(h.controller.snapshot().streams, 1);
+  for (const [away, active, level, expected] of [
+    [true, false, "normal", 0], [false, false, "normal", 1],
+    [false, true, "normal", 0], [false, false, "constrained", 0],
+    [false, false, "normal", 1],
+  ]) {
+    h.controller.setModelState({ smart: false, away, gameMode: { active }, resource: { level } });
+    await h.flush();
+    assert.equal(h.controller.snapshot().streams, expected);
+  }
+  h.controller.dispose();
+});
 test("same portrait shares exactly one play request and one frame callback", async () => {
   const h = harness(), a = h.add(), b = h.add();
   h.visible([a.c, b.c]); await h.flush();

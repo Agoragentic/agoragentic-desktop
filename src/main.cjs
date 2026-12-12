@@ -295,8 +295,14 @@ async function start() {
     return resourceTelemetry.readSnapshot();
   };
   const resourcePlans = require("./resource-plan.cjs").createResourcePlanCoordinator({ readSnapshot: readPlanSnapshot, policy: { readTimeoutMs: 10000 } });
+  const nativeResources = app.isPackaged ? process.resourcesPath : path.join(root,"vendor");
+  const game = require("./game-mode.cjs").createGameMode({
+    binary: path.join(nativeResources, "prime", platform.exe("agoragentic-prime-sidecar")),
+    onChange: () => sendModelState(),
+  });
+  const gameMode = () => game.snapshot().active;
   const { createLocalExecution, hasImages, imagesToOpenAI } = require("./local-execution.cjs");
-  const localExecution = createLocalExecution({ engine, library, coordinator: resourcePlans, readSnapshot: readPlanSnapshot,
+  const localExecution = createLocalExecution({ engine, library, gameMode, coordinator: resourcePlans, readSnapshot: readPlanSnapshot,
     shutdownSignal: resourceShutdown.signal, platform: process.platform,
     onActive: delta => { resourceLeases.work += delta; resourceManager?.touchResource("work"); },
   });
@@ -305,7 +311,7 @@ async function start() {
       if (options.vision) throw Error("Choose the Liquid Fusion vision model for image attachments.");
       return { config: { endpoint: normalizeEndpoint(settings.endpoint), model: settings.model }, release() {} };
     }
-    try { return await localExecution.begin({ ...settings, model: settings.model || store.getState().modelLibrary?.selected }, options); }
+    try { return await localExecution.begin({ ...settings, resourceFallback: settings.resourceFallback !== false && store.getState().settings?.resourceFallback !== false, model: settings.model || store.getState().modelLibrary?.selected }, options); }
     catch (error) {
       if (resourceShutdown.signal.aborted) error.code = "DESKTOP_RESOURCE_RESTART";
       throw error;
@@ -418,7 +424,7 @@ async function start() {
     backgroundAllowed() { return !(this.smart() && this.onBattery()); },
     state() {
       const main = engine.current?.(), talk = talkEngine.current?.();
-      return { loaded: [main?.model, talk?.model].filter(Boolean), onBattery: this.onBattery(), away: this.away(), smart: this.smart(), idleMinutes: idleMinutes(), resource: resourceManager?.snapshot() || null };
+      return { loaded: [main?.model, talk?.model].filter(Boolean), gameMode: game.snapshot(), onBattery: this.onBattery(), away: this.away(), smart: this.smart(), idleMinutes: idleMinutes(), resource: resourceManager?.snapshot() || null };
     },
   };
   function idleMinutes() {
@@ -427,6 +433,20 @@ async function start() {
     return power.smart() && (power.onBattery() || power.away()) ? Math.min(mins, 1) : mins;
   }
   const sendModelState = () => { if (mainWindow && !mainWindow.isDestroyed()) mainWindow.webContents.send("desk:model-state", power.state()); };
+  const savedGameMode = store.getState().settings?.gameMode;
+  game.setMode(["off", "on"].includes(savedGameMode) ? savedGameMode : "auto");
+  // Never evict an active turn. Check both lanes after load begins, including
+  // turns that were still running when the fullscreen app first appeared.
+  const idleGpuTimer = setInterval(() => {
+    if (!gameMode() || store.getState().settings?.modelIdleMinutes === 0) return;
+    for (const lane of [engine, talkEngine]) {
+      const live = lane.current?.();
+      if (live && live.backend !== "cpu")
+        void Promise.resolve(lane.unloadIfIdle(3000)).then(changed => { if (changed) sendModelState(); }).catch(() => {});
+    }
+  }, 3000);
+  idleGpuTimer.unref?.();
+  app.once("before-quit", () => { clearInterval(idleGpuTimer); game.stop(); });
   {
     const idleSweep = () => {
       const mins = idleMinutes();
@@ -463,12 +483,12 @@ async function start() {
       } catch (e) { usage.model({ provider, model: req.model, ms: Date.now() - t0, ok: false, error: e.message }); throw e; }
     };
   }
-  const talkExecution = createLocalExecution({ engine: talkEngine, library, coordinator: resourcePlans, readSnapshot: readPlanSnapshot,
+  const talkExecution = createLocalExecution({ engine: talkEngine, library, gameMode, coordinator: resourcePlans, readSnapshot: readPlanSnapshot,
     shutdownSignal: resourceShutdown.signal, platform: process.platform,
     onActive: delta => { resourceLeases.talk += delta; resourceManager?.touchResource("talk"); },
   });
   const lanes = require("./model-lanes.cjs").createModelLanes({ ...store, talkEngine, library, hardware: () => library("hardware"), touchResource: (id) => resourceManager.touchResource(id), withResourceLease,
-    beginLocal: (settings, options) => talkExecution.begin(settings, options),
+    beginLocal: (settings, options) => talkExecution.begin({ ...settings, resourceFallback: settings.resourceFallback !== false && store.getState().settings?.resourceFallback !== false }, options),
   });
   app.once("before-quit", () => talkEngine.stop());
   const localConfig = async (settings) => {
@@ -485,7 +505,6 @@ async function start() {
     const config = await engine.connect();
     return config;
   };
-  const nativeResources = app.isPackaged ? process.resourcesPath : path.join(root,"vendor");
   const runPrimeTurn = require("./prime-turn.cjs").createPrimeTurn(nativeResources);
   async function getLocalRunner(_signal, forAgent = false, override = null, admissionKind = "foreground", options = {}) {
     let settings = override || store.getState().settings;
@@ -1875,6 +1894,12 @@ async function start() {
       store.updateState((s) => { s.settings.powerSaving = v; });
       return power.state();
     }
+    if (action === "gameMode") {
+      if (!["auto", "on", "off"].includes(input?.mode)) throw Error("Choose Auto, On or Off for Game Mode.");
+      store.updateState(s => { s.settings.gameMode = input.mode; });
+      game.setMode(input.mode);
+      return power.state();
+    }
     if (action === "modelState") return power.state();
     if (action === "resourceState") return resourceManager?.snapshot() || { level: "unknown", reason: "resource monitor is starting", checking: true, work: { foreground: 0, background: 0 } };
     if (action === "resourceFallback") {
@@ -2214,6 +2239,7 @@ async function start() {
   // macOS keeps a global application menu (Cmd+Q, Cmd+W, copy and paste, Window); Windows has none.
   if (platform.isMac()) Menu.setApplicationMenu(Menu.buildFromTemplate(platform.macMenuTemplate(app.getName(), { show })));
   else mainWindow.removeMenu();
+  for (const event of ["hide", "show", "minimize", "restore"]) mainWindow.on(event, sendModelState);
   mainWindow.on("hide", voice.cancel);
   mainWindow.on("hide", () => voiceLive?.end("window hidden"));
   mainWindow.webContents.on("render-process-gone", voice.cancel);

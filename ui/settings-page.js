@@ -346,6 +346,28 @@ export async function mountSettingsPage(root, settings, { app, navigate, notify,
     card.append(row, el("p", "muted", "Match system follows your computer's light and dark setting."));
     sections.desktop.prepend(card);
   }
+  {
+    const card = el("div", "settings-card");
+    const select = el("select");
+    select.setAttribute("aria-label", "Game Mode");
+    for (const [v, label] of [["auto", "Automatic"], ["on", "On"], ["off", "Off"]]) select.append(new Option(label, v));
+    let saved = ["on", "off"].includes(settings.gameMode) ? settings.gameMode : "auto";
+    select.value = saved;
+    select.onchange = async () => {
+      select.disabled = true;
+      try {
+        const state = await app.settings("gameMode", { mode: select.value });
+        saved = state.gameMode.mode;
+        app.refreshModelState?.();
+      } catch (e) { select.value = saved; notify?.(e.message); }
+      finally { select.disabled = false; }
+    };
+    const row = el("label", "settings-kv");
+    row.append(el("span", "", "Game Mode"), select);
+    const triggers = settings.about?.platform?.startsWith("win32") ? "a fullscreen app or heavy GPU or CPU use" : "heavy CPU use";
+    card.append(row, el("p", "muted", "Automatic pauses portraits during " + triggers + ". New local replies use two CPU threads and may take longer. Large text models may switch to the starter if you allow smaller models. Current replies finish normally."));
+    sections.desktop.append(card);
+  }
   // Desktop: smart power saving.
   {
     const card = el("div", "settings-card");
