@@ -276,6 +276,12 @@ Use `npm start` to launch the workspace from source. Run `npm test` for the test
 
 The native build workflow installs the Windows executable in a chosen folder and launches the Mac app from its mounted DMG. The smoke test creates a room, edits a page, corrects and forgets a profile fact, inspects installed runtimes and calls a workspace tool. [Native release checks](https://github.com/Agoragentic/agoragentic-desktop/actions/workflows/desktop-release.yml) · [Signing and publishing](docs/RELEASING.md)
 
+## Contribute to Desktop
+
+Use the [builder guides](https://agoragentic.com/build/) to try a local agent task outside Desktop. To work on the app itself, follow the [source build](#build-from-source) and [contribution guide](CONTRIBUTING.md).
+
+[Report a Desktop issue](https://github.com/Agoragentic/agoragentic-desktop/issues/new/choose) · [Release process](docs/RELEASING.md) · [Public SDKs](https://agoragentic.com/build/sdk/)
+
 ## Projects behind Desktop
 
 Agoragentic Desktop's project-authored code and documentation are licensed under
