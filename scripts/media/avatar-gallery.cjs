@@ -45,8 +45,8 @@ function makeTiled() {
   run([...commonArgs(), "-filter_complex", tileFilter(), "-t", "5", "-an", "-c:v", "libx264", "-preset", "medium", "-crf", "18", "-pix_fmt", "yuv420p", "-map_metadata", "-1", "-movflags", "+faststart", "-y", tiled]);
 }
 function makeGif() {
-  run(["-i", tiled, "-vf", "fps=15,scale=960:-1:flags=lanczos,palettegen=max_colors=128:stats_mode=diff", "-frames:v", "1", "-y", palette]);
-  run(["-i", tiled, "-i", palette, "-lavfi", "fps=15,scale=960:-1:flags=lanczos[x];[x][1:v]paletteuse=dither=bayer:bayer_scale=3:diff_mode=rectangle", "-an", "-gifflags", "+transdiff", "-loop", "0", "-map_metadata", "-1", "-y", outputGif]);
+  run(["-i", tiled, "-vf", "fps=15,scale=960:-1:flags=lanczos,palettegen=max_colors=96:stats_mode=diff", "-frames:v", "1", "-y", palette]);
+  run(["-i", tiled, "-i", palette, "-lavfi", "fps=15,scale=960:-1:flags=lanczos[x];[x][1:v]paletteuse=dither=bayer:bayer_scale=4:diff_mode=rectangle", "-an", "-gifflags", "+transdiff", "-loop", "0", "-map_metadata", "-1", "-y", outputGif]);
 }
 function makeStill() {
   run(["-ss", "1.5", "-i", tiled, "-frames:v", "1", "-vf", "scale=960:-1:flags=lanczos", "-an", "-map_metadata", "-1", "-y", outputPng]);
@@ -63,7 +63,7 @@ makeStill();
 fs.rmSync(palette, { force: true });
 const media = probe(outputGif), stream = media.streams?.[0];
 const width = Number(stream?.width), height = Number(stream?.height), frames = Number(stream?.nb_frames), duration = Number(media.format?.duration), averageFps = frames / duration;
-if (fs.statSync(outputGif).size > 10_000_000) throw new Error("README gallery GIF exceeds 10 MB.");
+if (fs.statSync(outputGif).size > 8 * 1024 * 1024) throw new Error("README gallery GIF exceeds 8 MiB.");
 if (![width, height, frames, duration, averageFps].every(Number.isFinite) || width !== 960 || height !== 640 || frames < 50 || duration < 4 || duration > 6 || averageFps < 12 || averageFps > 16) throw new Error("README gallery GIF failed its fixed media contract.");
 const receipt = { schema: 1, ids, names, inputs: inputs.map((file, i) => ({ id: ids[i], file: path.basename(file), sha256: sha256(file) })), outputs: { gif: { file: path.basename(outputGif), sha256: sha256(outputGif), bytes: fs.statSync(outputGif).size, width, height, frames, duration, averageFps }, png: { file: path.basename(outputPng), sha256: sha256(outputPng), bytes: fs.statSync(outputPng).size } } };
 fs.writeFileSync(path.join(scratch, "agent-room-receipt.json"), JSON.stringify(receipt, null, 2) + "\n");
