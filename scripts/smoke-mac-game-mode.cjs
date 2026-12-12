@@ -45,37 +45,25 @@ async function withMacGame(page, work, { restartMonitor = false } = {}) {
   console.log("Mac Game Mode passed external fullscreen, work and recovery. GPU policy used synthetic Swift statistics.");
 }
 
-async function smoke() {
-  const app = await require("playwright-core")._electron.launch({
-    executablePath: require("electron"), args: [root], timeout: 45000,
-    env: { ...process.env, ELECTRON_RUN_AS_NODE: undefined, AGORAGENTIC_DESKTOP_TEST: "1",
-      AGORAGENTIC_DESKTOP_DATA: path.join(path.dirname(fixture), "profile") }
-  });
-  try {
-    const page = await app.firstWindow();
-    const win = await app.browserWindow(page);
-    await page.waitForFunction(() => !!window.workspace);
-    await win.evaluate(w => { w.show(); w.focus(); w.setSimpleFullScreen(true); });
-    assert.ok(await win.evaluate(w => w.isSimpleFullScreen()));
-    for (let i = 0; i < 6; i++) {
-      await sleep(900);
-      const state = await page.evaluate(() => window.workspace.settings("modelState"));
-      assert.notEqual(state.gameMode.reason, "Fullscreen app", "Desktop must ignore its own fullscreen window");
-    }
-    await win.evaluate(w => w.setSimpleFullScreen(false));
-    console.log("Ignored Desktop's own fullscreen window.");
-    await withMacGame(page, async () => {
-      const off = await page.evaluate(() => window.workspace.settings("gameMode", { mode: "off" }));
-      assert.equal(off.gameMode.active, false);
-      await page.evaluate(() => window.workspace.settings("gameMode", { mode: "auto" }));
-    }, { restartMonitor: true });
-    await win.evaluate(w => { w.show(); w.focus(); });
-    await page.bringToFront();
-    await until(() => page.evaluate(() => document.visibilityState), value => value === "visible");
-  } finally {
-    await app.close();
+async function checkForeground(page, win) {
+  await page.evaluate(() => window.workspace.settings("gameMode", { mode: "auto" }));
+  await win.evaluate(w => { w.show(); w.focus(); w.setSimpleFullScreen(true); });
+  assert.ok(await win.evaluate(w => w.isSimpleFullScreen()));
+  for (let i = 0; i < 6; i++) {
+    await sleep(900);
+    const state = await page.evaluate(() => window.workspace.settings("modelState"));
+    assert.notEqual(state.gameMode.reason, "Fullscreen app", "Desktop must ignore its own fullscreen window");
   }
+  await win.evaluate(w => w.setSimpleFullScreen(false));
+  console.log("Ignored Desktop's own fullscreen window.");
+  await withMacGame(page, async () => {
+    const off = await page.evaluate(() => window.workspace.settings("gameMode", { mode: "off" }));
+    assert.equal(off.gameMode.active, false);
+    await page.evaluate(() => window.workspace.settings("gameMode", { mode: "auto" }));
+  }, { restartMonitor: true });
+  await win.evaluate(w => { w.show(); w.focus(); });
+  await page.bringToFront();
+  await until(() => page.evaluate(() => document.visibilityState), value => value === "visible");
 }
 
-if (require.main === module) smoke().catch(error => { console.error(error); process.exitCode = 1; });
-module.exports = { withMacGame };
+module.exports = { withMacGame, checkForeground };

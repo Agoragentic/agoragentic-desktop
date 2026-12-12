@@ -52,6 +52,7 @@ export function createAvatarLoopController(env) {
     const draw = () => {
       stream.frame = null;
       if (!valid(stream) || paused()) return;
+      stream.presented = (stream.presented || 0) + 1;
       for (const item of stream.refs) {
         if (!item.canvas.isConnected || !item.visible || keyOf(item) !== stream.key) continue;
         try { item.canvas.getContext("2d")?.drawImage(stream.video, 0, 0, item.canvas.width, item.canvas.height); item.drawn = true; }
@@ -88,7 +89,28 @@ export function createAvatarLoopController(env) {
     });
   }
   function detach(item) { items.delete(item.canvas); intersection?.unobserve(item.canvas); restore(item); }
+  // macOS may expose a restored window before Chromium presents video again.
+  // Retry only stalled decoders once per wake, never in a polling loop.
+  let wasPaused = false, wakeTimer = null;
+  function checkWake() {
+    wakeTimer = null;
+    if (paused()) return;
+    for (const stream of [...streams.values()]) {
+      if ((stream.presented || 0) < 2) close(stream);
+    }
+    for (const { canvas, visible } of items.values()) {
+      if (!visible && canvas.isConnected && intersection) {
+        intersection.unobserve(canvas);
+        intersection.observe(canvas);
+      }
+    }
+    refresh();
+  }
   function reconcile() {
+    const sleeping = Boolean(paused());
+    if (sleeping && wakeTimer !== null) { clearTimeout(wakeTimer); wakeTimer = null; }
+    if (!sleeping && wasPaused) wakeTimer = setTimeout(checkWake, 1500);
+    wasPaused = sleeping;
     for (const item of items.values()) {
       if (item.canvas.isConnected) item.wasConnected = true;
       else if (item.wasConnected) detach(item);
@@ -131,6 +153,7 @@ export function createAvatarLoopController(env) {
   function dispose() {
     if (disposed) return;
     disposed = true;
+    if (wakeTimer !== null) clearTimeout(wakeTimer);
     for (const item of items.values()) restore(item);
     for (const stream of [...streams.values()]) close(stream);
     items.clear(); intersection?.disconnect(); mutation?.disconnect();
@@ -162,6 +185,7 @@ export function createAvatarLoopController(env) {
   };
 }
 let controller;
+export const avatarPlaybackState = () => controller?.snapshot();
 export function updateAvatarModelState(state) {
   latestModelState = state && typeof state === "object" ? state : null;
   controller?.setModelState(latestModelState);

@@ -57,7 +57,8 @@ let app;
         visible:win.isVisible(),focused:win.isFocused(),minimized:win.isMinimized()
       }))),JSON.stringify(await page.evaluate(async()=>{
         const s=await window.workspace.settings("modelState");
-        return {hidden:document.hidden,focus:document.hasFocus(),away:s.away,active:s.gameMode.active,
+        const playback = (await import("./avatar-video.js")).avatarPlaybackState();
+        return {playback,hidden:document.hidden,focus:document.hasFocus(),away:s.away,active:s.gameMode.active,
           level:s.resource?.level,battery:s.onBattery,canvases:document.querySelectorAll('.agent-artwork canvas[data-avatar-loop]').length};
       })));
       throw error;
@@ -123,6 +124,10 @@ let app;
   await page.waitForFunction(()=>innerWidth<800);
   assert.equal(await page.evaluate(()=>document.documentElement.scrollWidth>innerWidth),false);
   await page.screenshot({path:path.join(out,'workspace-narrow.png')});
+  // Exercise the foreground transition last, after the frame and layout captures.
+  if (process.platform === "darwin" && !process.argv[2]) {
+    await require("./smoke-mac-game-mode.cjs").checkForeground(page, windowHandle);
+  }
   fs.writeFileSync(path.join(out,'receipt.json'),JSON.stringify({status:'passed',platform:process.platform,playback,media,realAgentWork:false,checks:['real-chat-empty-state','three-animal-portraits','video-frames-change-without-hover','resource-pressure-ipc-pauses-and-resumes','every-bundled-idle-and-working-clip-decodes','synthetic-working-transition','no-logo-scene','reduced-motion-stops-frames','light-and-dark','narrow-no-overflow']},null,2));
   console.log('Artwork smoke passed: '+out);
 })().catch(e=>{fs.writeFileSync(path.join(out,'failure.txt'),String(e.stack||e.message));console.error(e.stack||e.message);process.exitCode=1;}).finally(async()=>{await app?.close().catch(()=>{});});

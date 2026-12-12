@@ -85,9 +85,6 @@ jobs:
           node scripts/smoke-wallet-installed.cjs
           node scripts/smoke-parity.cjs
           node scripts/smoke-agent-artwork.cjs
-      - name: Check Mac foreground detection and monitor restart
-        if: runner.os == 'macOS'
-        run: node scripts/smoke-mac-game-mode.cjs
       - name: Retain native recovery evidence
         if: always()
         uses: actions/upload-artifact@v4
