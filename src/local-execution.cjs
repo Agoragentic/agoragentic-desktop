@@ -34,7 +34,7 @@ function isResourceError(error) {
   return error?.code === "RESOURCE_WAIT" || error?.name === "ResourceWaitError";
 }
 
-function createLocalExecution({ engine, library, coordinator, readSnapshot, shutdownSignal, onActive, onState, now = () => Date.now(), platform = process.platform } = {}) {
+function createLocalExecution({ engine, library, coordinator, readSnapshot, shutdownSignal, onActive, onState, gameMode = () => false, now = () => Date.now(), platform = process.platform } = {}) {
   if (!engine || typeof engine.connect !== "function") throw new TypeError("engine is required");
   if (!coordinator || typeof coordinator.acquire !== "function") throw new TypeError("coordinator is required");
   if (!readSnapshot || typeof readSnapshot !== "function") throw new TypeError("readSnapshot is required");
@@ -105,6 +105,7 @@ function createLocalExecution({ engine, library, coordinator, readSnapshot, shut
   function residentEvidence(plan) {
     const live = engine.current?.();
     if (!live || live.model !== plan.modelId || live.backend !== plan.backend || (live.device || null) !== (plan.device || null) || Boolean(live.vision) !== Boolean(plan.vision)) return undefined;
+    if (!!live.gameMode !== !!plan.gameMode) return undefined;
     return { hostOwned: true, plan };
   }
 
@@ -114,6 +115,7 @@ function createLocalExecution({ engine, library, coordinator, readSnapshot, shut
     if (stopped || signal?.aborted) throw cancelled();
     if (options.vision === true && (settings.provider || "starter") === "starter") throw Error("Vision requires a vision-capable library model.");
     let candidate = settings;
+    let conserving;
     let resourceFallback = null;
     const useResourceFallback = (error) => {
       if (options.vision !== true && settings.resourceFallback === false) return false;
@@ -132,6 +134,13 @@ function createLocalExecution({ engine, library, coordinator, readSnapshot, shut
       return true;
     };
     for (;;) {
+      if (conserving !== gameMode()) {
+        conserving = gameMode();
+        candidate = conserving && settings.provider === "library" ? { ...settings, preferCpu: true } : settings;
+        resourceFallback = candidate !== settings && !settings.preferCpu
+          ? { model: "cpu", reason: "Game Mode reserved the GPU for other apps. This turn ran locally on the CPU." }
+          : null;
+      }
       state({ status: "planning", kind, at: now() });
       let plan;
       try { plan = await planFor(candidate, options.vision === true); }
@@ -140,6 +149,16 @@ function createLocalExecution({ engine, library, coordinator, readSnapshot, shut
         throw error;
       }
       if (signal?.aborted || stopped) throw cancelled();
+      if (conserving) {
+        // Keep vision and explicit model choices intact. Avoid loading large
+        // text weights into RAM when a smaller local fallback is permitted.
+        if (plan.sizeMiB > 3072 && settings.resourceFallback !== false && !plan.vision && candidate.provider === "library") {
+          candidate = { provider: "starter" };
+          resourceFallback = { model: "starter", reason: "Game Mode used the smaller local model to leave memory for other apps." };
+          continue;
+        }
+        plan = { ...plan, gameMode: true };
+      }
       let lease, releaseEngine;
       let waitObserved = false;
       const onWait = (details) => { waitObserved = true; options.onWait?.(details); };
@@ -159,6 +178,12 @@ function createLocalExecution({ engine, library, coordinator, readSnapshot, shut
         const check = await coordinator.recheck?.(lease);
         if (check && check.ok === false) throw new ResourceWaitError(check.reason || "Resource evidence changed before local model load.");
         if (signal?.aborted || stopped) throw cancelled();
+        // A turn may have queued behind a running reply while GPU demand changed.
+        if (conserving !== gameMode()) {
+          lease.release();
+          releaseEngine();
+          continue;
+        }
         const config = await engine.connect(plan);
         if (signal?.aborted || stopped) throw cancelled();
         lease.commit?.();

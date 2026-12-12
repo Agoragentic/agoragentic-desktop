@@ -1,4 +1,14 @@
-# Agoragentic Desktop 0.19.19
+# Agoragentic Desktop 0.19.20
+
+## Game Mode
+
+Settings → Desktop → Game Mode defaults to Automatic. Windows checks for another fullscreen app and sustained 3D, compute or CPU load. On Mac the automatic trigger uses CPU load. Choose On to reserve graphics capacity before starting a game, or Off to disable this feature. The Windows monitor keeps its measurements on this computer.
+
+Active replies finish normally. New built-in local turns use two lower-priority CPU threads. With smaller models allowed, text models over 3 GiB can temporarily use the offline starter. Vision keeps its selected model. Work can take longer and background tasks still wait when memory is tight. External servers and hosted providers keep their own resource policies.
+
+Minimizing pauses portraits immediately. Restoring resumes them when motion is enabled, Game Mode is inactive and power and memory conditions allow.
+
+## Portraits from 0.19.19
 
 All 100 agent portraits now move on their own, with 200 separate idle and working loops. The silent clips are bundled with Desktop and play locally; they do not contact a media service or require a subscription. The original artwork remains available whenever motion is paused or a clip cannot play.
 

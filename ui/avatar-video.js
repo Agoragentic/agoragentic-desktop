@@ -8,6 +8,7 @@ export const avatarLoopPath = (id, variant = "idle") => hasAvatarLoop(id)
   ? new URL("./avatar-loop-" + String(Number(id)).padStart(3, "0") + "-" + (variant === "working" ? "working" : "idle") + ".mp4", import.meta.url).href : null;
 let latestModelState = null;
 const underPressure = state => state?.level === "constrained" || state?.level === "critical";
+const suspendMotion = s => Boolean(s?.away || s?.gameMode?.active || (s?.smart && s?.onBattery));
 
 export function createAvatarLoopController(env) {
   const { document: doc, window: win, createVideo, observeIntersection, observeMutation,
@@ -17,7 +18,7 @@ export function createAvatarLoopController(env) {
   const items = new Map(), streams = new Map(), failed = new Set();
   let queued = false, disposed = false, resourcePaused = false,
     pressurePaused = underPressure(initialModelState?.resource),
-    smartPaused = Boolean(initialModelState?.smart && (initialModelState.onBattery || initialModelState.away));
+    smartPaused = suspendMotion(initialModelState);
   const variantOf = value => value === "working" ? "working" : "idle";
   const keyOf = item => item.id + ":" + item.variant;
   const level = () => { try { return storage?.getItem("agoragentic.portraitMotion") || "normal"; } catch { return "normal"; } };
@@ -117,7 +118,7 @@ export function createAvatarLoopController(env) {
   });
   const mutation = observeMutation?.(refresh);
   const applyModelState = s => {
-    smartPaused = Boolean(s?.smart && (s.onBattery || s.away));
+    smartPaused = suspendMotion(s);
     if (s && Object.hasOwn(s, "resource")) pressurePaused = underPressure(s.resource);
     refresh();
   };

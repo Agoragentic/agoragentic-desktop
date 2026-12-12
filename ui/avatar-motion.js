@@ -11,7 +11,8 @@ const GRID = 8;
 // Strength, from Settings -> Desktop: calm, normal (default), lively or off. "Reduce motion" always means off.
 export const MOTION_LEVELS = { calm: 0.6, normal: 1, lively: 1.4, off: 0 };
 export function motionLevel() { try { const v = localStorage.getItem("agoragentic.portraitMotion"); return v in MOTION_LEVELS ? v : "normal"; } catch { return "normal"; } }
-const reduce = () => (typeof matchMedia === "function" && matchMedia("(prefers-reduced-motion: reduce)").matches) || motionLevel() === "off";
+let suspended = false;
+const reduce = () => suspended || (typeof matchMedia === "function" && matchMedia("(prefers-reduced-motion: reduce)").matches) || motionLevel() === "off";
 const active = new Set();
 const visible = new Set();
 let raf = 0;
@@ -323,6 +324,12 @@ function observer() {
   return io;
 }
 if (typeof document !== "undefined") {
+  globalThis.addEventListener?.("agoragentic:model-state", ({ detail: state }) => {
+    const wasSuspended = suspended;
+    suspended = Boolean(state?.away || state?.gameMode?.active);
+    if (wasSuspended && !suspended && !document.hidden && !reduce())
+      for (const m of visible) if (m.working) wake(m);
+  });
   document.addEventListener("visibilitychange", () => {
     if (!document.hidden && !reduce()) for (const m of visible) if (m.working) wake(m);
   });
