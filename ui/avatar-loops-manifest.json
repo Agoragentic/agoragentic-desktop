@@ -79,7 +79,9 @@
     79,
     80,
     81,
-    82
+    82,
+    86,
+    87
   ],
   "variants": [
     "idle",
@@ -717,6 +719,22 @@
     "avatar-loop-082-working.mp4": {
       "bytes": 198097,
       "sha256": "11aa7f17b7264653e71f78d999a20f875602445ababc188ec6d687a41253ea09"
+    },
+    "avatar-loop-086-idle.mp4": {
+      "bytes": 285472,
+      "sha256": "9b69babb407846f397a86d78ad2b2de8953a201d3a4b6e677f1be3835246331e"
+    },
+    "avatar-loop-086-working.mp4": {
+      "bytes": 271185,
+      "sha256": "2e715d7f8cd10d4b2ee48bb36159133df5517fe65ac9162bc0beab573811d48c"
+    },
+    "avatar-loop-087-idle.mp4": {
+      "bytes": 224708,
+      "sha256": "2dc8c6f656d8bfd7b9f7fb90b9d4000f3d175deb4da9860a02010e3d6500107c"
+    },
+    "avatar-loop-087-working.mp4": {
+      "bytes": 207413,
+      "sha256": "2f637c69ad9c4954d3dc75f52f6146bead73ec02c63586bea0ea230c44f5e617"
     }
   }
 }

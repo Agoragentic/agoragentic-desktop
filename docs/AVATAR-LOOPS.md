@@ -5,9 +5,9 @@ replace procedural motion only when a matching idle/working pair is bundled.
 The original portrait remains the fallback. Playback does not contact fal.ai,
 download media, or persist playback state on a customer's computer.
 
-The source candidate includes 79 reviewed identities and 158 clips, including
+The source candidate includes 81 reviewed identities and 162 clips, including
 the six existing website characters. The exact roster is recorded in
-`ui/avatar-loops-manifest.json`. The remaining 21 portraits are still in the
+`ui/avatar-loops-manifest.json`. The remaining 19 portraits are still in the
 generation batch; this candidate does not claim that those clips exist yet.
 
 ## Adding reviewed media
