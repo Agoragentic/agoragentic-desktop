@@ -60,6 +60,12 @@ jobs:
       - uses: actions/setup-node@v4
         with: { node-version: 24, cache: npm }
       - run: npm ci
+      - name: Build native Mac Game Mode monitor
+        if: runner.os == 'macOS'
+        run: |
+          test "$(uname -m)" = arm64
+          bash scripts/build-mac-game-load.sh arm64 vendor/prime
+          node scripts/check-mac-gpu.cjs vendor/prime/agoragentic-game-load
       - name: Exercise setup and wallet recovery in native Electron
         env:
           AG_SETUP_RECOVERY_SMOKE_DIR: ${{ runner.temp }}/desktop-setup-recovery

@@ -364,7 +364,9 @@ export async function mountSettingsPage(root, settings, { app, navigate, notify,
     };
     const row = el("label", "settings-kv");
     row.append(el("span", "", "Game Mode"), select);
-    const triggers = settings.about?.platform?.startsWith("win32") ? "a fullscreen app or heavy GPU or CPU use" : "heavy CPU use";
+    const platform = settings.about?.platform || "";
+    const triggers = platform.startsWith("darwin") ? "another fullscreen app, heavy CPU use or high GPU use when reported by macOS"
+      : platform.startsWith("win32") ? "a fullscreen app or heavy GPU or CPU use" : "heavy CPU use";
     card.append(row, el("p", "muted", "Automatic pauses portraits during " + triggers + ". New local replies use two CPU threads and may take longer. Large text models may switch to the starter if you allow smaller models. Current replies finish normally."));
     sections.desktop.append(card);
   }

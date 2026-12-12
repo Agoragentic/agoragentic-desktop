@@ -26,7 +26,7 @@ function readCpu() {
 }
 
 function createGameMode({ binary, onChange, platform = process.platform, launch = spawn,
-  clock = Date.now, countCpu = readCpu, tickMs = 2000 }) {
+  clock = Date.now, countCpu = readCpu, tickMs = 2000, ownMetalBusy = () => false, desktopFocused = () => false }) {
   let mode = "off", reason = "", policy = createPolicy(), previous, timer, child;
   let last, retryAt = 0, started, stopped = false;
   const snapshot = () => ({ mode, active: !!reason, reason });
@@ -42,7 +42,7 @@ function createGameMode({ binary, onChange, platform = process.platform, launch 
     if (proc && proc.exitCode == null && !proc.killed) proc.kill();
   }
   function monitor() {
-    if (platform !== "win32" || child || clock() < retryAt) return;
+    if ((platform !== "win32" && platform !== "darwin") || child || clock() < retryAt) return;
     retryAt = clock() + 60000;
     let proc;
     try {
@@ -73,7 +73,10 @@ function createGameMode({ binary, onChange, platform = process.platform, launch 
         try { value = JSON.parse(line); } catch { continue; }
         const { fullscreen, gpu } = value || {};
         if (typeof fullscreen !== "boolean" || !(gpu === null || (Number.isFinite(gpu) && gpu >= 0 && gpu <= 100))) continue;
-        last = { fullscreen, gpu, at: clock() };
+        // IOKit measures the device as a whole. Avoid self-triggering on a
+        // focused Metal turn, but yield to busy windowed apps in front of us.
+        const own = platform === "darwin" && desktopFocused() && ownMetalBusy();
+        last = { fullscreen, gpu: own ? null : gpu, at: clock() };
       }
     });
   }
@@ -85,7 +88,9 @@ function createGameMode({ binary, onChange, platform = process.platform, launch 
     if (child && clock() - (last?.at ?? started) > 10000) disconnect();
     monitor();
     const fresh = last && clock() - last.at < 5000;
-    publish(policy({ cpu, gpu: fresh ? last.gpu : null, fullscreen: fresh && last.fullscreen }));
+    const gpu = fresh ? last.gpu : null;
+    if (fresh && platform === "darwin") last.gpu = null; // one spike cannot supply two busy samples
+    publish(policy({ cpu, gpu, fullscreen: fresh && last.fullscreen }));
   }
   function stop() {
     stopped = true;

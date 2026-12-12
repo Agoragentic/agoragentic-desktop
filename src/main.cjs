@@ -297,7 +297,10 @@ async function start() {
   const resourcePlans = require("./resource-plan.cjs").createResourcePlanCoordinator({ readSnapshot: readPlanSnapshot, policy: { readTimeoutMs: 10000 } });
   const nativeResources = app.isPackaged ? process.resourcesPath : path.join(root,"vendor");
   const game = require("./game-mode.cjs").createGameMode({
-    binary: path.join(nativeResources, "prime", platform.exe("agoragentic-prime-sidecar")),
+    binary: path.join(nativeResources, "prime", platform.isMac() ? "agoragentic-game-load" : platform.exe("agoragentic-prime-sidecar")),
+    desktopFocused: () => !!mainWindow && !mainWindow.isDestroyed() && mainWindow.isFocused(),
+    ownMetalBusy: () => (resourceLeases.work > 0 && engine.current()?.backend === "metal") ||
+      (resourceLeases.talk > 0 && talkEngine.current()?.backend === "metal"),
     onChange: () => sendModelState(),
   });
   const gameMode = () => game.snapshot().active;
