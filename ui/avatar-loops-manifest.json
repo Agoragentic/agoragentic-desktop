@@ -47,6 +47,8 @@
     44,
     45,
     46,
+    47,
+    48,
     55
   ],
   "variants": [
@@ -421,6 +423,22 @@
     "avatar-loop-046-working.mp4": {
       "bytes": 301363,
       "sha256": "666ebb941afa19ec924c620cce757de3004bd27190364ccd19dbc6c7d056c4d4"
+    },
+    "avatar-loop-047-idle.mp4": {
+      "bytes": 293918,
+      "sha256": "e4ab9742dd209789d1239eb83748e2c67d70c9fae52db5de500f4f57fc34853b"
+    },
+    "avatar-loop-047-working.mp4": {
+      "bytes": 254031,
+      "sha256": "468371f8b4cb624a00f9cf2ca63b5115e78cf48b659024cee9d1b6d87b86c153"
+    },
+    "avatar-loop-048-idle.mp4": {
+      "bytes": 275153,
+      "sha256": "ac1ac6768b5aac0931d84bea249e7998285492a7c9d90f1b4e5616d1576531bd"
+    },
+    "avatar-loop-048-working.mp4": {
+      "bytes": 266242,
+      "sha256": "bbe2794c9b628f459800746bcc5c7cb053b9c248926cd1d3b97dc31598055f0f"
     },
     "avatar-loop-055-idle.mp4": {
       "bytes": 328969,
