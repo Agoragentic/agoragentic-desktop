@@ -52,6 +52,18 @@ let app;
     await page.waitForFunction(key=>window.artworkPower?.[key]===false,field,{polling:100});
     try {
       await page.waitForFunction(previous=>document.querySelector('.agent-artwork canvas[data-avatar-loop]')?.toDataURL()!==previous,paused);
+      // A single survivor used to hide failures in the other portraits.
+      // Require two advances of each canvas and a healthy decoder set.
+      for (let pass = 0; pass < 2; pass++) {
+        const frames = await page.evaluate(()=>Array.from(document.querySelectorAll('.agent-artwork canvas[data-avatar-loop]'), c=>c.toDataURL()));
+        assert.equal(frames.length,3);
+        await page.waitForFunction(async previous=>{
+          const state = (await import("./avatar-video.js")).avatarPlaybackState();
+          const canvases = [...document.querySelectorAll('.agent-artwork canvas[data-avatar-loop]')];
+          return !state.paused && !state.interrupted.length && !state.failed.length &&
+            canvases.length === previous.length && canvases.every((c,i)=>c.toDataURL()!==previous[i]);
+        },frames,{polling:100});
+      }
     } catch (error) {
       console.error("Portrait restore",field,JSON.stringify(await windowHandle.evaluate(win=>({
         visible:win.isVisible(),focused:win.isFocused(),minimized:win.isMinimized()
@@ -63,11 +75,10 @@ let app;
       })));
       throw error;
     }
-    const restored=await portrait.evaluate(c=>c.toDataURL());
-    await page.waitForFunction(previous=>document.querySelector('.agent-artwork canvas[data-avatar-loop]')?.toDataURL()!==previous,restored);
   }
   await expectPauseAndResume(()=>gameMode("on"),()=>gameMode("off"),"active");
-  for (let cycle = 0; cycle < 2; cycle++) {
+  const restores = [];
+  for (let cycle = 0; cycle < 4; cycle++) {
     await expectPauseAndResume(()=>windowHandle.evaluate(win=>win.minimize()),
       async()=>{
         await windowHandle.evaluate(win=>win.restore());
@@ -75,8 +86,9 @@ let app;
         await windowHandle.evaluate(win=>{win.show();win.focus();});
         await page.bringToFront();
       },"away");
-    console.log("Portrait restore cycle",cycle + 1,await page.evaluate(async ()=>
-      (await import("./avatar-video.js")).avatarPlaybackState()));
+    const restored = await page.evaluate(async ()=>(await import("./avatar-video.js")).avatarPlaybackState());
+    console.log("Portrait restore cycle",cycle + 1,restored);
+    restores.push(restored);
   }
   console.log("Game Mode and native minimize/restore playback passed on "+process.platform);
   const media = await page.evaluate(async () => {
@@ -129,9 +141,9 @@ let app;
   assert.equal(await page.evaluate(()=>document.documentElement.scrollWidth>innerWidth),false);
   await page.screenshot({path:path.join(out,'workspace-narrow.png')});
   // Exercise the foreground transition last, after the frame and layout captures.
-  if (process.platform === "darwin" && !process.argv[2]) {
+  if (process.platform === "darwin") {
     await require("./smoke-mac-game-mode.cjs").checkForeground(page, windowHandle);
   }
-  fs.writeFileSync(path.join(out,'receipt.json'),JSON.stringify({status:'passed',platform:process.platform,playback,media,realAgentWork:false,checks:['real-chat-empty-state','three-animal-portraits','video-frames-change-without-hover','resource-pressure-ipc-pauses-and-resumes','every-bundled-idle-and-working-clip-decodes','synthetic-working-transition','no-logo-scene','reduced-motion-stops-frames','light-and-dark','narrow-no-overflow']},null,2));
+  fs.writeFileSync(path.join(out,'receipt.json'),JSON.stringify({status:'passed',platform:process.platform,playback,media,restores,realAgentWork:false,checks:['real-chat-empty-state','three-animal-portraits','video-frames-change-without-hover','resource-pressure-ipc-pauses-and-resumes','all-portraits-advance-after-game-mode-and-four-restores','every-bundled-idle-and-working-clip-decodes','synthetic-working-transition','no-logo-scene','reduced-motion-stops-frames','light-and-dark','narrow-no-overflow']},null,2));
   console.log('Artwork smoke passed: '+out);
 })().catch(e=>{fs.writeFileSync(path.join(out,'failure.txt'),String(e.stack||e.message));console.error(e.stack||e.message);process.exitCode=1;}).finally(async()=>{await app?.close().catch(()=>{});});

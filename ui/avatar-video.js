@@ -16,6 +16,8 @@ export function createAvatarLoopController(env) {
     initialModelState = null } = env;
   const limit = Math.min(6, Math.max(1, env.maxStreams || 6));
   const items = new Map(), streams = new Map(), failed = new Set(), interrupted = new Set();
+  const played = new Set(), retried = new Set(), recentErrors = [];
+  let wasPaused = false, wakeTimer = null, retryTimer = null, recoveryTimer = null, wake = 0;
   let queued = false, disposed = false, resourcePaused = false,
     pressurePaused = underPressure(initialModelState?.resource),
     smartPaused = suspendMotion(initialModelState);
@@ -41,14 +43,28 @@ export function createAvatarLoopController(env) {
     stream.video.pause(); stream.video.removeAttribute("src"); stream.video.load();
     stream.refs.clear();
   }
-  function fail(stream) {
+  function retryInterrupted() {
+    retryTimer = null;
+    if (paused()) return;
+    for (const key of interrupted) retried.add(key);
+    interrupted.clear();
+    refresh();
+  }
+  function fail(stream, kind) {
     if (!valid(stream)) return; // Ignore late promises from released decoders.
-    failed.add(stream.key);
-    // Chromium can reject play() on all streams during a native restore.
-    // Defer just these failures until the one-shot wake check.
-    if (wakeTimer !== null) interrupted.add(stream.key);
+    const { key, video } = stream;
+    recentErrors.push({ key, kind, code: video.error?.code ?? 0, retry: retried.has(key) });
+    if (recentErrors.length > limit) recentErrors.shift();
+    // A play rejection or media error may arrive after the wake check, even
+    // after frames were painted. Keep the retry budget independent of its timer.
+    // New portraits get one startup retry. Once painted, only a recent
+    // resume (five seconds) can make a later failure eligible for retry.
+    if ((recoveryTimer !== null || !played.has(key)) && !retried.has(key)) {
+      interrupted.add(key);
+      if (wakeTimer === null && retryTimer === null) retryTimer = setTimeout(retryInterrupted, 500);
+    } else failed.add(key);
     for (const item of stream.refs) restore(item);
-    close(stream); refresh(); // Free the slot without retrying the failed source.
+    close(stream); refresh();
   }
   function nextFrame(stream) {
     if (!valid(stream) || paused() || !stream.refs.size || stream.frame !== null) return;
@@ -58,7 +74,13 @@ export function createAvatarLoopController(env) {
       stream.presented = (stream.presented || 0) + 1;
       for (const item of stream.refs) {
         if (!item.canvas.isConnected || !item.visible || keyOf(item) !== stream.key) continue;
-        try { item.canvas.getContext("2d")?.drawImage(stream.video, 0, 0, item.canvas.width, item.canvas.height); item.drawn = true; }
+        try {
+          const context = item.canvas.getContext("2d");
+          if (!context) continue;
+          context.drawImage(stream.video, 0, 0, item.canvas.width, item.canvas.height);
+          if (!item.drawn) played.add(stream.key);
+          item.drawn = true;
+        }
         catch { /* The painting stays until a frame is decoded. */ }
       }
       nextFrame(stream);
@@ -72,8 +94,11 @@ export function createAvatarLoopController(env) {
     video.muted = video.defaultMuted = video.playsInline = video.loop = true;
     video.preload = "none"; video.setAttribute("aria-hidden", "true");
     const stream = { key, video, refs: new Set(), closed: false, frame: null, frameKind: null, started: false, startPending: false, ready: false };
-    streams.set(key, stream); video.addEventListener("error", () => fail(stream));
-    video.src = avatarLoopPath(id, variant);
+    streams.set(key, stream); video.addEventListener("error", () => fail(stream, "media"));
+    // A new URL avoids reusing an interrupted Chromium media request. The
+    // workspace handler selects the same bundled asset by pathname.
+    const retry = retried.has(key);
+    video.src = avatarLoopPath(id, variant) + (wake || retry ? "?wake=" + wake + (retry ? "&retry=1" : "") : "");
     return stream;
   }
   function start(stream) {
@@ -87,19 +112,17 @@ export function createAvatarLoopController(env) {
       stream.startPending = false;
       if (!valid(stream) || paused()) return;
       stream.started = true;
-      try { Promise.resolve(stream.video.play()).then(() => { if (valid(stream)) { stream.ready = true; nextFrame(stream); } }, () => fail(stream)); }
-      catch { fail(stream); }
+      try { Promise.resolve(stream.video.play()).then(() => { if (valid(stream)) { stream.ready = true; nextFrame(stream); } }, () => fail(stream, "play")); }
+      catch { fail(stream, "play"); }
     });
   }
   function detach(item) { items.delete(item.canvas); intersection?.unobserve(item.canvas); restore(item); }
   // macOS may expose a restored window before Chromium presents video again.
   // Retry only stalled decoders once per wake, never in a polling loop.
-  let wasPaused = false, wakeTimer = null;
   function checkWake() {
     wakeTimer = null;
     if (paused()) return;
-    for (const key of interrupted) failed.delete(key);
-    interrupted.clear();
+    retryInterrupted();
     for (const stream of [...streams.values()]) {
       if ((stream.presented || 0) < 2) close(stream);
     }
@@ -109,18 +132,33 @@ export function createAvatarLoopController(env) {
         intersection.observe(canvas);
       }
     }
-    refresh();
+  }
+  function cancelRecovery() {
+    if (wakeTimer !== null) clearTimeout(wakeTimer);
+    if (retryTimer !== null) clearTimeout(retryTimer);
+    if (recoveryTimer !== null) clearTimeout(recoveryTimer);
+    wakeTimer = retryTimer = recoveryTimer = null;
+    interrupted.clear();
+    retried.clear();
   }
   function reconcile() {
     const sleeping = Boolean(paused());
-    if (sleeping && wakeTimer !== null) { clearTimeout(wakeTimer); wakeTimer = null; }
-    if (!sleeping && wasPaused) wakeTimer = setTimeout(checkWake, 1500);
+    if (sleeping) cancelRecovery();
+    if (!sleeping && wasPaused) {
+      wake++;
+      // A previously decoded portrait gets a fresh start after a real pause.
+      // Never reopen a broken asset that has never produced a frame.
+      for (const key of played) failed.delete(key);
+      wakeTimer = setTimeout(checkWake, 1500);
+      recoveryTimer = setTimeout(() => { recoveryTimer = null; }, 5000);
+    }
     wasPaused = sleeping;
     for (const item of items.values()) {
       if (item.canvas.isConnected) item.wasConnected = true;
       else if (item.wasConnected) detach(item);
     }
-    const candidates = [...items.values()].filter(item => item.visible && item.canvas.isConnected && !failed.has(keyOf(item)))
+    const candidates = [...items.values()].filter(item => item.visible && item.canvas.isConnected &&
+      !failed.has(keyOf(item)) && !interrupted.has(keyOf(item)))
       .sort((a, b) => Number(b.variant === "working") - Number(a.variant === "working"));
     const groups = new Map();
     if (!paused()) for (const item of candidates) {
@@ -158,10 +196,10 @@ export function createAvatarLoopController(env) {
   function dispose() {
     if (disposed) return;
     disposed = true;
-    if (wakeTimer !== null) clearTimeout(wakeTimer);
+    cancelRecovery();
     for (const item of items.values()) restore(item);
     for (const stream of [...streams.values()]) close(stream);
-    interrupted.clear(); items.clear(); intersection?.disconnect(); mutation?.disconnect();
+    played.clear(); items.clear(); intersection?.disconnect(); mutation?.disconnect();
     doc.removeEventListener("visibilitychange", refresh);
     win.removeEventListener("agoragentic:model-state", modelChanged);
     win.removeEventListener("agoragentic:portrait-motion", refresh);
@@ -185,7 +223,8 @@ export function createAvatarLoopController(env) {
     setResourcePaused(value) { resourcePaused = !!value; refresh(); },
     setResourceState(state) { pressurePaused = underPressure(state); refresh(); },
     setModelState: applyModelState,
-    snapshot() { return { canvases: items.size, streams: streams.size, keys: [...streams.keys()], failed: [...failed], paused: Boolean(paused()) }; },
+    snapshot() { return { canvases: items.size, streams: streams.size, keys: [...streams.keys()], failed: [...failed],
+      interrupted: [...interrupted], recentErrors: recentErrors.slice(), paused: Boolean(paused()) }; },
     dispose,
   };
 }
