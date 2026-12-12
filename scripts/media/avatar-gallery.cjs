@@ -14,6 +14,7 @@ const scratch = path.resolve(process.env.AG_AVATAR_GALLERY_SCRATCH || path.join(
 const ids = [3, 8, 9, 24, 31, 55];
 const names = ["Pangolin", "Veiled chameleon", "American bison", "Scarlet macaw", "Giant panda", "Tiger"];
 const inputs = ids.map(id => path.join(root, "ui", `avatar-loop-${String(id).padStart(3, "0")}-idle.mp4`));
+const manifestPath = path.join(root, "ui/avatar-loops-manifest.json");
 const outputGif = path.join(outputDir, "agent-room.gif");
 const outputPng = path.join(outputDir, "agent-room.png");
 const palette = path.join(scratch, "agent-room-palette.png");
@@ -32,7 +33,15 @@ function sha256(file) {
   return crypto.createHash("sha256").update(fs.readFileSync(file)).digest("hex");
 }
 function assertInputFiles() {
-  for (const file of inputs) if (!fs.existsSync(file)) throw new Error(`Missing avatar loop: ${file}`);
+  const manifest = JSON.parse(fs.readFileSync(manifestPath, "utf8"));
+  if (manifest.schema !== 1 || !manifest.assets) throw new Error("Unsupported avatar manifest.");
+  for (const file of inputs) {
+    const expected = manifest.assets[path.basename(file)];
+    if (!fs.existsSync(file)) throw new Error(`Missing avatar loop: ${file}`);
+    if (!expected || expected.bytes !== fs.statSync(file).size || expected.sha256 !== sha256(file)) {
+      throw new Error(`Avatar loop differs from its reviewed manifest: ${path.basename(file)}`);
+    }
+  }
 }
 function tileFilter() {
   const cells = ids.map((_, i) => `[${i}:v]fps=15,scale=320:320:force_original_aspect_ratio=increase,crop=320:320,setsar=1[v${i}]`).join(";");
@@ -65,6 +74,6 @@ const media = probe(outputGif), stream = media.streams?.[0];
 const width = Number(stream?.width), height = Number(stream?.height), frames = Number(stream?.nb_frames), duration = Number(media.format?.duration), averageFps = frames / duration;
 if (fs.statSync(outputGif).size > 8 * 1024 * 1024) throw new Error("README gallery GIF exceeds 8 MiB.");
 if (![width, height, frames, duration, averageFps].every(Number.isFinite) || width !== 960 || height !== 640 || frames < 50 || duration < 4 || duration > 6 || averageFps < 12 || averageFps > 16) throw new Error("README gallery GIF failed its fixed media contract.");
-const receipt = { schema: 1, ids, names, inputs: inputs.map((file, i) => ({ id: ids[i], file: path.basename(file), sha256: sha256(file) })), outputs: { gif: { file: path.basename(outputGif), sha256: sha256(outputGif), bytes: fs.statSync(outputGif).size, width, height, frames, duration, averageFps }, png: { file: path.basename(outputPng), sha256: sha256(outputPng), bytes: fs.statSync(outputPng).size } } };
+const receipt = { schema: 1, ids, names, manifestSha256: sha256(manifestPath), inputs: inputs.map((file, i) => ({ id: ids[i], file: path.basename(file), sha256: sha256(file) })), outputs: { gif: { file: path.basename(outputGif), sha256: sha256(outputGif), bytes: fs.statSync(outputGif).size, width, height, frames, duration, averageFps }, png: { file: path.basename(outputPng), sha256: sha256(outputPng), bytes: fs.statSync(outputPng).size } } };
 fs.writeFileSync(path.join(scratch, "agent-room-receipt.json"), JSON.stringify(receipt, null, 2) + "\n");
 console.log(JSON.stringify({ ok: true, ids, names, gif: outputGif, png: outputPng, receipt: path.join(scratch, "agent-room-receipt.json"), bytes: { gif: receipt.outputs.gif.bytes, png: receipt.outputs.png.bytes }, averageFps }, null, 2));
