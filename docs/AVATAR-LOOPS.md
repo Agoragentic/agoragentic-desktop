@@ -33,12 +33,21 @@ most six active streams. Working portraits take priority when the limit is
 reached. Additional portraits remain still. Frames use
 `requestVideoFrameCallback`, with a cancellable animation-frame fallback.
 
+With constrained memory, Game Mode, Smart power saving on battery or
+data saving, only one visible portrait loop plays. The open chat's agent
+takes priority, followed by the owner shown in the room activity summary,
+other live room work, the conversation artwork and the last visible chat
+turn in display order. Up to three copies of that loop share
+one decoder at two-thirds speed, with canvas updates capped at 8 fps.
+The normal stream limit returns after all these conditions clear.
+
 Offscreen or removed portraits release their decoder when no other visible
-canvas uses it. Hidden windows, reduced motion, the Off preference, save-data,
-Smart power saving on battery or while away, and the existing resource monitor's
-constrained/critical memory state stop playback and restore the
-painting. These conditions are independent. Failed media stays on its static
-fallback for the renderer session instead of retrying continuously.
+canvas uses it. Critical memory pressure, a hidden or minimized window,
+screen lock, reduced motion and the Off preference stop playback and restore
+the painting. These conditions are independent. A decoder error during playback
+can trigger the same single retry as a startup or restore failure. If the retry
+fails, the painting stays visible. A later wake can restart a clip that has
+already played successfully.
 
 The workspace protocol serves only its existing flat asset allowlist, with
 MP4 MIME support and the local streaming privilege. CSP permits same-origin

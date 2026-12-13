@@ -1,16 +1,14 @@
-# Agoragentic Desktop 0.19.23
+# Agoragentic Desktop 0.19.24
 
-## Use a model you already run in Magnitude
+## Keep the active agent moving
 
-Start Magnitude separately and choose a local model there. In **Settings → Computers**, choose **Find local model servers**, pick the model, then **Test selected model** and **Use**. Switch back from **Change model** in chat. You can also assign a saved model to an agent or background work.
+When memory is low or Game Mode is on, the agent in your open chat keeps moving at up to 8 frames per second. In a room, the animation follows the agent shown in the activity summary as work changes hands. Other portraits stay still. The same limit applies when Smart power saving is active on battery or data saving is on.
 
-The short connection test can request a visible reply without reasoning when the model supports it. Your regular chat keeps its own model settings. Magnitude is optional and this update keeps your existing model selection. See the [setup guide](https://github.com/Agoragentic/agoragentic-desktop/blob/desktop-v0.19.23/docs/MAGNITUDE.md).
+## Recover from playback interruptions
 
-## Keep working in Game Mode
+Desktop pauses portrait playback when memory becomes critical, the window is minimized or hidden, or the screen is locked. Playback resumes when those conditions clear. If a video decoder stops mid-loop, Desktop tries once to restart that portrait.
 
-Desktop lets one background request at a time start on local model servers in Game Mode, down from two. New background work waits while a foreground request is active or memory is tight. Scheduled chats can retry without holding up the rest of the schedule. Work already running can finish.
-
-Magnitude controls its own GPU, RAM and SSD use. Desktop does not install or stop its service. Choose a local model in Magnitude if your work needs to stay on this computer.
+Desktop still respects your system’s reduced motion preference. For still portraits at all times, choose **Settings → Desktop → Agent portrait motion → Off**.
 
 ## Updating
 
