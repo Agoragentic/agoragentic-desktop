@@ -44,6 +44,12 @@ async function launch(){
     env:{...process.env,AGORAGENTIC_DESKTOP_DATA:profile,AGORAGENTIC_DESKTOP_TEST:"1",ELECTRON_RUN_AS_NODE:undefined}});
   page=await desktop.firstWindow();page.setDefaultTimeout(10000);
   page.on("pageerror",e=>errors.push(e.message));
+  // DOM readiness can precede the first visible native frame on a runner
+  // launching several Electron profiles. Real clicks need a visible window.
+  const windowHandle=await desktop.browserWindow(page);
+  await windowHandle.evaluate(win=>{if(win.isMinimized())win.restore();win.show();win.focus();});
+  await page.bringToFront();
+  await page.waitForFunction(()=>!document.hidden && !!window.workspace,null,{polling:100});
   await page.locator('nav button[data-page="chat"]').waitFor();
   await page.getByRole("button",{name:/^Prime/}).first().click();
   await composer().waitFor();
