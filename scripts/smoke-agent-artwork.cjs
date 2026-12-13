@@ -57,23 +57,28 @@ let app;
   async function checkLimited(reason, sampleNumber) {
     await page.waitForFunction(() => {
       const state = window.playbackProbe();
-      return state.frameLimit === 8 && state.streams === 1;
+      const active = document.querySelector(".agent-artwork canvas[data-avatar-loop]");
+      return state.frameLimit === 8 && state.streams === 1 && state.keys[0]===active.dataset.avatarLoop+":idle";
     },null,{polling:50,timeout:5000});
     const sample = await page.evaluate(async sampleNumber => {
       const [active,...rest] = document.querySelectorAll(".agent-artwork canvas[data-avatar-loop]");
       const stills = rest.map(c=>c.toDataURL());
+      const key=active.dataset.avatarLoop+":idle";
       let last = active.toDataURL(), changes = 0;
       const start = performance.now();
       for (let i = 0; i < 16; i++) {
         await new Promise(r=>setTimeout(r,65));
         if (window.artworkSample!==sampleNumber) throw Error("Live telemetry superseded the playback test input");
         const state=window.playbackProbe();
-        if (state.frameLimit!==8 || state.streams!==1) throw Error("Lost limited playback during measurement");
+        const retrying=state.streams===0 && state.interrupted.includes(key);
+        if (state.frameLimit!==8 || (!retrying && (state.streams!==1 || state.keys[0]!==key)))
+          throw Error("Lost active portrait during measurement: "+JSON.stringify(state));
+        if (rest.some((c,i)=>c.toDataURL()!==stills[i])) throw Error("Secondary portrait changed during "+key);
         const next = active.toDataURL();
         if (next !== last) changes++;
         last = next;
       }
-      return { elapsed:performance.now()-start, changes, key:active.dataset.avatarLoop+":idle",
+      return { elapsed:performance.now()-start, changes, key,
         staticOthers:rest.length===2 && rest.every((c,i)=>c.toDataURL()===stills[i]), state:window.playbackProbe() };
     }, sampleNumber);
     console.log("Limited portrait",reason,JSON.stringify(sample));

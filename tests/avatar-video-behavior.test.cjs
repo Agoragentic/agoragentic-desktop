@@ -202,6 +202,30 @@ test("a proven clip gets one bounded decode retry even outside the wake window",
   assert.deepEqual(h.controller.snapshot().failed,["23:idle"]);
   h.controller.dispose();
 });
+test("a decoder interruption cannot transfer the low-memory slot to another portrait", async t => {
+  t.mock.timers.enable({ apis: ["setTimeout"] });
+  const h=harness(), active=h.add(7), neighbor=h.add(24);
+  h.visible([active.c,neighbor.c]); await h.flush();
+  const [video,secondary]=h.videos;
+  video.tick(); secondary.tick();
+  // Interrupt the first portrait as the controller drops to one decoder.
+  video.error={code:3}; video.emit("error");
+  h.controller.setResourceState({level:"constrained"}); await h.flush();
+  assert.deepEqual(h.controller.snapshot().keys,[]);
+  assert.equal(secondary.src,"");
+  t.mock.timers.tick(499); h.mutate(); await h.flush();
+  assert.equal(h.videos.length,2);
+  t.mock.timers.tick(1); await h.flush();
+  assert.deepEqual(h.controller.snapshot().keys,["7:idle"]);
+  h.videos[2].tick();
+  assert.equal(active.c.draws,2);
+  assert.equal(neighbor.c.draws,1);
+  h.videos[2].emit("error"); await h.flush();
+  assert.equal(h.controller.snapshot().streams,0);
+  h.visible([active.c],false); await h.flush();
+  assert.deepEqual(h.controller.snapshot().keys,["24:idle"]);
+  h.controller.dispose();
+});
 test("late recovery expires and an unrelated error cannot restart playback", async t => {
   t.mock.timers.enable({ apis: ["setTimeout"] });
   const h = harness(), a = h.add();

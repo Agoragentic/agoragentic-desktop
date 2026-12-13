@@ -182,8 +182,7 @@ export function createAvatarLoopController(env) {
       else if (item.wasConnected) detach(item);
     }
     const saving = limited();
-    const candidates = sleeping ? [] : [...items.values()].filter(item => item.visible && item.canvas.isConnected &&
-      !failed.has(keyOf(item)) && !interrupted.has(keyOf(item)));
+    const candidates = sleeping ? [] : [...items.values()].filter(item => item.visible && item.canvas.isConnected);
     for (const item of candidates) item.rank = saving ? focusRank(item) : Number(item.variant === "working");
     candidates.sort((a, b) => {
       if (a.rank !== b.rank) return b.rank - a.rank;
@@ -195,6 +194,12 @@ export function createAvatarLoopController(env) {
     const groups = new Map();
     for (const item of candidates) {
       const key = keyOf(item);
+      // Select the owner before checking decoder health. A retry or a broken
+      // clip must never animate a different agent in the single visible slot.
+      if (failed.has(key) || interrupted.has(key)) {
+        if (saving && !groups.size) break;
+        continue;
+      }
       if (!groups.has(key) && groups.size >= (saving ? 1 : limit)) continue;
       if (!groups.has(key)) groups.set(key, new Set());
       // Bound copying too: a long conversation can repeat the same face.
