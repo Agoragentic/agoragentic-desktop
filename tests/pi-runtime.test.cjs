@@ -5,6 +5,8 @@ const { endpoint, runPiTurn } = require("../src/pi-runtime.cjs");
 
 test("Pi accepts only local OpenAI-compatible endpoints", () => {
   assert.equal(endpoint("http://127.0.0.1:1234/v1"), "http://127.0.0.1:1234/v1");
+  assert.equal(endpoint("http://127.0.0.1:10100/inference/v1"), "http://127.0.0.1:10100/inference/v1");
+  assert.equal(endpoint("http://127.0.0.1:10100/inference/v1/"), "http://127.0.0.1:10100/inference/v1");
   assert.equal(endpoint("https://example.com/v1"), null);
   assert.equal(endpoint("http://127.0.0.1:1234/v1?x=1"), null);
   assert.equal(endpoint("http://127.0.0.1:1234"), null);
@@ -15,7 +17,7 @@ test("Pi rejects unsafe or excessive tool descriptors before loading SDK", async
   await assert.rejects(() => runPiTurn({ endpoint: "http://127.0.0.1:1234/v1", model: "m", descriptors: [{ name: "bad name" }], execute: async () => null }), /Invalid/);
 });
 
-test("actual Pi loop is exercised when pinned SDKs are installed", async (t) => {
+for (const base of ["/v1", "/inference/v1"]) test("actual Pi loop preserves the " + base + " tool-call route", async (t) => {
   await import("@earendil-works/pi-agent-core");
   const requests = [];
   let n = 0;
@@ -34,11 +36,12 @@ test("actual Pi loop is exercised when pinned SDKs are installed", async (t) => 
   };
   const calls = [];
   const activity = [];
-  const out = await runPiTurn({ endpoint: "http://127.0.0.1:1234/v1", model: "local", messages: [{ role: "user", content: "Read" }], descriptors: [{ name: "knowledge.read", description: "Read knowledge", parameters: { type: "object", properties: { q: { type: "string" } } } }], execute: async (name, args) => { assert.equal(activity.at(-1).status, "started"); calls.push([name, args]); return "knowledge result"; }, onToolActivity: e => activity.push(e), activityRunId: "pi-test", fetchImpl });
+  const out = await runPiTurn({ endpoint: "http://127.0.0.1:1234" + base, model: "local", messages: [{ role: "user", content: "Read" }], descriptors: [{ name: "knowledge.read", description: "Read knowledge", parameters: { type: "object", properties: { q: { type: "string" } } } }], execute: async (name, args) => { assert.equal(activity.at(-1).status, "started"); calls.push([name, args]); return "knowledge result"; }, onToolActivity: e => activity.push(e), activityRunId: "pi-test", fetchImpl });
   assert.equal(out.text, "Done");
   assert.deepEqual(calls, [["knowledge.read", { q: "hello" }]]);
   assert.deepEqual(out.tools, ["knowledge.read"]);
   assert.equal(requests.length, 2);
+  assert.ok(requests.every(request => request.url === "http://127.0.0.1:1234" + base + "/chat/completions"));
   assert.deepEqual(activity.map(e => e.status), ["started", "completed"]);
   assert.equal(activity[0].runId, "pi-test");
   assert.equal(out.receipts[0].status, "completed");

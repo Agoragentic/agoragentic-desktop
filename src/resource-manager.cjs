@@ -78,9 +78,11 @@ function createResourceManager({ readSnapshot, now = () => Date.now(), policy: o
   const work = new Map();
   const resources = new Map();
   const targetStates = new Map();
+  let observedGpuMemory = false;
 
   function publish(next) {
     state = next;
+    if (memoryRatios(state.sample).some(x => x.kind === "gpu")) observedGpuMemory = true;
     // Preserve pressure history even when no caller is currently asking for a
     // particular target. A first background request must not skip recovery.
     targetLevel("ram");
@@ -164,6 +166,11 @@ function createResourceManager({ readSnapshot, now = () => Date.now(), policy: o
   }
 
   function targetLevel(targetKind = "all") {
+    if (targetKind === "server") {
+      // External servers can run on CPU-only and unified-memory systems.
+      // Once GPU memory is reported, missing or stale readings must wait.
+      return targetLevel(observedGpuMemory ? "all" : "ram");
+    }
     if (targetKind === "all") {
       if (!freshState()) return "unknown";
       // An unknown backend is conservative: RAM evidence alone cannot prove
@@ -291,4 +298,36 @@ function createResourceManager({ readSnapshot, now = () => Date.now(), policy: o
   return { refresh, snapshot, levelFor: targetLevel, admission, waitForAdmission, begin, end, registerResource, touchResource, unloadIdle, fallback, start, stop };
 }
 
-module.exports = { DEFAULT_POLICY, memoryRatios, freshMemoryRatios, classifySnapshot, fitsRequirement, createResourceManager };
+// A scheduled slot must return control to the scheduler on denial. Other
+// background callers can wait here, abortably, until the next fresh sample.
+function createResourceLeaseAcquirer(manager, counts, targets, shutdownSignal) {
+  const { randomUUID } = require("node:crypto");
+  const { ResourceWaitError } = require("./resource-plan.cjs");
+  return async function acquire(kind, admission = "foreground", signal, target = targets[kind] || "all", options = {}) {
+    const combined = signal ? AbortSignal.any([signal, shutdownSignal]) : shutdownSignal;
+    const wait = admission === "background" && !options.deferIfWaiting;
+    for (;;) {
+      if (wait) await manager.waitForAdmission(admission, { signal: combined, intervalMs: 1000, targetKind: target });
+      combined.throwIfAborted();
+      const id = kind + ":" + randomUUID();
+      const lease = manager.begin(id, admission, target);
+      if (!lease.started) {
+        if (wait) continue;
+        if (options.deferIfWaiting) throw new ResourceWaitError(lease.reason);
+        throw Error(lease.reason || "Local work is unavailable.");
+      }
+      counts[kind]++;
+      manager.touchResource(kind);
+      let released = false;
+      return () => {
+        if (released) return;
+        released = true;
+        counts[kind]--;
+        manager.end(id);
+        manager.touchResource(kind);
+      };
+    }
+  };
+}
+
+module.exports = { createResourceLeaseAcquirer, DEFAULT_POLICY, memoryRatios, freshMemoryRatios, classifySnapshot, fitsRequirement, createResourceManager };

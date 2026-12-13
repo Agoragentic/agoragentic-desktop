@@ -21,6 +21,35 @@ test("local endpoints preserve loopback and reject forwarding hosts", () => {
     assert.throws(() => normalizeEndpoint(url));
 });
 
+test("local endpoints preserve Magnitude's inference base path", () => {
+  assert.equal(
+    normalizeEndpoint("http://127.0.0.1:10100/inference/v1"),
+    "http://127.0.0.1:10100/inference/v1",
+  );
+  assert.equal(
+    normalizeEndpoint("http://127.0.0.1:10100/inference/v1/"),
+    "http://127.0.0.1:10100/inference/v1",
+  );
+});
+
+test("direct local chat calls Magnitude without rewriting its inference base path", async (t) => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), "agora-chat-magnitude-endpoint-"));
+  t.after(() => fs.rmSync(dir, { recursive: true, force: true }));
+  let requested;
+  const store = openStore(dir);
+  const chat = createChat({
+    ...store,
+    engine: { connect: async () => ({ endpoint: "http://127.0.0.1:10100/inference/v1", model: "magnitude-model" }) },
+    fetchImpl: async (url) => {
+      requested = String(url);
+      return Response.json({ choices: [{ message: { content: "Magnitude reply" } }] });
+    },
+  });
+  const { id } = await chat("new");
+  await chat("send", { id, text: "Use Magnitude." });
+  assert.equal(requested, "http://127.0.0.1:10100/inference/v1/chat/completions");
+});
+
 test("Prime progress is persisted on the real chat inFlight/assistant surfaces", async (t) => {
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), "agora-chat-prime-progress-"));
   t.after(() => fs.rmSync(dir, { recursive: true, force: true }));

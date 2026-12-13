@@ -18,6 +18,15 @@ test("Prime Agent wrapper rejects non-loopback endpoints before spawning", async
   assert.equal(called, false);
 });
 
+test("Prime Agent preserves Magnitude's inference base path", async () => {
+  const requests = [];
+  const turn = createPrimeAgent({
+    spawn: scripted([{ kind: "assistant", text: "Done" }], requests),
+  });
+  await turn({ endpoint: "http://127.0.0.1:10100/inference/v1/", model: "m" });
+  assert.equal(requests[0].endpoint, "http://127.0.0.1:10100/inference/v1/");
+});
+
 const {EventEmitter}=require("node:events");
 const {PassThrough,Writable}=require("node:stream");
 function keepFakeChildAlive(child){

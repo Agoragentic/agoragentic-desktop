@@ -3,7 +3,7 @@ const path=require("node:path");
 const {spawn:defaultSpawn}=require("node:child_process");
 const {createHash}=require("node:crypto");
 const {createPrimeProgress}=require("./prime-progress.cjs");
-const LOCAL=/^http:\/\/(?:127\.0\.0\.1|localhost)(?::\d+)?\/v1\/?$/i;
+const LOCAL=/^http:\/\/(?:127\.0\.0\.1|localhost)(?::\d+)?\/(?:v1|inference\/v1)\/?$/i;
 const MAX_IMAGE_BYTES = 4 * 1024 * 1024;
 const MAX_IMAGE_TOTAL_BYTES = 8 * 1024 * 1024;
 const MAX_IMAGE_COUNT = 4;
@@ -34,7 +34,7 @@ function createPrimeAgent({resources,spawn=defaultSpawn,requestTimeoutSeconds=12
   const binary=path.join(root,"prime-agent","agoragentic-pa-runner"+(process.platform==="win32"?".exe":""));
   return function turn(input={}) {
     return new Promise((resolve,reject)=>{
-      if(!LOCAL.test(input.endpoint))throw Error("Prime Agent needs a local /v1 model endpoint.");
+      if(!LOCAL.test(input.endpoint))throw Error("Prime Agent needs a local /v1 or /inference/v1 model endpoint.");
       if(!input.model?.trim())throw Error("Prime Agent requires a model.");
       const tools=input.tools||[];
       if(!Array.isArray(tools)||tools.length>12)throw Error("Prime Agent tool limit exceeded.");

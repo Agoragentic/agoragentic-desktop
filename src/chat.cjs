@@ -13,7 +13,7 @@ function normalizeEndpoint(value) {
     url = new URL(value);
   } catch {
     throw new Error(
-      "Enter a local server address such as http://127.0.0.1:1234/v1.",
+      "Enter a local server address such as http://127.0.0.1:1234/v1 or http://127.0.0.1:10100/inference/v1.",
     );
   }
   if (
@@ -23,13 +23,14 @@ function normalizeEndpoint(value) {
     url.password ||
     url.search ||
     url.hash ||
-    !["/", "/v1", "/v1/"].includes(url.pathname)
+    !["/", "/v1", "/v1/", "/inference/v1", "/inference/v1/"].includes(url.pathname)
   ) {
     throw new Error(
-      "The model server must use a loopback address and the /v1 API.",
+      "The model server must use a loopback address and the /v1 or /inference/v1 API.",
     );
   }
-  url.pathname = "/v1";
+  if (url.pathname === "/" || url.pathname === "") url.pathname = "/v1";
+  else url.pathname = url.pathname.replace(/\/+$/, "");
   return url.href;
 }
 
@@ -497,7 +498,7 @@ function createChat({
         }
         if (laneInfo?.lane === "work") lanes.log({ lane: "work", reason: laneInfo.laneReason, by: decision.by, ms: decision.ms });
       }
-      if (beginLocal && (local || state.settings.provider === "library")) {
+      if (beginLocal && (local || state.settings.provider === "library" || state.settings.provider === "server")) {
         const resourceState = (waiting, meta = {}) => {
           const reason = waiting ? meta.reason || "Waiting for local memory" : null;
           if (waitReason === reason || (waitReason === undefined && !waiting)) return;
@@ -519,13 +520,16 @@ function createChat({
           });
           onActivity?.(input.id);
         };
-        localSession = await beginLocal(state.settings, {
+        const settings = state.settings.provider === "server"
+          ? { ...state.settings, endpoint: normalizeRuntimeEndpoint(state.settings.endpoint, state.agentRuntime || "prime") }
+          : state.settings;
+        localSession = await beginLocal(settings, {
           kind: input.scheduled ? "background" : "foreground", signal, deferIfWaiting: Boolean(scheduledRun && !inFlightSaved),
           onWait: meta => resourceState(true, meta), onReady: () => resourceState(false),
         });
         releaseResourceLease = localSession.release;
-      } else if (acquireResourceLease && (local || state.settings.provider === "library")) {
-        releaseResourceLease = await acquireResourceLease("work", input.scheduled ? "background" : "foreground", controller.signal, local ? "ram" : "all");
+      } else if (acquireResourceLease && (local || state.settings.provider === "library" || state.settings.provider === "server")) {
+        releaseResourceLease = await acquireResourceLease("work", input.scheduled ? "background" : "foreground", controller.signal, local ? "ram" : state.settings.provider === "server" ? "server" : "all");
       }
       const usePi = !hosted && !conversation.roomId && state.agentRuntime === "pi" && piTurn;
       const usePrime = !hosted && (state.agentRuntime || "prime") === "prime" && primeTurn;

@@ -10,6 +10,11 @@ let app;
     env:{...process.env,ELECTRON_RUN_AS_NODE:undefined,AGORAGENTIC_DESKTOP_DATA:path.join(out,"profile")},timeout:45000});
   const page=await app.firstWindow();page.setDefaultTimeout(20000);
   const windowHandle=await app.browserWindow(page);
+  // A fresh renderer can be ready while its native window is still occluded
+  // behind the preceding smoke test. Exercise real clicks and visible frames.
+  await windowHandle.evaluate(win => { if (win.isMinimized()) win.restore(); win.show(); win.focus(); });
+  await page.bringToFront();
+  await page.waitForFunction(() => !document.hidden && !!window.workspace, null, { polling: 100 });
   if(!(await page.evaluate(()=>window.workspace.settings("get"))).setupComplete){
     await page.getByRole("button",{name:"Set up a local model",exact:true}).click();
     await page.getByRole("button",{name:"Open workspace without setup",exact:true}).click();

@@ -12,10 +12,10 @@ const binary = process.env.AGORAGENTIC_PRIME_TEST_BINARY ||
   path.resolve("prime-agent-loop", "target", "release", "agoragentic-pa-runner" + (process.platform === "win32" ? ".exe" : ""));
 test.before(async () => { await fs.access(binary); });
 
-async function fixtureServer() {
+async function fixtureServer(base = "/v1") {
   let calls = 0; const requests = [];
   const server = http.createServer(async (req, res) => {
-    if (req.url !== "/v1/chat/completions" || req.method !== "POST") { res.writeHead(404); return res.end(); }
+    if (req.url !== base + "/chat/completions" || req.method !== "POST") { res.writeHead(404); return res.end(); }
     let body = ""; for await (const chunk of req) body += chunk;
     requests.push(JSON.parse(body));
     calls += 1;
@@ -25,12 +25,12 @@ async function fixtureServer() {
     res.writeHead(200, { "content-type": "application/json" }); res.end(JSON.stringify(response));
   });
   await new Promise((resolve) => server.listen(0, "127.0.0.1", resolve));
-  return { server, endpoint: `http://127.0.0.1:${server.address().port}/v1`, get calls() { return calls; }, requests };
+  return { server, endpoint: `http://127.0.0.1:${server.address().port}${base}`, get calls() { return calls; }, requests };
 }
 
-test("production Prime wrapper completes a real tool round-trip against loopback model fixture", async () => {
+for (const base of ["/v1", "/inference/v1"]) test("production Prime wrapper completes a real tool round-trip at " + base, async () => {
   await fs.access(binary);
-  const fixture = await fixtureServer();
+  const fixture = await fixtureServer(base);
   const temp = await fs.mkdtemp(path.join(os.tmpdir(), "agora-prime-"));
   const targetDir = path.join(temp, "prime-agent"); await fs.mkdir(targetDir);
   await fs.copyFile(binary, path.join(targetDir, "agoragentic-pa-runner" + (process.platform === "win32" ? ".exe" : "")));
