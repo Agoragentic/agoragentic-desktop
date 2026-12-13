@@ -73,7 +73,7 @@ Examples from this version’s bundled model recommender, with 16 GiB of RAM ava
 
 ### Keep working while you play
 
-Under **Settings → Desktop → Game Mode**, Automatic pauses portraits and shifts new built-in replies to two lower-priority CPU threads during fullscreen activity or sustained CPU or GPU load. Active replies can finish. Choose **On** before launching a demanding app or **Off** to disable the monitor.
+Under **Settings → Desktop → Game Mode**, Automatic keeps one active portrait moving at up to 8 fps and shifts new built-in replies to two lower-priority CPU threads during fullscreen activity or sustained CPU or GPU load. Active replies can finish. Choose **On** before launching a demanding app or **Off** to disable the monitor.
 
 On Mac, Desktop checks the foreground window's bounds and any GPU utilization reported by the driver. It skips aggregate GPU readings during its own active Metal turns while Desktop has focus. If the GPU counter is unavailable, fullscreen and CPU detection still work. Window titles and pixels aren't used. All measurements stay on the computer.
 
@@ -125,7 +125,7 @@ The **Change model** button beside the chat composer lists local models, install
 
 *“Find the release blockers, identify who can resolve each one and draft the handoff.”* Give one agent responsibility for evidence and another for the handoff. The plan names an owner and destination for each step. Change the assignments or order in chat and approve the revision you want to run. **Room activity** shows who is working, what is queued and which decisions need you.
 
-All 100 animal portraits have distinct idle and working animations, played locally without hover or a media subscription. The gallery above uses six of those loops. Desktop pauses motion when hidden, under memory pressure or when reduced motion is enabled, and limits playback to six active streams. [Portrait motion and controls](docs/AVATAR-LOOPS.md)
+All 100 animal portraits have distinct idle and working animations, played locally without hover or a media subscription. The gallery above uses six of those loops. Desktop normally plays up to six loops. Low memory limits playback to the active agent at up to 8 fps. Critical memory pressure, hidden windows and reduced motion pause playback. [Portrait motion and controls](docs/AVATAR-LOOPS.md)
 
 <picture>
   <source media="(prefers-reduced-motion: reduce)" srcset="assets/readme/studio/mention-still.webp">

@@ -23,7 +23,7 @@ export function mountRoomActivity({host,api,conversationId,roomId}) {
   const key="room-activity/"+roomId;
   panel.open=sessionStorage.getItem(key)==="open";
   let disposed=false, running=false, again=false, last;
-  function section(title,rows) {
+  function section(title,rows,activeAgentId) {
     const part=el("section");
     part.append(el("h3","",title));
     for (const item of rows) {
@@ -31,6 +31,7 @@ export function mountRoomActivity({host,api,conversationId,roomId}) {
       const avatar=item.agentId ? agentAvatar({working:item.status==="Working"||item.status==="Sending",name:item.owner,portrait:item.portrait,avatarSerial:item.avatarSerial,avatarSeed:item.avatarSeed}) : controlIcon("goal");
       avatar.setAttribute("aria-hidden","true");
       const busy=item.status==="Working"||item.status==="Sending", was=lastStatus.get(item.key);
+      if (busy && activeAgentId && item.agentId===activeAgentId) avatar.dataset.activeRoomAgent=activeAgentId;
       if (item.key) { if ((was==="Working"||was==="Sending") && !busy && item.agentId) cheerAvatars(avatar); lastStatus.set(item.key,item.status); }
       const copy=el("div","room-task-copy");
       copy.append(el("b","",item.owner),el("span","room-task-type",item.type+(item.target?" · "+item.target:"")),el("p","",item.task));
@@ -50,6 +51,8 @@ export function mountRoomActivity({host,api,conversationId,roomId}) {
       const next=JSON.stringify(view);
       if (next===last) return;
       last=next;
+      // The activity snapshot orders live tasks first, newest first within that
+      // group. Bind the animation to the same owner the summary actually shows.
       const first=view.tasks[0];
       const active=first?.status==="Working" || first?.status==="Sending";
       const glance=first ? first.status+" · "+first.owner : "Idle";
@@ -57,14 +60,15 @@ export function mountRoomActivity({host,api,conversationId,roomId}) {
       live.replaceChildren();
       if (active) {
         if (first.agentId) {
-          const avatar=agentAvatar({name:first.owner,portrait:first.portrait,avatarSerial:first.avatarSerial,avatarSeed:first.avatarSeed});
+          const avatar=agentAvatar({name:first.owner,portrait:first.portrait,avatarSerial:first.avatarSerial,avatarSeed:first.avatarSeed,working:true});
+          avatar.dataset.activeRoomAgent=first.agentId;
           avatar.classList.add("is-working"); live.append(avatar);
         }
         live.append(document.createTextNode(glance));
       }
       summary.title=first ? first.task : "Show recent room work";
       body.replaceChildren();
-      if (view.tasks.length) body.append(section("Current work",view.tasks));
+      if (view.tasks.length) body.append(section("Current work",view.tasks,active && first.agentId));
       else body.append(el("p","room-activity-empty","No work in progress."));
       if (view.recent.length) body.append(section("Recent work",view.recent));
     } catch(error) {

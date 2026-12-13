@@ -6,9 +6,20 @@ export const avatarLoopIds = AVATAR_LOOP_IDS;
 export const hasAvatarLoop = id => IDS.has(Number(id));
 export const avatarLoopPath = (id, variant = "idle") => hasAvatarLoop(id)
   ? new URL("./avatar-loop-" + String(Number(id)).padStart(3, "0") + "-" + (variant === "working" ? "working" : "idle") + ".mp4", import.meta.url).href : null;
-let latestModelState = null;
-const underPressure = state => state?.level === "constrained" || state?.level === "critical";
-const suspendMotion = s => Boolean(s?.away || s?.gameMode?.active || (s?.smart && s?.onBattery));
+let latestModelState = null, latestResourceState;
+const LIMITED_FPS = 8;
+
+// Prioritize the current conversation, even if a sidebar portrait subscribed
+// earlier. A working room member outranks the room's decorative artwork.
+function focusRank({canvas, variant}) {
+  const working = variant === "working";
+  if (canvas.closest?.(".agent-chat-face")) return 7;
+  if (working && canvas.closest?.("[data-active-room-agent]")) return 6;
+  if (working && canvas.closest?.(".turn, .room-task-row")) return 5;
+  if (canvas.closest?.(".agent-artwork")) return working ? 4 : 3;
+  if (canvas.closest?.(".turn")) return 2;
+  return working ? 1 : 0;
+}
 
 export function createAvatarLoopController(env) {
   const { document: doc, window: win, createVideo, observeIntersection, observeMutation,
@@ -18,13 +29,18 @@ export function createAvatarLoopController(env) {
   const items = new Map(), streams = new Map(), failed = new Set(), interrupted = new Set();
   const played = new Set(), retried = new Set(), recentErrors = [];
   let wasPaused = false, wakeTimer = null, retryTimer = null, recoveryTimer = null, wake = 0;
-  let queued = false, disposed = false, resourcePaused = false,
-    pressurePaused = underPressure(initialModelState?.resource),
-    smartPaused = suspendMotion(initialModelState);
+  let queued = false, disposed = false, resourcePaused = false;
+  let power = initialModelState, resourceState = env.initialResourceState;
+  // Model state includes a snapshot, which can arrive late after a settings
+  // request. Once live resource events arrive, only that channel sets pressure.
+  const pressureLevel = () => (resourceState ?? power?.resource)?.level;
   const variantOf = value => value === "working" ? "working" : "idle";
   const keyOf = item => item.id + ":" + item.variant;
   const level = () => { try { return storage?.getItem("agoragentic.portraitMotion") || "normal"; } catch { return "normal"; } };
-  const paused = () => disposed || doc.hidden || resourcePaused || pressurePaused || smartPaused || mediaQuery?.matches || level() === "off" || connection?.saveData;
+  const paused = () => disposed || doc.hidden || resourcePaused || pressureLevel() === "critical" ||
+    power?.away || mediaQuery?.matches || level() === "off";
+  const limited = () => Boolean(pressureLevel() === "constrained" || power?.gameMode?.active ||
+    (power?.smart && power?.onBattery) || connection?.saveData);
   const restore = item => { if (item.drawn) { item.drawn = false; item.fallback?.(); } };
   const valid = stream => !disposed && streams.get(stream.key) === stream && !stream.closed;
   function refresh() {
@@ -68,9 +84,16 @@ export function createAvatarLoopController(env) {
   }
   function nextFrame(stream) {
     if (!valid(stream) || paused() || !stream.refs.size || stream.frame !== null) return;
-    const draw = () => {
+    const draw = (now = performance.now()) => {
       stream.frame = null;
       if (!valid(stream) || paused()) return;
+      // Both video-frame callbacks and the RAF fallback use the same clock.
+      // Keep the budget across DOM refreshes, including duplicate canvases.
+      if (stream.limited && now - stream.lastPaint < 1000 / LIMITED_FPS) {
+        nextFrame(stream);
+        return;
+      }
+      stream.lastPaint = now;
       stream.presented = (stream.presented || 0) + 1;
       for (const item of stream.refs) {
         if (!item.canvas.isConnected || !item.visible || keyOf(item) !== stream.key) continue;
@@ -93,7 +116,7 @@ export function createAvatarLoopController(env) {
     const video = createVideo();
     video.muted = video.defaultMuted = video.playsInline = video.loop = true;
     video.preload = "none"; video.setAttribute("aria-hidden", "true");
-    const stream = { key, video, refs: new Set(), closed: false, frame: null, frameKind: null, started: false, startPending: false, ready: false };
+    const stream = { key, video, refs: new Set(), closed: false, frame: null, frameKind: null, started: false, startPending: false, ready: false, lastPaint: -Infinity };
     streams.set(key, stream); video.addEventListener("error", () => fail(stream, "media"));
     // A new URL avoids reusing an interrupted Chromium media request. The
     // workspace handler selects the same bundled asset by pathname.
@@ -157,14 +180,24 @@ export function createAvatarLoopController(env) {
       if (item.canvas.isConnected) item.wasConnected = true;
       else if (item.wasConnected) detach(item);
     }
-    const candidates = [...items.values()].filter(item => item.visible && item.canvas.isConnected &&
-      !failed.has(keyOf(item)) && !interrupted.has(keyOf(item)))
-      .sort((a, b) => Number(b.variant === "working") - Number(a.variant === "working"));
+    const saving = limited();
+    const candidates = sleeping ? [] : [...items.values()].filter(item => item.visible && item.canvas.isConnected &&
+      !failed.has(keyOf(item)) && !interrupted.has(keyOf(item)));
+    for (const item of candidates) item.rank = saving ? focusRank(item) : Number(item.variant === "working");
+    candidates.sort((a, b) => {
+      if (a.rank !== b.rank) return b.rank - a.rank;
+      // Prefer the last visible turn in conversation order.
+      if (saving && a.rank === 2 && a.canvas !== b.canvas && a.canvas.compareDocumentPosition)
+        return a.canvas.compareDocumentPosition(b.canvas) & 4 ? 1 : -1;
+      return 0;
+    });
     const groups = new Map();
-    if (!paused()) for (const item of candidates) {
+    for (const item of candidates) {
       const key = keyOf(item);
-      if (!groups.has(key) && groups.size >= limit) continue;
+      if (!groups.has(key) && groups.size >= (saving ? 1 : limit)) continue;
       if (!groups.has(key)) groups.set(key, new Set());
+      // Bound copying too: a long conversation can repeat the same face.
+      if (saving && groups.get(key).size >= 3) break;
       groups.get(key).add(item);
     }
     for (const stream of [...streams.values()]) if (!groups.has(stream.key)) close(stream);
@@ -173,7 +206,9 @@ export function createAvatarLoopController(env) {
       const first = refs.values().next().value;
       const stream = streams.get(key) || open(key, first.id, first.variant);
       stream.refs = refs;
-      stream.video.playbackRate = level() === "calm" ? 0.8 : level() === "lively" ? 1.15 : 1;
+      stream.limited = saving;
+      // Reduce decoding work as well as limiting canvas paints.
+      stream.video.playbackRate = saving ? 2 / 3 : level() === "calm" ? 0.8 : level() === "lively" ? 1.15 : 1;
       start(stream);
     }
   }
@@ -183,8 +218,7 @@ export function createAvatarLoopController(env) {
   });
   const mutation = observeMutation?.(refresh);
   const applyModelState = s => {
-    smartPaused = suspendMotion(s);
-    if (s && Object.hasOwn(s, "resource")) pressurePaused = underPressure(s.resource);
+    power = s && !Object.hasOwn(s, "resource") ? { ...s, resource: power?.resource } : s;
     refresh();
   };
   const modelChanged = event => applyModelState(event.detail);
@@ -221,10 +255,11 @@ export function createAvatarLoopController(env) {
       };
     },
     setResourcePaused(value) { resourcePaused = !!value; refresh(); },
-    setResourceState(state) { pressurePaused = underPressure(state); refresh(); },
+    setResourceState(state) { resourceState = state; refresh(); },
     setModelState: applyModelState,
     snapshot() { return { canvases: items.size, streams: streams.size, keys: [...streams.keys()], failed: [...failed],
-      interrupted: [...interrupted], recentErrors: recentErrors.slice(), paused: Boolean(paused()) }; },
+      interrupted: [...interrupted], recentErrors: recentErrors.slice(), paused: Boolean(paused()),
+      frameLimit: paused() ? 0 : limited() ? LIMITED_FPS : null }; },
     dispose,
   };
 }
@@ -235,7 +270,7 @@ export function updateAvatarModelState(state) {
   controller?.setModelState(latestModelState);
 }
 export function updateAvatarResourceState(state) {
-  latestModelState = { ...latestModelState, resource: state };
+  latestResourceState = state;
   controller?.setResourceState(state);
 }
 function currentController() {
@@ -243,7 +278,7 @@ function currentController() {
   return controller ??= createAvatarLoopController({
     document, window, storage: window.localStorage, connection: navigator.connection,
     mediaQuery: window.matchMedia?.("(prefers-reduced-motion: reduce)"),
-    initialModelState: latestModelState,
+    initialModelState: latestModelState, initialResourceState: latestResourceState,
     createVideo: () => document.createElement("video"),
     requestFrame: fn => requestAnimationFrame(fn), cancelFrame: id => cancelAnimationFrame(id),
     observeIntersection: typeof IntersectionObserver === "function" ? callback => new IntersectionObserver(callback, { rootMargin: "0px" }) : null,

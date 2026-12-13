@@ -361,7 +361,7 @@ export async function mountSettingsPage(root, settings, { app, navigate, notify,
     const platform = settings.about?.platform || "";
     const triggers = platform.startsWith("darwin") ? "another fullscreen app, heavy CPU use or high GPU use when reported by macOS"
       : platform.startsWith("win32") ? "a fullscreen app or heavy GPU or CPU use" : "heavy CPU use";
-    card.append(row, el("p", "muted", "Automatic pauses portraits during " + triggers + ". New local replies use two CPU threads and may take longer. Large text models may switch to the starter if you allow smaller models. Current replies finish normally."));
+    card.append(row, el("p", "muted", "During " + triggers + ", Automatic keeps just the active portrait moving at a lower frame rate. New local replies use two CPU threads and may take longer. Large text models may switch to the starter if you allow smaller models. Current replies finish normally."));
     sections.desktop.append(card);
   }
   // Desktop: smart power saving.
@@ -385,7 +385,7 @@ export async function mountSettingsPage(root, settings, { app, navigate, notify,
     select.onchange = () => { try { localStorage.setItem("agoragentic.portraitMotion", select.value); } catch {} window.dispatchEvent(new CustomEvent("agoragentic:portrait-motion")); notify?.("Portrait motion: " + select.options[select.selectedIndex].text + "."); };
     const row = el("label", "settings-kv");
     row.append(el("span", "", "Agent portrait motion"), select);
-    card.append(row, el("p", "muted", "How much the animal agents move while visible. Some portraits use short local loops; others use the lightweight procedural painting. Off keeps them still, as does Windows' reduce motion setting."));
+    card.append(row, el("p", "muted", "When memory runs low, the active agent keeps moving at up to 8 fps. Portraits pause when memory is critical or the window is hidden. Off and your system’s reduced motion setting always keep them still."));
     sections.desktop.append(card);
   }
 

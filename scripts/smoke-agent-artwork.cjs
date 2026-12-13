@@ -27,6 +27,9 @@ let app;
   await page.getByRole("button",{name:"New conversation",exact:true}).last().click();
   const hero=page.locator('.workroom-cover');
   await hero.waitFor();
+  const resource = level => windowHandle.evaluate((win, level) => win.webContents.send("desk:resource-state", {level}), level);
+  await page.evaluate(async () => { window.playbackProbe = (await import("./avatar-video.js")).avatarPlaybackState; });
+  await resource("normal");
   await page.waitForFunction(()=>Array.from(document.querySelectorAll('.agent-artwork canvas')).length===3 && Array.from(document.querySelectorAll('.agent-artwork canvas')).every(c=>c._motion || c.dataset.avatarLoop));
   await page.waitForFunction(()=>Array.from(document.querySelectorAll('.agent-artwork canvas')).filter(c=>c.dataset.avatarLoop).length>=2);
   assert.equal(await hero.evaluate(e=>getComputedStyle(e).backgroundImage),'none');
@@ -36,12 +39,41 @@ let app;
   const playback=await portrait.evaluate(c=>({species:c.title,rosterId:c.dataset.avatarLoop,state:c.dataset.avatarLoopState,videoBacked:!c._motion}));
   assert.equal(playback.state,'idle');
   assert.equal(playback.videoBacked,true);
-  await windowHandle.evaluate(win=>win.webContents.send('desk:resource-state',{level:'critical'}));
-  await page.evaluate(()=>new Promise(r=>requestAnimationFrame(()=>requestAnimationFrame(r))));
+  const limitedRuns = [];
+  async function checkLimited(reason) {
+    await page.waitForFunction(() => {
+      const state = window.playbackProbe();
+      return state.frameLimit === 8 && state.streams === 1;
+    },null,{polling:50,timeout:5000});
+    const sample = await page.evaluate(async () => {
+      const [active,...rest] = document.querySelectorAll(".agent-artwork canvas[data-avatar-loop]");
+      const stills = rest.map(c=>c.toDataURL());
+      let last = active.toDataURL(), changes = 0;
+      const start = performance.now();
+      for (let i = 0; i < 16; i++) {
+        await new Promise(r=>setTimeout(r,65));
+        const next = active.toDataURL();
+        if (next !== last) changes++;
+        last = next;
+      }
+      return { elapsed:performance.now()-start, changes, key:active.dataset.avatarLoop+":idle",
+        staticOthers:rest.length===2 && rest.every((c,i)=>c.toDataURL()===stills[i]), state:window.playbackProbe() };
+    });
+    console.log("Limited portrait",reason,JSON.stringify(sample));
+    assert.deepEqual(sample.state.keys,[sample.key]);
+    assert.equal(sample.state.frameLimit,8);
+    assert.ok(sample.staticOthers,reason+" must leave the two secondary portraits still");
+    assert.ok(sample.changes >= 2 && sample.changes <= Math.floor(sample.elapsed / 125)+1,reason+" must honor the paint budget");
+    limitedRuns.push({reason,...sample});
+  }
+  await resource("constrained");
+  await checkLimited("constrained");
+  await resource("critical");
+  await page.waitForFunction(()=>window.playbackProbe().paused && !window.playbackProbe().streams);
   const pressureFrame=await portrait.evaluate(c=>c.toDataURL());
-  await page.evaluate(()=>new Promise(r=>setTimeout(r,125)));
-  assert.ok((await portrait.evaluate(c=>c.toDataURL()))===pressureFrame,'memory pressure must stop portrait frames');
-  await windowHandle.evaluate(win=>win.webContents.send('desk:resource-state',{level:'normal'}));
+  await page.evaluate(()=>new Promise(r=>setTimeout(r,400)));
+  assert.ok((await portrait.evaluate(c=>c.toDataURL()))===pressureFrame,'critical memory pressure must stop portrait frames');
+  await resource("normal");
   await page.waitForFunction(previous=>document.querySelector('.agent-artwork canvas[data-avatar-loop]').toDataURL()!==previous,pressureFrame);
   await page.evaluate(()=>window.addEventListener("agoragentic:model-state", e=>{
     window.artworkPower = {away:e.detail.away, active:e.detail.gameMode?.active};
@@ -55,6 +87,7 @@ let app;
     assert.ok((await portrait.evaluate(c=>c.toDataURL()))===paused,field+" must stop portrait frames");
     await resume();
     await page.waitForFunction(key=>window.artworkPower?.[key]===false,field,{polling:100});
+    await resource("normal");
     try {
       await page.waitForFunction(previous=>document.querySelector('.agent-artwork canvas[data-avatar-loop]')?.toDataURL()!==previous,paused);
       // A single survivor used to hide failures in the other portraits.
@@ -62,8 +95,8 @@ let app;
       for (let pass = 0; pass < 2; pass++) {
         const frames = await page.evaluate(()=>Array.from(document.querySelectorAll('.agent-artwork canvas[data-avatar-loop]'), c=>c.toDataURL()));
         assert.equal(frames.length,3);
-        await page.waitForFunction(async previous=>{
-          const state = (await import("./avatar-video.js")).avatarPlaybackState();
+        await page.waitForFunction(previous=>{
+          const state = window.playbackProbe();
           const canvases = [...document.querySelectorAll('.agent-artwork canvas[data-avatar-loop]')];
           return !state.paused && !state.interrupted.length && !state.failed.length &&
             canvases.length === previous.length && canvases.every((c,i)=>c.toDataURL()!==previous[i]);
@@ -81,7 +114,40 @@ let app;
       throw error;
     }
   }
-  await expectPauseAndResume(()=>gameMode("on"),()=>gameMode("off"),"active");
+  await gameMode("on");
+  await page.waitForFunction(()=>window.artworkPower?.active===true);
+  await resource("normal");
+  await checkLimited("game-mode");
+  // Exercise the production room component with two synthetic live tasks.
+  // Only the owner named by the current summary should get the single slot.
+  await hero.evaluate(async host=>{
+    const {mountRoomActivity}=await import("./room-activity.js");
+    const tasks=[{agentId:"one",owner:"One",avatarSeed:23,status:"Working"},
+      {agentId:"two",owner:"Two",avatarSeed:26,status:"Sending"}];
+    let refresh;
+    const activity=mountRoomActivity({host,conversationId:"artwork-test",roomId:"artwork-test",
+      api:{roomActivity:async()=>({tasks,recent:[]}),onBrief:fn=>{refresh=fn;return ()=>{};}}});
+    window.artworkRoom={transfer(){tasks.reverse();refresh();},dispose:()=>activity.dispose()};
+  });
+  const roomOwners=[];
+  for (const [id,loop] of [["one",23],["two",26]]) {
+    if(roomOwners.length) await page.evaluate(()=>window.artworkRoom.transfer());
+    const live=page.locator('.room-working [data-active-room-agent="'+id+'"] canvas');
+    await live.waitFor({state:"visible",timeout:5000});
+    const initial=await live.evaluate(c=>c.toDataURL());
+    await page.waitForFunction(({loop,initial})=>{
+      const state=window.playbackProbe();
+      const c=document.querySelector(".room-working canvas");
+      return state.streams===1 && state.keys[0]===loop+":working" && c?.dataset.avatarLoopState==="working" &&
+        c.toDataURL()!==initial;
+    },{loop,initial},{polling:100,timeout:5000});
+    roomOwners.push(await page.evaluate(()=>window.playbackProbe().keys[0]));
+  }
+  await page.evaluate(()=>{window.artworkRoom.dispose();document.querySelector(".workroom-cover .room-activity").remove();});
+  await gameMode("off");
+  await page.waitForFunction(()=>window.artworkPower?.active===false);
+  await resource("normal");
+  await page.waitForFunction(()=>window.playbackProbe().streams >= 3);
   const restores = [];
   for (let cycle = 0; cycle < 4; cycle++) {
     await expectPauseAndResume(()=>windowHandle.evaluate(win=>win.minimize()),
@@ -149,6 +215,6 @@ let app;
   if (process.platform === "darwin") {
     await require("./smoke-mac-game-mode.cjs").checkForeground(page, windowHandle);
   }
-  fs.writeFileSync(path.join(out,'receipt.json'),JSON.stringify({status:'passed',platform:process.platform,playback,media,restores,realAgentWork:false,checks:['real-chat-empty-state','three-animal-portraits','video-frames-change-without-hover','resource-pressure-ipc-pauses-and-resumes','all-portraits-advance-after-game-mode-and-four-restores','every-bundled-idle-and-working-clip-decodes','synthetic-working-transition','no-logo-scene','reduced-motion-stops-frames','light-and-dark','narrow-no-overflow']},null,2));
+  fs.writeFileSync(path.join(out,'receipt.json'),JSON.stringify({status:'passed',platform:process.platform,playback,media,restores,limitedRuns,roomOwners,realAgentWork:false,checks:['real-chat-empty-state','three-animal-portraits','video-frames-change-without-hover','constrained-and-game-mode-one-active-portrait','critical-pressure-ipc-pauses-and-resumes','all-portraits-advance-after-game-mode-and-four-restores','every-bundled-idle-and-working-clip-decodes','synthetic-working-transition','no-logo-scene','reduced-motion-stops-frames','light-and-dark','narrow-no-overflow']},null,2));
   console.log('Artwork smoke passed: '+out);
 })().catch(e=>{fs.writeFileSync(path.join(out,'failure.txt'),String(e.stack||e.message));console.error(e.stack||e.message);process.exitCode=1;}).finally(async()=>{await app?.close().catch(()=>{});});
