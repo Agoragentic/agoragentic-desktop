@@ -148,3 +148,12 @@ test("real-store agent views preserve legacy own __proto__ data", async (t) => {
   assert.equal(Object.hasOwn(persisted, "__proto__"), true);
   assert.deepEqual(persisted["__proto__"], { legacyMarker: "preserve" });
 });
+
+test("Prime stays quiet for idle agents and lists their scheduled work on request", async () => {
+  const h = harness({ at: "2026-11-29T09:05:00" });
+  await h.pa.rpc("save", { name: "Ops", task: { text: "Check notes", hour: 16 } });
+  await h.pa.tick();
+  assert.equal(h.notes.length, 0);
+  assert.match((await h.pa.rpc("checkIn")).text, /Ops.*16:00/);
+  assert.doesNotMatch(h.notes[0].body, /Ops|16:00/);
+});

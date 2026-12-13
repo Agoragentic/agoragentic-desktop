@@ -52,6 +52,7 @@
   {
     "id": "liquid-fusion-vl-2b-q4km",
     "label": "Liquid Fusion VL 2B · Q4_K_M · Vision (optional)",
+    "preferredStarter": true,
     "repo": "adriandj3/Liquid-Fusion-VL-2B",
     "revision": "7c95c7bbfb2cf7d97ca23f36ffb266e2ee491dbc",
     "file": "Liquid-Fusion-VL-2B-Q4_K_M.gguf",

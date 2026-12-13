@@ -1,5 +1,10 @@
 import {projectNotePrompt,projectNoteCard,refreshProjectNotes} from "./project-note.js";
 import {createReplyStream} from "./reply-stream.js";
+import {openBrief} from "./daily-brief.js";
+import {mountChatWork} from "./chat-work.js";
+import {mountScanDraft} from "./scan-draft.js";
+import {showRunDetails} from "./run-details.js";
+import {starterChoices} from "./chat-starters.js";
 import {mountWorkOverview} from "./work-overview.js";
 import {codeEditPrompt,codeEditCard,refreshCodeEdits} from "./code-edit.js";
 import {mountRoomActivity} from "./room-activity.js";
@@ -12,6 +17,7 @@ import {appendFollowUp,appendDetachedReceipts} from "./follow-up.js";
 import {addWorkInbox} from "./work-inbox.js";
 import {agentAvatar as renderAgentAvatar} from "./agent-avatar.js";
 import {avatarElement,newSeed,nextSeed,cheerAvatars} from "./avatar-gen.js";
+import {updateAvatarModelState,updateAvatarResourceState} from "./avatar-video.js";
 import {agentArtwork} from "./agent-artwork.js";
 // Replies whose agent portrait already did its happy hop.
 const cheeredReplies=new Set();
@@ -81,6 +87,7 @@ let page,
   noticeTimer;
 const drafts = new Map();
 const sending = new Map();
+let currentChatWork;
 const sources = new Map();
 let startingChat = false;
 const messagePreviewUrls=new Set();
@@ -235,7 +242,7 @@ function reactionCheer(article,emoji){
 // The waiting reply's status line (after Linger's Dock): it rolls to a new line as the wait grows, with the time so
 // far. It says only what's true: how long it has been working.
 const sendStartedAt=new Map();
-function mountWorkingLine(article,id){
+function mountWorkingLine(article,id,taskId){
   const copy=article?.querySelector(".intelligent-answer-copy");
   if(!copy)return;
   if(!sendStartedAt.has(id))sendStartedAt.set(id,Date.now());
@@ -248,7 +255,7 @@ function mountWorkingLine(article,id){
   const phase=(s)=>s<15?"Writing a reply":s<45?"Still working on it":"Taking a while. You can keep using the app";
   let shown="",first=true;
   let resourceWait = null, reading = false;
-  const cancel = button("Cancel", "turn-action", () => api.chat("cancel", {id}).catch(e => notify(e.message)));
+  const cancel = button("Cancel", "turn-action", () => api.chat("cancel", {id,taskId}).catch(e => notify(e.message)));
   cancel.type = "button"; cancel.setAttribute("aria-label", "Cancel this reply"); line.append(cancel);
   const tick=()=>{
     // The first update runs before the thread is on the page; later ones stop once the line is gone.
@@ -328,6 +335,7 @@ async function loadPersonalSeeds(){try{for(const a of (await window.workspace.pe
 api.onOpenChat?.(id => app.openChat(id));
 api.onBrief?.(id => {
   if (page === "chat" && activeId === id) {
+    void currentChatWork?.refresh().catch(()=>{});
     if (refreshRepoThread) void refreshRepoThread().catch(e=>notify(e.message));
     else if (!sending.has(id) && !drafts.get(id) && !currentAttachments?.hasDraft?.()) void navigate("chat");
   }
@@ -391,6 +399,7 @@ async function navigate(name, integrationId, { historyScroll } = {}) {
   currentDictation?.dispose();
   currentDictation = undefined;
   refreshRepoThread = null;
+  currentChatWork = null;
   workView?.dispose(); workView = null;
   if (name === "chat") {
     if (activeId) localStorage.setItem("lastConversation", activeId);
@@ -575,7 +584,7 @@ function renderChat(root, chat, settings, { historyScroll } = {}) {
     currentActivity=mountRoomActivity({host:roomBar,api,conversationId:id,roomId:chat.roomId});
   }
   const roomGoalSlot = chat?.roomId ? el("div", "room-goal-slot") : null;
-  const pending = sending.get(id);
+  const pending = sending.get(id) || chat?.activeTask?.title;
   const hosted = !["starter", "server", "library"].includes(settings.provider);
   const providerNames = {
     "desktop-inference": settings.providerLabel || "Desktop inference",
@@ -603,15 +612,19 @@ function renderChat(root, chat, settings, { historyScroll } = {}) {
       art.replaceWith(agentArtwork(members));
     }).catch(() => {});
     const starters = el("div","visual-starters");
-    const suggestions = [
-      ["checklist","Make a checklist","Build a checklist for reviewing a desktop release before sharing it with my team."],
-      ["compare","Compare options","Compare local and hosted inference in a table. Include privacy, offline availability, and hardware requirements."],
-      ["estimate","Estimate effort","Create an interactive estimate for 4 reviews at 15 minutes each, with 10 minutes of setup."],
-    ];
-    for (const [symbol,label,prompt] of suggestions) {
+    const suggestions = starterChoices({chat, attached:sources.has(id), hosted});
+    for (const {icon:symbol,label,prompt,source} of suggestions) {
       const choice = button("", "visual-starter", () => {
         const next = box.value.trim() ? box.value.trimEnd()+"\n"+prompt : prompt;
         if (next.length > box.maxLength) { notify("Shorten the draft to add this starter."); box.focus(); return; }
+        if (source) {
+          mountGlobalSearch(app,{attachOnly:true,onSelect:context=>{
+            sources.set(id,context);
+            drafts.set(id,next);
+            void navigate("chat");
+          }});
+          return;
+        }
         box.value = next;
         box.dispatchEvent(new Event("input",{bubbles:true})); box.focus();
       });
@@ -711,7 +724,7 @@ function renderChat(root, chat, settings, { historyScroll } = {}) {
       card.setAttribute("aria-label", "Source scan offer");
       if (offer.scanId) {
         card.append(el("strong", "", "Scan already saved"), el("p", "muted", "This monitoring request is already scheduled. You can run it again or manage it in Settings → Schedules."),
-          button("Run now", "btn ghost small", async () => { try { await api.scans("runNow", { id: offer.scanId }); await navigate("chat"); } catch (error) { notify(error.message); } }),
+          button("History and controls","btn ghost small",()=>showRunDetails(api,"Source scan",offer.scanId)),
           button("Open settings", "btn ghost small", () => navigate("settings")));
         article.append(card);
         return;
@@ -741,7 +754,7 @@ function renderChat(root, chat, settings, { historyScroll } = {}) {
           if (!sources.length) throw new Error("Add at least one HTTPS URL or search query.");
           if (sources.length > 8) throw new Error("Choose no more than 8 sources or queries.");
           const scan = await api.scans("create", { conversationId: activeId, prompt: offer.prompt, intervalMinutes: minutes, sources, draftId: offer.draftId });
-          await api.scans("runNow", { id: scan.id });
+          await api.scans("runNow", { id: scan.id, requestId:"first-"+offer.draftId, expectedRevision:1 });
           await navigate("chat");
         } catch (error) {
           status.textContent = error?.message || String(error);
@@ -759,13 +772,14 @@ function renderChat(root, chat, settings, { historyScroll } = {}) {
       card.setAttribute("role", "group");
       card.setAttribute("aria-label", "Source scan result");
       const status = String(receipt.status || "completed");
-      const total = (receipt.sources || []).length;
+      const total = receipt.coverage?.total ?? (receipt.sources || []).length;
       const checked = (receipt.sources || []).filter(source => source.status === "checked").length;
-      const incomplete = ["partial", "failed", "cancelled", "interrupted", "checking"].includes(status);
+      const incomplete = ["partial", "failed", "cancelled", "interrupted", "checking", "expired"].includes(status);
       const summary = incomplete ? "Comparison incomplete · checked " + checked + " of " + total + " selected source" + (total === 1 ? "" : "s") :
         status === "baseline" ? "Baseline recorded for " + checked + " selected source" + (checked === 1 ? "" : "s") :
         "Checked " + checked + " selected source" + (checked === 1 ? "" : "s");
       card.append(el("strong", "", "Source scan · " + status.replace(/[-_]/g, " ")), el("p", "muted", summary + (receipt.nextAt ? " · next " + new Date(receipt.nextAt).toLocaleString([], { weekday: "short", hour: "numeric", minute: "2-digit" }) : "")));
+      if (receipt.endReason) card.append(el("p","muted",receipt.endReason==="time-limit" ? "This watch reached its time limit." : "This watch ended after the first verified change."));
       for (const source of receipt.sources || []) {
         const row = el("div", "scan-result-source");
         row.append(el("strong", "", source.kind === "url" ? source.url : "Search: " + source.query), el("span", "muted", " · " + String(source.status || "checked").replace(/[-_]/g, " ")));
@@ -780,7 +794,8 @@ function renderChat(root, chat, settings, { historyScroll } = {}) {
       else if (status === "baseline") card.append(el("p", "muted", "This first successful check is the comparison baseline."));
       else card.append(el("p", "muted", "No changes were reported by the selected sources."));
       const actions = el("div", "owner-memory-actions");
-      actions.append(button("Run now", "btn ghost small", async () => { try { await api.scans("runNow", { id: receipt.scanId }); await navigate("chat"); } catch (error) { notify(error.message); } }), button("Pause", "btn ghost small", async () => { try { await api.scans("setEnabled", { id: receipt.scanId, enabled: false }); await navigate("chat"); } catch (error) { notify(error.message); } }), button("Open settings", "btn ghost small", () => navigate("settings")));
+      mountScanDraft(card,receipt,{notify});
+      actions.append(button("History and controls","btn ghost small",()=>showRunDetails(api,"Source scan",receipt.scanId)));
       card.append(actions);
       article.append(card);
     };
@@ -796,6 +811,7 @@ function renderChat(root, chat, settings, { historyScroll } = {}) {
         row.append(el("strong", "", source.kind === "url" ? source.url : "Search: " + source.query), document.createTextNode(" · " + String(source.status || "checking").replace(/[-_]/g, " ")));
         card.append(row);
       }
+      card.append(button("Check live status","btn ghost small",()=>showRunDetails(api,"Source scan",receipt.scanId)));
       article.append(card);
     };
     thread.addEventListener("keydown", event => {
@@ -892,7 +908,10 @@ function renderChat(root, chat, settings, { historyScroll } = {}) {
       if (message?.goalId) appendGoalCard(article, message.goalId, app);
       if(message?.skillRunId && message.role==="assistant" && message.kind==="room-goal-result")appendSkillEvidence(article,app,id,message.skillRunId);
       if(message?.kind==="room-skill-learning")appendLearningReceipt(article,app,id,message);
-      if(message?.followUpDraft)appendFollowUp(article,message,app,id);
+      if (message?.followUpDraft) {
+        if (message.draftId) article.dataset.followUpId = message.draftId;
+        appendFollowUp(article,message,app,id);
+      }
       if (message?.kind === "proactive" && message.proactive) appendProactiveFeedback(article, message.proactive);
       if (message && typeof message.content === "string" && message.content.trim()) appendTurnActions(article, role, message);
       thread.append(article);
@@ -900,6 +919,10 @@ function renderChat(root, chat, settings, { historyScroll } = {}) {
     // Proactive update: where it came from, and buttons that teach how to handle this kind next time.
     function appendProactiveFeedback(article, info) {
       const meta = el("div", "proactive-meta", [info.source, info.kind, info.reason === "quiet hours" ? "held until morning" : info.reason === "daily limit" ? "held for the daily limit" : info.reason === "follow up" ? "follow-up" : ""].filter(Boolean).join(" · "));
+      if(info.kind==="briefing"){
+        article.append(button("Review today’s work","btn ghost small",()=>openBrief(app)));
+        return;
+      }
       const bar = el("div", "proactive-feedback");
       bar.setAttribute("role", "group");
       bar.setAttribute("aria-label", "How to handle " + info.kind + " next time");
@@ -936,6 +959,45 @@ function renderChat(root, chat, settings, { historyScroll } = {}) {
       copy.type = "button";
       copy.setAttribute("aria-label", "Copy message");
       bar.append(copy);
+      if (role === "assistant" && message.content && !message.kind && !message.working && !chat?.restoredFrom) {
+        bar.append(button("Save note","turn-action",()=>{
+          const modal=showDialog("Save a local note or report");
+          const label=el("label","field","Title"), title=el("input");
+          title.maxLength=100;title.value=(chat?.title||"Agent reply").slice(0,100);label.append(title);
+          const body=el("textarea");body.value=message.content;body.rows=10;body.setAttribute("aria-label","Note text");
+          const save=button("Save to Knowledge","btn primary",async()=>{
+            save.disabled=true;
+            try {
+              await api.knowledge("remember",{title:title.value,body:body.value,source:"Agent response · "+(message.created||"this chat"),type:"note"});
+              modal.close();notify("Saved in Knowledge.");
+            } catch (e) {notify(e.message);save.disabled=false;}
+          });
+          const actions=el("div","chat-work-actions");
+          const error=el("p","status");error.setAttribute("role","status");
+          const reports=el("div","chat-work-actions");
+          async function loadReports(){
+            const {reports:files}=await api.chat("listReports",{id});
+            reports.replaceChildren();
+            for(const f of files.filter(r=>r.created===message.created)){
+              reports.append(button("Show "+f.fileName+" in folder","btn ghost small",async()=>{
+                try {await api.chat("revealReport",{id,reportId:f.reportId});}
+                catch(e){error.textContent=e.message;}
+              }));
+            }
+          }
+          const exportFile=button("Save Markdown…","btn ghost",async()=>{
+            exportFile.disabled=body.disabled=title.disabled=save.disabled=true;
+            try {
+              const result=await api.chat("saveReport",{id,created:message.created,title:title.value,body:body.value});
+              if(result.saved){error.textContent="Saved "+result.fileName;await loadReports();}
+            } catch(e){error.textContent=e.message;}
+            finally {exportFile.disabled=body.disabled=title.disabled=save.disabled=false;}
+          });
+          actions.append(save,exportFile,button("Close","btn ghost",()=>modal.close()));
+          modal.append(label,el("p","muted","Review the text below. Knowledge stores up to 4,000 characters. Markdown saves the text to a new file, including links in the answer."),body,actions,error,reports);
+          void loadReports().catch(e=>{error.textContent=e.message;});
+        }));
+      }
       if (role === "user") {
         const reuse = button("Edit as new", "turn-action", () => {
           if (box.disabled) return;
@@ -1172,6 +1234,11 @@ function renderChat(root, chat, settings, { historyScroll } = {}) {
       refreshRepoThread = async () => {
         const updated = await api.chat("get",{id,tail:historyWindows.get(id)||100});
         if(!thread.isConnected || page !== "chat" || activeId !== id) return;
+        // A serial follow-up started or ended outside the original send promise.
+        // Rebind the composer to this task and preserve any unsent text.
+        if (!sending.has(id) && (updated.activeTask?.id !== chat.activeTask?.id || (!!pending && !updated.activeTask))) {
+          return navigate("chat");
+        }
         const scanSnapshot = typeof api.scans === "function" ? await api.scans("list").catch(() => null) : null;
         if(!thread.isConnected || page !== "chat" || activeId !== id) return;
         chat.activityTrail = updated.activityTrail;
@@ -1209,7 +1276,7 @@ function renderChat(root, chat, settings, { historyScroll } = {}) {
           const copy = article.querySelector(".intelligent-answer-copy");
           if (copy && typeof message.content === "string") copy.textContent = message.content;
           if (message.kind === "scan-progress") appendScanProgress(article, message);
-          if (message.kind === "scan-result") appendScanResult(article, message);
+          if (message.kind === "scan-result" && !article.querySelector(".scan-result")) appendScanResult(article, message);
         }
         refreshDelegatedSteps(thread, updated.messages);
         refreshRoomPlans(thread, updated.messages);
@@ -1242,9 +1309,9 @@ function renderChat(root, chat, settings, { historyScroll } = {}) {
       turn("user", pending);
       if (pendingIsNew) markEntering(lastTurn(thread), "user");
       // The agent's portrait talks (small speaking beats) while it writes the reply.
-      turn("assistant", "Generating a reply…", chat?.agentId ? { agentId: chat.agentId, agentName: chat.agentName || chat.title || "Agent", working: true, talking: true } : undefined);
+      turn("assistant", "Generating a reply…", chat?.agentId ? { agentId: chat.agentId, agentName: chat.agentName || chat.title || "Agent", working: true, talking: true } : {working:true});
       if (pendingIsNew) markEntering(lastTurn(thread), "waiting");
-      mountWorkingLine(lastTurn(thread), id);
+      mountWorkingLine(lastTurn(thread), id, chat?.activeTask?.id);
     }
     seenCounts.set(id, (chat?.totalMessages ?? chat?.messages?.length ?? 0) + (pending ? 1 : 0));
     if (!pending) void app.refreshModelState?.();
@@ -1326,8 +1393,8 @@ function renderChat(root, chat, settings, { historyScroll } = {}) {
     "aria-label",
     hosted ? "Message hosted model" : "Message your local model",
   );
-  box.value = pending ? "" : drafts.get(id) || ""; // while it sends, the draft is kept only to restore it if sending fails
-  box.disabled = !!pending;
+  box.value = drafts.get(id) || "";
+  if (pending) box.placeholder = "Queue a follow-up or ask what’s running…";
   box.addEventListener("input", () => drafts.set(id, box.value));
   box.addEventListener("keydown", (e) => {
     if (e.key === "Enter" && !e.defaultPrevented && !e.shiftKey && !e.isComposing) {
@@ -1336,7 +1403,7 @@ function renderChat(root, chat, settings, { historyScroll } = {}) {
     }
   });
   const toolbar = el("div", "toolbar conversation-meta");
-  const send = el("button", "send conversation-action conversation-action--primary", pending ? "Generating…" : "Send ↑");
+  const send = el("button", "send conversation-action conversation-action--primary", pending ? "Queue ↑" : "Send ↑");
   send.type = "submit";
   send.disabled = !!pending;
   toolbar.append(
@@ -1378,7 +1445,7 @@ function renderChat(root, chat, settings, { historyScroll } = {}) {
     compose.append(formats);
   }
   let goalMode=false;
-  const selected = sources.get(id);
+  const selected = pending ? null : sources.get(id);
   if(!chat?.roomId && !chat?.agentInbox && !selected){
     const mode=button("Run a goal","btn conversation-action goal-mode",()=>{
       goalMode=!goalMode;mode.setAttribute("aria-pressed",String(goalMode));send.textContent=goalMode?"Start goal":"Send ↑";
@@ -1398,6 +1465,7 @@ function renderChat(root, chat, settings, { historyScroll } = {}) {
       }),
     );
     attach.replaceChildren(controlIcon("source"));
+    attach.disabled = !!pending;
     attach.title = "Attach a workspace source";
     attach.classList.add("attach-source");
     attach.setAttribute("aria-label", "＋ Source");
@@ -1435,8 +1503,8 @@ function renderChat(root, chat, settings, { historyScroll } = {}) {
   switchModel.replaceWith(pick);
   if ((chipAgent?.model?.provider || settings.provider) === "starter") {
     const upgrade = el("div", "model-upgrade-hint");
-    const modelHint = el("span", "", "Using the basic offline starter. Find and test a model matched to this computer.");
-    upgrade.append(modelHint, button("Model setup", "btn ghost small", () => navigate("setup")));
+    const modelHint = el("span", "", "Using Qwen 0.5B for low-memory replies. Try Liquid Fusion 2B if this computer has room.");
+    upgrade.append(modelHint, button("Try Liquid Fusion", "btn ghost small", () => navigate("setup")));
     compose.append(upgrade);
     void api.settings("workRouting").then(route => {
       if (!upgrade.isConnected || !route.ready || !route.enabled) return;
@@ -1447,7 +1515,7 @@ function renderChat(root, chat, settings, { historyScroll } = {}) {
   }
   compose.append(box, toolbar);
   let attachments, mentionPicker;
-  const canSend=()=>!pending && (!attachments || attachments.canSubmit()) &&
+  const canSend=()=> (!attachments || attachments.canSubmit()) &&
     Boolean(box.value.trim() || attachments?.getReady().length);
   const syncSend=()=>{ send.disabled = Boolean(currentDictation?.busy) || !canSend(); };
   if (chat?.roomId && !pending) {
@@ -1462,6 +1530,7 @@ function renderChat(root, chat, settings, { historyScroll } = {}) {
     send,
     api,
     disabled: !!pending,
+    allowTyping:true,
     canSend,
   });
   // Live voice: talk with this conversation's agent hands-free.
@@ -1477,6 +1546,8 @@ function renderChat(root, chat, settings, { historyScroll } = {}) {
     toolbar.insertBefore(talk, send);
   }
   inner.append(error, compose);
+  const taskBar = currentChatWork = mountChatWork({id,agentId:chat?.agentId,pending,api,compose,box,showDialog,notify,showRunDetails,
+    openWork:()=>navigate("work")});
   // The agents you're writing to peek over the composer while you type (Linger's composer peek).
   let peek = { submitted() {} };
   if (chatAgent?.avatarSeed && !pending) peek = mountComposerPeek(compose, box, [{ seed: chatAgent.avatarSeed, name: chatAgent.name }]);
@@ -1556,7 +1627,15 @@ function renderChat(root, chat, settings, { historyScroll } = {}) {
     const value=box.value.trim();
     if (value) peek.submitted();
     const text=goalMode && value ? "/goal "+value : value;
-    if (!canSend() || sending.has(id) || (!id && startingChat)) return;
+    if (!canSend() || (!id && startingChat) || box.disabled) return;
+    if (pending || (id && !selected && !attachments?.getReady().length && /^(?:what|are you|show|check|task status|work status)/i.test(text))) {
+      box.disabled=true;
+      try {
+        if (await taskBar.submit(text)) { drafts.delete(id); box.value=""; return; }
+      } catch(e) {notify(e.message);return;}
+      finally {box.disabled=false;syncSend();if (compose.isConnected && !document.querySelector("dialog[open]")) box.focus();}
+    }
+    if (sending.has(id)) return;
     const attachmentIds=attachments?.getReady().map(file=>file.id) || [];
     const needsMentions=/(?:^|[\s(])@/u.test(text);
     send.disabled = true;
@@ -1578,10 +1657,9 @@ function renderChat(root, chat, settings, { historyScroll } = {}) {
           sources.delete(null);
         }
       }
-      drafts.set(target, text);
+      drafts.delete(target);
       sending.set(target, text || "Review the attached files.");
-      if (page === "chat" && activeId === target) await navigate("chat");
-      await api.chat("send", {
+      const response = api.chat("send", {
         id: target,
         text,
         ...(attachmentIds.length ? {attachmentIds} : {}),
@@ -1589,9 +1667,11 @@ function renderChat(root, chat, settings, { historyScroll } = {}) {
         ...(selected ? { sourceRef: selected.ref || selected.id } : {}),
       });
 
+      if (page === "chat" && activeId === target) void navigate("chat");
+      await response;
       sources.delete(target);
-      drafts.delete(target);
     } catch (e) {
+      if (!drafts.has(target)) drafts.set(target,text);
       notify(e.message);
     } finally {
       startingChat = false;
@@ -1915,12 +1995,14 @@ document.querySelector("#add-chat").addEventListener("click", openCreateMenu);
     if(!badge||!st)return;
     const on=st.loaded?.length>0;
     badge.classList.toggle("is-resting",!on);
-    badge.replaceChildren(el("i"),document.createTextNode(on?"Model loaded":"Model resting"));
+    badge.replaceChildren(el("i"),document.createTextNode(st.gameMode?.active ? "Game Mode" : on?"Model loaded":"Model resting"));
     const when=st.idleMinutes===0?"stays loaded (Always)":"unloads after "+(st.idleMinutes===1?"1 minute":st.idleMinutes+" minutes")+" unused";
     badge.title=(on?"Loaded: "+st.loaded.join(", ")+". It ":"No local model is using your GPU or memory. One loads when a chat or agent needs it, and ")+when+(st.smart&&(st.onBattery||st.away)?" ("+(st.onBattery?"on battery":"app in the background")+", so sooner)":"")+(st.smart&&st.onBattery?". Background learning waits for the charger.":".");
+    if (st.gameMode?.active) badge.title = st.gameMode.reason + ". New local turns use fewer CPU threads and leave the GPU free. " + badge.title;
   };
-  api.onModelState?.(show);
-  app.refreshModelState=()=>api.settings?.("modelState").then(show).catch(()=>{});
+  api.onModelState?.((st) => { show(st); updateAvatarModelState(st); window.dispatchEvent(new CustomEvent("agoragentic:model-state", { detail: st })); });
+  api.onResourceState?.(updateAvatarResourceState);
+  app.refreshModelState=()=>api.settings?.("modelState").then((st)=>{ show(st); updateAvatarModelState(st); window.dispatchEvent(new CustomEvent("agoragentic:model-state", { detail: st })); }).catch(()=>{});
   void app.refreshModelState();
 }
 document.querySelector("#quick-notes")?.addEventListener("click",()=>togglePocketNotes(app,api));
@@ -1930,7 +2012,7 @@ document.querySelector("#quick-meetings")?.addEventListener("click",()=>navigate
   const pill=document.querySelector("#agent-browser-pill");
   let activeAgentId=null;
   const show=(st)=>{ if(!pill)return; const agents=Array.isArray(st?.agents)?st.agents:[]; const current=agents.find(a=>a.agentId===activeAgentId)||agents.find(a=>a.agentId!==null)||st; if(current?.agentId!==undefined) activeAgentId=current.agentId; const picker=pill.querySelector("[data-act=agent]"); if(picker){ picker.replaceChildren(...agents.map(a=>{const o=document.createElement("option");o.value=a.agentId||"";o.textContent=a.agentName||"Desktop";o.selected=a.agentId===activeAgentId;return o;})); picker.hidden=agents.length<2; } const open=Boolean(current?.open||agents.some(a=>a.open)); pill.hidden=!open; if(!open)return; let host=""; try{host=current.url&&current.url!=="about:blank"?new URL(current.url).host:"";}catch{} pill.querySelector(".agent-browser-title").textContent=(current.agentName?current.agentName+" · ":"")+"Agent browser"+(host?" · "+host:""); pill.querySelector("[data-act=show]").textContent=current.visible?"Hide":"Watch"; pill.querySelector("[data-act=takeover]").hidden=current.control==="user"; pill.querySelector("[data-act=returnControl]").hidden=current.control!=="user"; pill.dataset.visible=current.visible?"1":""; };
-  api.onAgentBrowser?.(show);
+  api.onAgentBrowser?.(state=>{show(state);currentChatWork?.browserChanged(state);});
   pill?.addEventListener("change",async(e)=>{if(e.target.closest("[data-act=agent]")){activeAgentId=e.target.value||null;try{show(await api.agentBrowser("show",{agentId:activeAgentId}));}catch(err){notify(err.message);}}});
   pill?.addEventListener("click",async(e)=>{const act=e.target.closest("button")?.dataset.act; if(!act)return; try{ const action=act==="show"&&pill.dataset.visible?"hide":act; show(await api.agentBrowser(action,{agentId:activeAgentId})); }catch(err){notify(err.message);} });
   document.querySelector("#open-agent-browser")?.addEventListener("click",async()=>{document.querySelector("#workspace-tools").open=false; try{show(await api.agentBrowser("show",{agentId:activeAgentId}));}catch(err){notify(err.message);}});

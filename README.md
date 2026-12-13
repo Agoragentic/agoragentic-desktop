@@ -20,7 +20,9 @@
 
 ## Run your first agent locally
 
-On the welcome screen, choose **Set up a local model**. Desktop checks available RAM, GPU memory and storage, then offers **Download, test & use** for a model that fits. You can choose the drive under **Customize**. It verifies the model file and tests a real reply before selecting it. Already have the same verified file? Desktop reuses it. For a quick offline start without a download, choose **Customize → Use included offline starter**. The installer includes the Prime Agent runner, llama.cpp and Qwen2.5 0.5B. Inference on your own hardware has no per-token provider fee. Between jobs, Desktop can unload its models to give GPU memory and RAM back to other apps. [Idle model settings](#give-gpu-memory-back-between-jobs)
+On the welcome screen, choose **Set up a local model**. Quick Setup prefers **Liquid Fusion VL 2B** when available RAM, GPU memory and storage allow it, leaving a memory reserve for other apps. Choose the model drive under **Customize**, then **Download, test & use**. Desktop verifies the pinned model and vision files and checks that a real reply follows the test instruction before selecting it as your default. Existing verified files are reused. Other models remain available in **Settings → Models**. Liquid's weights use the [LFM Open License](https://huggingface.co/adriandj3/Liquid-Fusion-VL-2B/blob/7c95c7bbfb2cf7d97ca23f36ffb266e2ee491dbc/LICENSE).
+
+**Qwen2.5 0.5B remains the included offline, low-memory fallback.** Choose **Customize → Use included offline starter** to start without a download. The installer also includes Prime Agent and llama.cpp. When a normal text reply cannot fit the selected library model, Desktop tries CPU execution and then the smaller Qwen model; image turns cannot fall back to a text-only model. Pinned Slack and Discord replies wait for their approved model instead of silently switching. A reply test checks basic readiness, not general agent reliability. Between jobs, Desktop can unload models to give GPU memory and RAM back to other apps. [Idle model settings](#give-gpu-memory-back-between-jobs)
 
 <picture>
   <source media="(max-width: 600px)" srcset="assets/readme/studio/local-mobile.webp">
@@ -69,6 +71,12 @@ Examples from this version’s bundled model recommender, with 16 GiB of RAM ava
 
 </details>
 
+### Keep working while you play
+
+Under **Settings → Desktop → Game Mode**, Automatic pauses portraits and shifts new built-in replies to two lower-priority CPU threads during fullscreen activity or sustained CPU or GPU load. Active replies can finish. Choose **On** before launching a demanding app or **Off** to disable the monitor.
+
+On Mac, Desktop checks the foreground window's bounds and any GPU utilization reported by the driver. It skips aggregate GPU readings during its own active Metal turns while Desktop has focus. If the GPU counter is unavailable, fullscreen and CPU detection still work. Window titles and pixels aren't used. All measurements stay on the computer.
+
 ### Give GPU memory back between jobs
 
 Desktop checks its built-in Talk and Work model engines once a minute. By default, after 15 minutes since an engine’s last use, Desktop stops that engine and frees the GPU memory (VRAM) and system RAM it was using. The model file stays on the drive you chose. The next chat, agent turn or background job that needs the model loads it again. The top bar shows **Model loaded** or **Model resting**.
@@ -112,10 +120,12 @@ The **Change model** button beside the chat composer lists local models, install
 
 <p align="center"><a href="https://agoragentic.com/desktop/"><picture>
   <source media="(prefers-reduced-motion: reduce)" srcset="assets/readme/agent-room.png">
-  <img src="assets/readme/agent-room.gif" width="1000" alt="Six Agoragentic animal portraits. The bison, macaw and tiger take turns following the pointer.">
+  <img src="assets/readme/agent-room.gif" width="960" alt="Six Agoragentic animal agents moving autonomously in a three-by-two room gallery: pangolin, veiled chameleon, bison, scarlet macaw, giant panda and tiger.">
 </picture></a></p>
 
 *“Find the release blockers, identify who can resolve each one and draft the handoff.”* Give one agent responsibility for evidence and another for the handoff. The plan names an owner and destination for each step. Change the assignments or order in chat and approve the revision you want to run. **Room activity** shows who is working, what is queued and which decisions need you.
+
+All 100 animal portraits have distinct idle and working animations, played locally without hover or a media subscription. The gallery above uses six of those loops. Desktop pauses motion when hidden, under memory pressure or when reduced motion is enabled, and limits playback to six active streams. [Portrait motion and controls](docs/AVATAR-LOOPS.md)
 
 <picture>
   <source media="(prefers-reduced-motion: reduce)" srcset="assets/readme/studio/mention-still.webp">
@@ -266,6 +276,12 @@ cp prime-sidecar/target/release/agoragentic-prime-sidecar vendor/prime/
 Use `npm start` to launch the workspace from source. Run `npm test` for the test suite. To package on Windows x64, run `npm run package:win` in PowerShell. On an Apple Silicon Mac, run `bash scripts/package-mac.sh arm64` in Terminal. The packaging scripts prepare the local inference runtime, build the Prime components and test the packaged application. Outputs are in `release/`.
 
 The native build workflow installs the Windows executable in a chosen folder and launches the Mac app from its mounted DMG. The smoke test creates a room, edits a page, corrects and forgets a profile fact, inspects installed runtimes and calls a workspace tool. [Native release checks](https://github.com/Agoragentic/agoragentic-desktop/actions/workflows/desktop-release.yml) · [Signing and publishing](docs/RELEASING.md)
+
+## Contribute to Desktop
+
+Use the [builder guides](https://agoragentic.com/build/) to try a local agent task outside Desktop. To work on the app itself, follow the [source build](#build-from-source) and [contribution guide](CONTRIBUTING.md).
+
+[Report a Desktop issue](https://github.com/Agoragentic/agoragentic-desktop/issues/new/choose) · [Release process](docs/RELEASING.md) · [Public SDKs](https://agoragentic.com/build/sdk/)
 
 ## Projects behind Desktop
 

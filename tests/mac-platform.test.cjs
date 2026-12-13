@@ -415,6 +415,7 @@ test("the electron-builder mac configuration validates and points at real files"
 test("archive checks know the macOS bundle layout", () => {
   const { runtimeFiles } = require("../scripts/verify-package.cjs");
   const mac = runtimeFiles(true).map((r) => r.join("/"));
+  assert.ok(mac.includes("prime/agoragentic-game-load"));
   assert.ok(mac.includes("github-cli/gh") && mac.includes("starter/llama-server") && mac.includes("prime-agent/agoragentic-pa-runner"));
   assert.ok(!mac.some((r) => r.endsWith(".exe") || r.endsWith(".ps1")));
   assert.ok(runtimeFiles(false).map((r) => r.join("/")).includes("voice/recognize.ps1"));

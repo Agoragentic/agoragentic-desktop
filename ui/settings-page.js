@@ -1,6 +1,7 @@
 // Settings, as in Linger: a section list on the left and one section shown at a time. Models (local models, servers
 // and providers) and Computers (this PC, runtimes, Tailscale) used to be pages of their own.
 // Sections: Account, Desktop, Approvals, Usage, API keys, Computers, Models, Voice, Language, Privacy & data, About.
+import {openBrief,checkSummary} from "./daily-brief.js";
 import { mountVoiceSettings } from "./voice-live.js";
 import { mountWorkspaceBackups } from "./workspace-backups.js";
 import { motionLevel } from "./avatar-motion.js";
@@ -109,29 +110,22 @@ async function proactiveCard(app, notify) {
   const draw = () => {
     body.replaceChildren();
     if (!p) { body.append(el("p", "muted", "Proactive updates are unavailable.")); return; }
-    body.append(switchRow(
-      "Watch my inbox and calendar",
-      "Every 10 minutes your local model reads new mail headers and calendar changes from connected apps and decides what to tell you now, what to follow up on later, and what to leave. Quiet " + p.quietStart + ":00–" + p.quietEnd + ":00, at most " + p.dailyCap + " a day.",
-      p.enabled,
-      async (on) => { try { p = await app.proactive("configure", { enabled: on }); draw(); } catch (e) { notify(e.message); throw e; } },
-    ));
-    body.append(switchRow(
-      "Morning briefing",
-      "Each morning at " + p.quietEnd + ":00, one message in Agent updates: yesterday's highlights, today's calendar, follow-ups due and anything waiting on you. Built from your workspace, not invented.",
-      p.briefing,
-      async (on) => { try { p = await app.proactive("configure", { briefing: on }); draw(); } catch (e) { notify(e.message); throw e; } },
-    ));
-    const status = el("p", "muted");
-    status.textContent = p.lastRunAt
-      ? "Last check " + new Date(p.lastRunAt).toLocaleTimeString([], { hour: "numeric", minute: "2-digit" }) + (p.lastResult ? " · " + p.lastResult.checked + " new, " + p.lastResult.tell + " told, " + p.lastResult.later + " for later, " + p.lastResult.silent + " left alone" : "")
-      : "Not checked yet. Connect Gmail, Outlook or Google Calendar in Connections.";
-    const check = button("Check now", "btn", async () => {
-      check.disabled = true;
-      status.textContent = "Checking with your local model…";
-      try { p = await app.proactive("runNow"); } catch (e) { notify(e.message); }
-      draw();
-    });
-    body.append(status, check);
+    const sources=p.providers.filter(k=>!p.manualOnly?.includes(k)).map(k=>p.providerLabels[k]).join(", ") || "No supported sources";
+    const text=p.enabled?"Selected connected apps · "+sources+" · Every "+p.intervalMinutes+" min":"Connected checks off";
+    body.append(el("strong","",text),el("p","muted",p.briefing?"Daily brief in Agent updates at "+p.briefHour+":00 or after quiet hours.":"Daily brief delivery off."));
+    const status=el("p","muted",checkSummary(p));
+    const actions=el("div","chat-work-actions");
+    const routes=(settings)=>openBrief(app,{settings,onSave:next=>{p=next;draw();}});
+    actions.append(button("Schedule & sources","btn",()=>routes(true)),button("Today’s brief","btn ghost",()=>routes(false)));
+    if(p.enabled){
+      const check=button("Check now","btn ghost",async()=>{
+        check.disabled=true;status.textContent="Checking selected sources…";
+        try{ p=await app.proactive("runNow",{revision:p.revision}); }catch(e){notify(e.message);}
+        draw();
+      });
+      actions.append(check);
+    }
+    body.append(status,actions);
     body.append(el("span", "settings-label", "Learned rules"));
     if (!p.rules.length) body.append(el("p", "muted", "Use the buttons under a proactive update to teach how each kind should reach you."));
     for (const r of p.rules) {
@@ -346,6 +340,30 @@ export async function mountSettingsPage(root, settings, { app, navigate, notify,
     card.append(row, el("p", "muted", "Match system follows your computer's light and dark setting."));
     sections.desktop.prepend(card);
   }
+  {
+    const card = el("div", "settings-card");
+    const select = el("select");
+    select.setAttribute("aria-label", "Game Mode");
+    for (const [v, label] of [["auto", "Automatic"], ["on", "On"], ["off", "Off"]]) select.append(new Option(label, v));
+    let saved = ["on", "off"].includes(settings.gameMode) ? settings.gameMode : "auto";
+    select.value = saved;
+    select.onchange = async () => {
+      select.disabled = true;
+      try {
+        const state = await app.settings("gameMode", { mode: select.value });
+        saved = state.gameMode.mode;
+        app.refreshModelState?.();
+      } catch (e) { select.value = saved; notify?.(e.message); }
+      finally { select.disabled = false; }
+    };
+    const row = el("label", "settings-kv");
+    row.append(el("span", "", "Game Mode"), select);
+    const platform = settings.about?.platform || "";
+    const triggers = platform.startsWith("darwin") ? "another fullscreen app, heavy CPU use or high GPU use when reported by macOS"
+      : platform.startsWith("win32") ? "a fullscreen app or heavy GPU or CPU use" : "heavy CPU use";
+    card.append(row, el("p", "muted", "Automatic pauses portraits during " + triggers + ". New local replies use two CPU threads and may take longer. Large text models may switch to the starter if you allow smaller models. Current replies finish normally."));
+    sections.desktop.append(card);
+  }
   // Desktop: smart power saving.
   {
     const card = el("div", "settings-card");
@@ -364,10 +382,10 @@ export async function mountSettingsPage(root, settings, { app, navigate, notify,
     select.setAttribute("aria-label", "Agent portrait motion");
     for (const [v, t] of [["calm", "Calm"], ["normal", "Normal"], ["lively", "Lively"], ["off", "Off"]]) select.append(new Option(t, v));
     select.value = motionLevel();
-    select.onchange = () => { try { localStorage.setItem("agoragentic.portraitMotion", select.value); } catch {} notify?.("Portrait motion: " + select.options[select.selectedIndex].text + "."); };
+    select.onchange = () => { try { localStorage.setItem("agoragentic.portraitMotion", select.value); } catch {} window.dispatchEvent(new CustomEvent("agoragentic:portrait-motion")); notify?.("Portrait motion: " + select.options[select.selectedIndex].text + "."); };
     const row = el("label", "settings-kv");
     row.append(el("span", "", "Agent portrait motion"), select);
-    card.append(row, el("p", "muted", "How much the animal agents move: on hover, while they work or talk, and the occasional blink. Off keeps them still, as does Windows' reduce motion setting."));
+    card.append(row, el("p", "muted", "How much the animal agents move while visible. Some portraits use short local loops; others use the lightweight procedural painting. Off keeps them still, as does Windows' reduce motion setting."));
     sections.desktop.append(card);
   }
 

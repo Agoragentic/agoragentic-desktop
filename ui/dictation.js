@@ -32,7 +32,7 @@ async function pcmWave(blob) {
   return bytes;
 }
 
-export function mountDictation({box, toolbar, send, api, disabled, canSend=()=>Boolean(box.value.trim())}) {
+export function mountDictation({box, toolbar, send, api, disabled, allowTyping=false, canSend=()=>Boolean(box.value.trim())}) {
   const mic = control("Dictate message", "mic", "dictation-mic");
   const discard = control("Discard dictation", "cancel", "dictation-cancel");
   const status = document.createElement("div");
@@ -50,7 +50,7 @@ export function mountDictation({box, toolbar, send, api, disabled, canSend=()=>B
   let disposed = false, active;
   function draw(phase, message="") {
     mic.dataset.phase = phase;
-    send.disabled = disabled || phase !== "idle" || !canSend();
+    send.disabled = (disabled && !allowTyping) || phase !== "idle" || !canSend();
     mic.disabled = disabled || phase === "starting" || phase === "transcribing";
     discard.hidden = phase === "idle";
     const label = phase === "recording" ? "Finish dictation" : "Dictate message";
@@ -144,7 +144,7 @@ export function mountDictation({box, toolbar, send, api, disabled, canSend=()=>B
   const onHide=()=>{if(document.hidden && active) cancel("Dictation stopped.");};
   document.addEventListener("keydown",onKey);
   document.addEventListener("visibilitychange",onHide);
-  const updateSend = () => { send.disabled = disabled || Boolean(active) || !canSend(); };
+  const updateSend = () => { send.disabled = (disabled && !allowTyping) || Boolean(active) || !canSend(); };
   box.addEventListener("input",updateSend);
   draw("idle");
   return { get busy(){return Boolean(active);}, dispose(){

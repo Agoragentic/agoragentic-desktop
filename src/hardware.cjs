@@ -156,16 +156,22 @@ function memoryBudgetMiB(hardware) {
     ? Math.min(gpu.freeMiB * 0.82, gpu.freeMiB - 1600)
     : free - Math.max(1600, free * 0.33);
 }
-function recommendationDetails(hardware, catalog, freeDiskMiB = Infinity) {
+function recommendationDetails(hardware, catalog, freeDiskMiB = Infinity, { preferStarter = false } = {}) {
   const { availableRamMiB, ramMiB } = hardware;
   const free = availableRamMiB ?? ramMiB;
   const gpu = gpuOf(hardware);
   const budgetMiB = memoryBudgetMiB(hardware);
   if (!Number.isFinite(free) || free < 1300) return { model: null, budgetMiB, reason: "Not enough free system memory for a larger catalog model." };
-  const model = catalog
+  // Setup favors a small, capable starting model, not the largest download.
+  // Keep the generic fit helper unchanged for library/dual-lane planning.
+  const preferred = preferStarter ? catalog.find(s => s.preferredStarter === true) : null;
+  const candidates = preferred ? [preferred] : catalog;
+  const model = candidates
       .filter(
         (s) =>
           s.sizeMiB <= budgetMiB &&
+          (!preferred || (free >= (gpu ? 1300 : s.sizeMiB + 1400) + 1024 &&
+            (!gpu || gpu.freeMiB >= s.sizeMiB + 1600 + 1024))) &&
           (s.installed || s.sizeMiB + 256 <= freeDiskMiB),
       )
       .sort((a, b) => b.sizeMiB - a.sizeMiB)[0] || null;
@@ -173,7 +179,10 @@ function recommendationDetails(hardware, catalog, freeDiskMiB = Infinity) {
   return {
     model,
     budgetMiB,
-    reason: model
+    reason: preferred
+      ? model ? "Preferred local starter; fits available memory with room for other apps. Qwen 0.5B remains the low-memory fallback."
+        : "The preferred local starter does not fit the current memory or storage budget. Use the included Qwen 0.5B fallback."
+      : model
       ? `Largest catalog model that fits ${resource} and the selected drive's free space.`
       : `No catalog model fits ${resource} and the selected drive's free space.`,
   };

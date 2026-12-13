@@ -81,7 +81,14 @@ async function goChat() {
   receipt.picker = { visible: true, selected: "starter" };
   await page.screenshot({ path: path.join(evidence, "setup-model-picker.png"), animations: "disabled" });
 
-  const sent = await page.evaluate(({ id }) => window.workspace.chat("send", { id, text: "Reply with just hello." }), { id: chat.id });
+  let sent;
+  const send = async () => {
+    sent = await page.evaluate(({ id }) => window.workspace.chat("send", { id, text: "Reply with just hello." }), { id: chat.id });
+  };
+  if (process.platform === "darwin" && !sourceLaunch) {
+    await require("./smoke-mac-game-mode.cjs").withMacGame(page, send);
+    receipt.primeDuringFullscreen = true;
+  } else await send();
   const reply = sent.messages?.find(message => message.role === "assistant") || sent.messages?.at(-1);
   assert.ok(reply?.content?.trim(), "simple local Prime chat returned no text");
   receipt.reply = { model: reply.model || null, runtime: reply.runtime || null, text: String(reply.content).slice(0, 240) };

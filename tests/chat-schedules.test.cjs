@@ -179,3 +179,39 @@ test("approval-waiting receipt is paused, not failed", async () => {
   assert.equal(result.result, "waiting-approval"); assert.equal(state.chatSchedules[0].lastRun.result, "waiting-approval");
   assert.equal(state.chatSchedules[0].enabled, false); assert.equal(state.chatSchedules[0].lastRun.error, undefined);
 });
+
+test("manual request IDs make dropped acknowledgments safe and reject stale revisions", async () => {
+  const state = { conversations: [{ id: "c", messages: [] }] }, sent = [];
+  const scheduler = createChatSchedules({ getState: () => state, updateState: (f) => f(state), send: async (_id, _text, _sid, meta) => { sent.push(meta); return { status: "verified", model: "fixture-model" }; } });
+  const saved = await scheduler.rpc("create", { conversationId: "c", prompt: "check status", kind: "interval", intervalMinutes: 30 });
+  const first = await scheduler.rpc("runNow", { id: saved.id, requestId: "manual-1", expectedRevision: saved.revision });
+  assert.equal(first.result, "verified"); assert.equal(sent.length, 1); assert.equal(sent[0].requestId, "manual-1");
+  const replay = await scheduler.rpc("runNow", { id: saved.id, requestId: "manual-1", expectedRevision: saved.revision });
+  assert.equal(replay.replayed, true); assert.equal(sent.length, 1);
+  await assert.rejects(scheduler.rpc("runNow", { id: saved.id, requestId: "manual-2", expectedRevision: saved.revision }), /changed/);
+});
+
+test("stop this run cancels the active request without pausing recurrence", async () => {
+  let release; const state = { conversations: [{ id: "c", messages: [] }] };
+  const pending = new Promise((resolve) => { release = resolve; });
+  const scheduler = createChatSchedules({ getState: () => state, updateState: (f) => f(state), send: async (_id, _text, _sid, meta) => { await pending; if (meta.signal?.aborted) throw Object.assign(new Error("aborted"), { name: "AbortError" }); return { status: "verified" }; } });
+  const saved = await scheduler.rpc("create", { conversationId: "c", prompt: "check status", kind: "interval", intervalMinutes: 30 });
+  const run = scheduler.rpc("runNow", { id: saved.id, requestId: "stop-1", expectedRevision: saved.revision });
+  await new Promise((resolve) => setImmediate(resolve));
+  await scheduler.rpc("stopRun", { id: saved.id }); release();
+  assert.equal((await run).result, "cancelled");
+  assert.equal(state.chatSchedules[0].enabled, true); assert.equal(state.chatSchedules[0].lastRun.result, "cancelled");
+});
+
+test("stale stop requests cannot cancel a newer chat run", async () => {
+  let release; const state = { conversations: [{ id: "c", messages: [] }] };
+  const pending = new Promise((resolve) => { release = resolve; });
+  const scheduler = createChatSchedules({ getState: () => state, updateState: (f) => f(state), send: async (_id, _text, _sid, meta) => { await pending; return { status: meta.signal?.aborted ? "cancelled" : "verified" }; } });
+  const saved = await scheduler.rpc("create", { conversationId: "c", prompt: "check status", kind: "interval", intervalMinutes: 30 });
+  const run = scheduler.rpc("runNow", { id: saved.id, requestId: "stale-stop", expectedRevision: saved.revision });
+  await new Promise((resolve) => setImmediate(resolve));
+  const runId = state.chatSchedules[0].lastRun.runId;
+  await scheduler.rpc("stopRun", { id: saved.id, runId: "old-run" });
+  release();
+  assert.equal((await run).result, "verified"); assert.equal(state.chatSchedules[0].lastRun.result, "verified"); assert.equal(runId, state.chatSchedules[0].lastRun.runId);
+});

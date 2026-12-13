@@ -77,6 +77,7 @@ function createAgentBrowser({
         open: true,
         visible: c.win.isVisible(),
         control: c.control,
+        controlEpoch:c.controlEpoch, windowId:c.win.id,
         url: c.win.webContents.getURL(),
         title: c.win.webContents.getTitle(),
       }));
@@ -649,7 +650,13 @@ function createAgentBrowser({
   }
   async function rpc(action, payload = {}) {
     if (action === "status") return status();
-    const c = ensure(payload.agentId ? `agent:${payload.agentId}` : "default");
+    const key=payload.agentId ? `agent:${payload.agentId}` : "default";
+    if (payload.windowId!=null) {
+      const open=contexts.get(key);
+      if (!open?.win || open.win.isDestroyed() || open.win.id!==payload.windowId || open.controlEpoch!==payload.controlEpoch)
+        throw Error("Browser ownership changed. Reopen the task to continue.");
+    }
+    const c = ensure(key);
     if (action === "show") {
       if (!c.win.webContents.getURL()) await c.win.loadURL("about:blank");
       c.win.show();

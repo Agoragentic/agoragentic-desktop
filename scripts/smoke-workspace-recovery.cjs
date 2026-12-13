@@ -8,7 +8,9 @@ fs.writeFileSync(path.join(profile,"workspace.json"),JSON.stringify({version:1,s
 let desktop;
 async function launch(){desktop=await _electron.launch({executablePath:process.argv[2]||require("electron"),args:process.argv[2]?[]:[root],env:{...process.env,AGORAGENTIC_DESKTOP_DATA:profile,ELECTRON_RUN_AS_NODE:undefined},timeout:45000});return desktop.firstWindow();}
 (async()=>{try{
- await launch();await desktop.evaluate(async({session})=>session.defaultSession.cookies.set({url:"https://recovery.invalid",name:"original-profile-canary",value:"do-not-copy",expirationDate:Date.now()/1000+3600}));await desktop.close();desktop=null;
+ const originalPage=await launch();await originalPage.waitForLoadState("domcontentloaded");
+ await originalPage.waitForFunction(async()=>{const status=await window.workspace.settings("backupStatus");if(status.lastError)throw Error(status.lastError);return Boolean(status.lastBackup);},undefined,{timeout:45000,polling:100});
+ await desktop.evaluate(async({session})=>session.defaultSession.cookies.set({url:"https://recovery.invalid",name:"original-profile-canary",value:"do-not-copy",expirationDate:Date.now()/1000+3600}));await desktop.close();desktop=null;
  const snapshots=fs.readdirSync(path.join(profile,"backups")).filter(x=>x.endsWith(".sqlite"));assert.ok(snapshots.length);
  const database=path.join(profile,"workspace.sqlite");fs.writeFileSync(database,"synthetic damaged database");const before=fs.readFileSync(database);
  const recovered=recoverHistory(profile,path.join(profile,"backups",snapshots[0]));const page=await launch();

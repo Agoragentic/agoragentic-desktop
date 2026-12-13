@@ -9,6 +9,9 @@ use serde::{Deserialize, Serialize};
 use std::io::{self, BufRead, Write};
 use std::time::{SystemTime, UNIX_EPOCH};
 
+#[cfg(windows)]
+mod game_load;
+
 const MAX_GOAL_CHARS: usize = 4000;
 const DEFAULT_MAX_STEPS: u64 = 12;
 const DEFAULT_MAX_TOKENS: u64 = 80_000;
@@ -115,6 +118,13 @@ fn apply(cmd: Command, current: &mut Option<Run>) -> String {
 }
 
 fn main() {
+    let args: Vec<String> = std::env::args().collect();
+    #[cfg(windows)]
+    if args.get(1).map(String::as_str) == Some("--game-load") {
+        let parent = args.get(2).and_then(|v| v.parse::<u32>().ok()).unwrap_or(0);
+        game_load::run(parent);
+        return;
+    }
     let stdin = io::stdin(); let mut current: Option<Run> = None;
     for line in stdin.lock().lines() {
         let line = match line { Ok(line) => line, Err(e) => { eprintln!("read error: {e}"); break; } };

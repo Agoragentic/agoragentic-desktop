@@ -179,7 +179,8 @@ function createSkillLearning({getState,updateState,getRunner,notify=()=>{},now=D
       const {skill,chat}=lookup(state,id,conversationId),settings=learningFor(skill);
       if(action==="learningToggle"){settings.enabled=input.enabled;settings.epoch=(settings.epoch||0)+1;delete settings.failure;if(!input.enabled)forgetInputs(state,skill.id);return;}
       const current=version(skill),decision=settings.history.find(r=>r.kind==="restore" || r.accepted);
-      if(input.version!==current || decision?.kind!=="trial" || decision.version!==current || !decision.accepted)
+      if(input.version!==current || decision?.kind!=="trial" || decision.version!==current || !decision.accepted ||
+        (input.decisionId !== undefined && input.decisionId !== decision.id))
         throw Error("Refresh this skill to review the current version.");
       if(decision.workflowTrial?.accepted)skill.workflow=decision.workflowTrial.previous;
       forgetInputs(state,skill.id);

@@ -6,10 +6,10 @@ const { runAnswer } = require("./chat-schedules.cjs");
 function createScheduledChatSender({ chat, store, usage, notifyConversation = () => {} }) {
   if (typeof chat !== "function" || !store?.getState || !store?.updateState || typeof usage?.run !== "function")
     throw Error("Scheduled chat sender dependencies are unavailable.");
-  return (conversationId, text, scheduleId, { runId, slot } = {}) => usage.run("routines", async () => {
+  return (conversationId, text, scheduleId, { runId, slot, signal } = {}) => usage.run("routines", async () => {
     let deferred = false;
     try {
-      const response = await chat("send", { id: conversationId, text, scheduled: scheduleId, scheduleRunId: runId, scheduleSlot: slot });
+      const response = await chat("send", { id: conversationId, text, scheduled: scheduleId, scheduleRunId: runId, scheduleSlot: slot }, signal);
       const answer = runAnswer(response, scheduleId, runId);
       return answer ? { message: answer, status: answer.tool ? "responded" : "unverified" } : { status: "unverified" };
     } catch (error) {

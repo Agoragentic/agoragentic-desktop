@@ -1,3 +1,4 @@
+import {openBrief} from "./daily-brief.js";
 const GROUP_LABELS = { attention: "Needs attention", active: "In progress", scheduled: "Scheduled" };
 const EMPTY_LABELS = { attention: "No work needs attention.", active: "No work is in progress.", scheduled: "No upcoming work is scheduled." };
 
@@ -33,7 +34,7 @@ function action(label, className, onClick) {
   return button;
 }
 
-function entry(row, group, openChat, openGoal) {
+function entry(row, group, openChat, openGoal, app) {
   const item = element("li", "work-overview-row");
   const title = element("div", "work-overview-row-title");
   title.append(element("p", "work-overview-kind", row.kind), element("h3", "", row.title));
@@ -58,6 +59,12 @@ function entry(row, group, openChat, openGoal) {
     follow.setAttribute("aria-label", follow.textContent + " for " + row.title);
     item.append(follow);
   }
+  if (["Chat schedule","Source scan"].includes(row.kind)) {
+    item.append(action("History and controls","btn small",async()=>{
+      const {showRunDetails}=await import("./run-details.js");
+      await showRunDetails(app,row.kind,row.id.slice(row.kind.length+1));
+    }));
+  }
   return item;
 }
 
@@ -69,7 +76,10 @@ export function mountWorkOverview(host, { app, openGoal }) {
   const worker = element("p", "work-overview-worker", "Scan worker status loading…");
   title.append(element("h1", "", "Work"), worker);
   const refreshButton = action("Refresh", "btn small", () => void refresh());
-  head.append(title, refreshButton);
+  const actions=element("div","chat-work-actions");
+  if(app.proactive)actions.append(action("Today’s brief","btn small",()=>openBrief(app)));
+  actions.append(refreshButton);
+  head.append(title, actions);
 
   const filters = element("div", "work-overview-filters");
   filters.setAttribute("role", "group");
@@ -112,7 +122,7 @@ export function mountWorkOverview(host, { app, openGoal }) {
         section.append(element("p", "work-overview-empty", EMPTY_LABELS[group.id]));
       } else {
         const list = element("ul", "work-overview-list");
-        for (const row of group.rows) list.append(entry(row, group.id, app.openChat?.bind(app), openGoal));
+        for (const row of group.rows) list.append(entry(row, group.id, app.openChat?.bind(app), openGoal, app));
         section.append(list);
         if (group.total > group.rows.length) {
           section.append(element("p", "work-overview-empty", "Showing " + group.rows.length + " of " + group.total + " items."));

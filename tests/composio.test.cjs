@@ -91,6 +91,8 @@ test("managed workspace connects, receives real loopback, verifies identity, rea
     (await m.snapshot()).providers.find((p) => p.id === "github").connected,
     true,
   );
+  await assert.rejects(m.read("github", true, () => false), /cancelled/);
+  assert.equal(f.state().connections?.records?.length || 0, 0);
   const record = await m.read("github", true);
   assert.ok(record.id);
   assert.equal(

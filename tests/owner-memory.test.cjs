@@ -30,6 +30,8 @@ test("learns tentative notes only from your own words, each with a real quote", 
   const snap = await mem.rpc("snapshot");
   assert.equal(snap.notes[0].status, "tentative");
   assert.equal(snap.notes[0].text, "Prefers replies under 100 words");
+  assert.equal(snap.notes[0].source.label, "Your message in this chat");
+  assert.equal(snap.notes[0].source.messageIndex, 0);
   // Already-read messages aren't read twice.
   assert.equal(await mem.learn(), 0);
 });
@@ -71,4 +73,29 @@ test("the chat-search tool answers 'what did I say about …'", async () => {
   const r = await tools.route("What did I say about the Lisbon trip?");
   assert.equal(r.name, "memory.search_chats");
   assert.equal(r.result.results[0].excerpt, "about the Lisbon trip");
+});
+
+test("archive is reversible, excluded from context, and preserves the source quote on edit", async () => {
+  const { mem, state } = setup([{ id: "c", messages: [] }], { notes: [] });
+  await mem.rpc("add", { area: "preferences", text: "Prefers concise updates" });
+  const note = state.ownerMemory.notes[0];
+  const originalQuote = note.quote;
+  await mem.rpc("archive", { id: note.id });
+  assert.equal(mem.context(), "");
+  assert.equal((await mem.rpc("snapshot")).notes[0].archivedAt !== undefined, true);
+  await mem.rpc("edit", { id: note.id, text: "Prefers concise status updates" });
+  assert.equal(state.ownerMemory.notes[0].quote, originalQuote);
+  await mem.rpc("restore", { id: note.id });
+  assert.match(mem.context(), /Prefers concise status updates/);
+});
+
+test("local export is scoped, labels the owner source, and excludes archived notes", async () => {
+  const { mem, state } = setup([{ id: "c", messages: [] }], { notes: [] });
+  await mem.rpc("add", { area: "about", text: "Works in design" });
+  const active = state.ownerMemory.notes[0];
+  await mem.rpc("add", { area: "lessons", text: "Keep decisions short" });
+  const archived = state.ownerMemory.notes[0];
+  await mem.rpc("archive", { id: archived.id });
+  const out = await mem.rpc("export", { ids: [active.id, archived.id] });
+  assert.equal(out.count, 1); assert.match(out.content, /Source: Added locally/); assert.doesNotMatch(out.content, /Keep decisions short/);
 });

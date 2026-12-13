@@ -40,6 +40,17 @@ export async function mountUsage(host, app) {
     limitRow.append(el("span", "muted", "Monthly limit ($, 0 for none)"), limit, save);
     card.append(limitRow, el("p", "muted", "When API-key models reach the limit, they stop until next month or until you raise it. Subscriptions are covered by your plan and local models are free, so they count as $0."), status);
 
+    // Optional per-task hosted cap; intentionally separate from the monthly ledger and marketplace wallet.
+    const taskBox = el("div", "usage-task-limit");
+    const taskEnabled = Object.assign(el("input"), { type: "checkbox" }); taskEnabled.checked = Boolean(u.taskLimit?.enabled); taskEnabled.setAttribute("aria-label", "Enable per-task hosted API cap");
+    const taskCap = Object.assign(el("input"), { type: "number", min: "0.01", step: "0.01", value: String(u.taskLimit?.limit || 0) }); taskCap.setAttribute("aria-label", "Per-task hosted API cap in dollars");
+    const backgroundAllowance = Object.assign(el("input"), { type: "number", min: "0", step: "0.01", value: String(u.taskLimit?.backgroundAllowance || 0) }); backgroundAllowance.setAttribute("aria-label", "Background task allowance in dollars");
+    const taskSave = el("button", "btn", "Save task cap"); taskSave.type = "button";
+    taskSave.onclick = async () => { try { u = await app.usage("setTaskLimit", { enabled: taskEnabled.checked, limit: Number(taskCap.value), backgroundAllowance: Number(backgroundAllowance.value) }); status.textContent = "Optional task cap saved."; render(); } catch (e) { status.textContent = e.message; } };
+    const taskRow = el("div", "usage-limit"); taskRow.append(el("label", "muted", "Enable optional per-task cap"), taskEnabled, el("span", "muted", "Cap $"), taskCap, el("span", "muted", "background allowance $"), backgroundAllowance, taskSave);
+    taskBox.append(el("h3", "", "Per-task hosted API cap"), taskRow, el("p", "muted", "Applies to API-key calls in a chat turn, a goal or a scheduled run. Background and routine runs get the extra allowance. Estimates can differ from billing. Each new run starts a fresh budget, including after restart. Monthly limits and wallet budgets stay separate."));
+    card.append(taskBox);
+
     // Today.
     const t = u.today;
     if (typeof app.commerce === "function") card.append(await marketBudgetCard(app, status));
@@ -67,7 +78,8 @@ export async function mountUsage(host, app) {
       const src = u.sources[e.source] || e.source;
       const text = e.type === "purchase" ? "Bought " + e.task + " from " + e.provider + " — " + money(e.cost) + (e.receipt_id ? " · receipt " + e.receipt_id : "") + (e.result && e.result !== "bought" ? " (" + e.result + ")" : "")
         : e.type === "request" ? "You asked: " + e.text
-        : e.type === "model" ? where(e.provider) + " · " + e.model + " — " + ((e.inTokens || 0) + (e.outTokens || 0)).toLocaleString() + " tokens" + (e.cost ? ", " + money(e.cost) : "") + (e.ok === false ? " (failed)" : "")
+        : e.type === "model" ? where(e.provider) + " · " + e.model + " — " + ((e.inTokens || 0) + (e.outTokens || 0)).toLocaleString() + " tokens" + (e.cost ? ", " + money(e.cost) : "") + (e.taskId ? " · task estimate " + money(e.taskEstimate) + ", spent " + money(e.taskSpend) + " of " + money(e.taskLimit) : "") + (e.taskAllowance ? " · base " + money(e.taskBase) + " + background " + money(e.taskAllowance) : "") + (e.taskUsageEstimated ? " · using estimate" : "") + (e.taskEstimateShortfall ? " · actual exceeded estimate" : "") + (e.taskOverrun ? " · over task cap" : "") + (e.ok === false ? " (failed)" : "")
+        : e.type === "task-limit" ? "Task " + (e.taskLabel || e.taskId || "request") + " blocked: " + e.reason + " · partial spend " + money(e.taskSpend) + " of " + money(e.taskLimit) + (e.taskEstimate != null ? " · estimated call " + money(e.taskEstimate) : "")
         : (e.agentName ? e.agentName + ": " : "") + e.app + " · " + e.tool + " — " + e.result + (e.detail ? " (" + e.detail + ")" : "");
       const li = el("li"); li.append(el("span", "muted", time + " · " + src + " · "), el("span", "", text)); steps.append(li);
     }
@@ -85,7 +97,7 @@ export async function mountUsage(host, app) {
       row.append(el("span", "", LABELS[id] || id), el("span", "muted", "in $"), inp, el("span", "muted", "out $"), out, b);
       rates.append(row);
     }
-    rates.append(el("p", "muted", "Check your provider's price page and set the rates for the models you use. OpenRouter reports its own cost, which is used instead."));
+    rates.append(el("p", "muted", "All displayed task and monthly amounts are estimates unless your provider reports a cost. Input admission uses UTF-8 bytes plus bounded overhead; actual provider billing may differ. Check your provider's price page and set the rates for the models you use. OpenRouter reports its own cost, which is used instead."));
     card.append(rates);
 
     const actions = el("div", "usage-actions");

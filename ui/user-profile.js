@@ -513,8 +513,16 @@ async function mountOwnerMemory(host, app) {
     intro.append(el("h2", "", "Memory"), el("p", "muted", "What your assistant keeps from your own messages. Each note shows the words it came from. Notes it inferred are tentative until you confirm them; type “remember that …” in any chat to add one directly. Emails, pages, files and agent replies never add notes."));
     const learn = button("Learn from my recent messages", () => { learn.disabled = true; learn.setAttribute("aria-busy", "true"); void run("learn").finally(() => { learn.disabled = false; learn.removeAttribute("aria-busy"); }); });
     intro.append(learn, status);
+    intro.append(button("Export active memory", async () => {
+      try {
+        const exported = await app.ownerMemory("export", { ids: m.notes.filter((n) => !n.archivedAt).map((n) => n.id) });
+        const blob = new Blob([exported.content], { type: "text/markdown;charset=utf-8" });
+        const link = Object.assign(document.createElement("a"), { href: URL.createObjectURL(blob), download: exported.filename });
+        link.click(); URL.revokeObjectURL(link.href); status.textContent = "Requested export of " + exported.count + " active note" + (exported.count === 1 ? "" : "s") + " locally.";
+      } catch (e) { status.textContent = e.message; }
+    }, "btn ghost"));
     host.append(intro);
-    const pending = m.notes.filter((n) => n.status === "tentative");
+    const pending = m.notes.filter((n) => n.status === "tentative" && !n.archivedAt);
     if (pending.length) {
       const sec = el("section", "owner-memory-area owner-memory-pending");
       sec.append(el("h3", "", "To confirm (" + pending.length + ")"));
@@ -522,11 +530,17 @@ async function mountOwnerMemory(host, app) {
       host.append(sec);
     }
     for (const area of AREA_ORDER) {
-      const notes = m.notes.filter((n) => n.area === area && n.status === "confirmed");
+      const notes = m.notes.filter((n) => n.area === area && n.status === "confirmed" && !n.archivedAt);
       const sec = el("section", "owner-memory-area");
       sec.append(el("h3", "", m.areas[area]));
       if (!notes.length) sec.append(el("p", "muted", "Nothing yet."));
       for (const n of notes) sec.append(noteRow(n));
+      host.append(sec);
+    }
+    const archived = m.notes.filter((n) => n.archivedAt);
+    if (archived.length) {
+      const sec = el("section", "owner-memory-area is-tentative"); sec.append(el("h3", "", "Archived (not used by agents)"));
+      for (const n of archived) sec.append(noteRow(n, true));
       host.append(sec);
     }
     const search = el("section", "owner-memory-search");
@@ -541,17 +555,20 @@ async function mountOwnerMemory(host, app) {
     search.append(q, results);
     host.append(search);
   }
-  function noteRow(n) {
+  function noteRow(n, archived = false) {
     const row = el("div", "owner-memory-note" + (n.status === "tentative" ? " is-tentative" : ""));
     const text = el("p", "", n.text);
     const quote = el("blockquote", "muted", "“" + n.quote + "”");
     const actions = el("div", "owner-memory-actions");
-    if (n.status === "tentative") actions.append(button("Confirm", () => run("confirm", { id: n.id }), "btn primary"));
+    const origin=n.source?.conversationId || n.conversationId;
+    row.append(el("small","muted",(n.status==="tentative"?"Inferred from your words":"Confirmed by you")+(origin?" · From chat":" · Local note")));
+    if (origin) actions.append(button("Open source chat", () => app.openChat?.(origin), "btn ghost"));
+    if (!archived && n.status === "tentative") actions.append(button("Confirm", () => run("confirm", { id: n.id }), "btn primary"));
     actions.append(button("Edit", () => {
       const input = Object.assign(el("input"), { value: n.text, maxLength: 240 }); input.setAttribute("aria-label", "Edit note");
       const save = button("Save", () => run("edit", { id: n.id, text: input.value }), "btn primary");
       text.replaceWith(input); actions.replaceChildren(save, button("Cancel", draw, "btn ghost")); input.focus();
-    }, "btn ghost"), button("Forget", () => run("forget", { id: n.id }), "btn ghost"));
+    }, "btn ghost"), archived ? button("Restore", () => run("restore", { id: n.id }), "btn primary") : button("Archive", () => run("archive", { id: n.id }), "btn ghost"), button("Forget", () => run("forget", { id: n.id }), "btn ghost"));
     row.append(text, quote, actions);
     return row;
   }

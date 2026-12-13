@@ -58,7 +58,7 @@ function deferred() {
   return { promise, resolve };
 }
 
-function googleFixture(t, routes) {
+function googleFixture(t, routes, oauthOptions = {}) {
   const invalidations = [];
   const h = harness(routes);
   const oauth = createAccountOAuth({
@@ -66,6 +66,7 @@ function googleFixture(t, routes) {
     encrypt: value => "enc:" + value,
     decrypt: value => value.slice(4),
     onGoogleGrantInvalidated: event => invalidations.push(event),
+    ...oauthOptions,
   });
   t.after(oauth.close);
   function expire() {
@@ -88,7 +89,7 @@ function googleFixture(t, routes) {
     await oauth.rpc("connect", { provider: "google", ...options });
     return complete(code);
   }
-  return { ...h, oauth, invalidations, expire, connect, complete, decline };
+  return { ...h, oauth, invalidations, expire, connect, complete, decline, callbackWith };
 }
 
 test("Google full Drive read scope requires this connection's explicit Boolean opt-in", async t => {
@@ -417,6 +418,99 @@ test("Google uses a real ephemeral loopback callback with PKCE/state and stores 
   });
   assert.equal(await oauth.token("google"), "access");
   oauth.close();
+});
+
+test("Google loopback failures expose a fixed token stage and numeric status without provider details", async t => {
+  const secret = "PRIVATE_PROVIDER_BODY_TOKEN_9f2a";
+  const f = googleFixture(t, (url) => url === ENDPOINTS.google.token
+    ? Response.json({ error: "invalid_client", error_description: secret }, { status: 404 })
+    : { sub: "unused" });
+  await f.oauth.rpc("connect", { provider: "google" });
+  await f.callbackWith({ code: "authorization-code" }, 400);
+  const status = await f.oauth.rpc("status", { provider: "google" });
+  assert.match(status.error, /^Google token exchange failed \(HTTP 404\)\.$/);
+  assert.doesNotMatch(status.error, /PRIVATE_PROVIDER_BODY_TOKEN/);
+  assert.equal(f.getState().accounts.google?.token, undefined);
+});
+
+test("Google profile and local persistence failures are classified without leaking exception text", async t => {
+  const profileSecret = "PRIVATE_PROFILE_RESPONSE_3c1d";
+  const profile = googleFixture(t, (url) => url === ENDPOINTS.google.user
+    ? Response.json({ error: profileSecret }, { status: 401 })
+    : { access_token: "access", refresh_token: "refresh", expires_in: 3600 });
+  await profile.oauth.rpc("connect", { provider: "google" });
+  await profile.callbackWith({ code: "authorization-code" }, 400);
+  const profileStatus = await profile.oauth.rpc("status", { provider: "google" });
+  assert.match(profileStatus.error, /^Google account lookup failed \(HTTP 401\)\.$/);
+  assert.doesNotMatch(profileStatus.error, /PRIVATE_PROFILE_RESPONSE/);
+  assert.equal(profile.getState().accounts.google?.token, undefined);
+
+  const persistenceSecret = "PRIVATE_PERSISTENCE_EXCEPTION_7d9e";
+  const saved = googleFixture(t, () => ({ sub: "person", email: "a@example.com", access_token: "access", refresh_token: "refresh", expires_in: 3600 }), {
+    updateState: () => { throw Error(persistenceSecret); },
+  });
+  await saved.oauth.rpc("connect", { provider: "google" });
+  await saved.callbackWith({ code: "authorization-code" }, 400);
+  const savedStatus = await saved.oauth.rpc("status", { provider: "google" });
+  assert.equal(savedStatus.error, "Google sign-in could not save the connection on this computer.");
+  assert.doesNotMatch(savedStatus.error, /PRIVATE_PERSISTENCE_EXCEPTION/);
+  assert.equal(saved.getState().accounts.google?.token, undefined);
+});
+
+test("Google malformed authorization scopes are not reported as persistence failures", async t => {
+  const scopeSecret = "PRIVATE_SCOPE_PAYLOAD_2d6a";
+  const malformed = googleFixture(t, (url) => url === ENDPOINTS.google.user
+    ? { sub: "person", email: "a@example.com" }
+    : { access_token: "access", refresh_token: "refresh", expires_in: 3600, scope: scopeSecret.repeat(500) });
+  await malformed.oauth.rpc("connect", { provider: "google" });
+  await malformed.callbackWith({ code: "authorization-code" }, 400);
+  const status = await malformed.oauth.rpc("status", { provider: "google" });
+  assert.equal(status.error, "Google authorization scopes were invalid.");
+  assert.doesNotMatch(status.error, /PRIVATE_SCOPE_PAYLOAD/);
+  assert.doesNotMatch(status.error, /persistence|save/i);
+  assert.equal(malformed.getState().accounts.google?.token, undefined);
+});
+
+test("Google loopback classifies credential protection and invalid identity failures without leaking secrets", async t => {
+  const credentialSecret = "PRIVATE_KEYCHAIN_EXCEPTION_4e8b";
+  const protectedGrant = googleFixture(t, () => ({ sub: "person", email: "a@example.com", access_token: "access", refresh_token: "refresh", expires_in: 3600 }), {
+    encrypt: () => { throw Error(credentialSecret); },
+  });
+  await protectedGrant.oauth.rpc("connect", { provider: "google" });
+  await protectedGrant.callbackWith({ code: "authorization-code" }, 400);
+  const protectedStatus = await protectedGrant.oauth.rpc("status", { provider: "google" });
+  assert.equal(protectedStatus.error, "Google sign-in could not protect credentials on this computer.");
+  assert.doesNotMatch(protectedStatus.error, /PRIVATE_KEYCHAIN_EXCEPTION/);
+  assert.equal(protectedGrant.getState().accounts.google?.token, undefined);
+
+  const identitySecret = "PRIVATE_INVALID_PROFILE_8a1c";
+  const invalidIdentity = googleFixture(t, (url) => url === ENDPOINTS.google.user
+    ? { sub: "", email: identitySecret }
+    : { access_token: "access", refresh_token: "refresh", expires_in: 3600 });
+  await invalidIdentity.oauth.rpc("connect", { provider: "google" });
+  await invalidIdentity.callbackWith({ code: "authorization-code" }, 400);
+  const identityStatus = await invalidIdentity.oauth.rpc("status", { provider: "google" });
+  assert.equal(identityStatus.error, "Google account identity was invalid.");
+  assert.doesNotMatch(identityStatus.error, /PRIVATE_INVALID_PROFILE/);
+  assert.equal(invalidIdentity.getState().accounts.google?.token, undefined);
+});
+
+test("Google cancellation and unexpected callback failures use fixed diagnostics", async t => {
+  const canceled = googleFixture(t, () => ({ sub: "unused" }));
+  await canceled.oauth.rpc("connect", { provider: "google" });
+  await canceled.decline();
+  assert.equal((await canceled.oauth.rpc("status", { provider: "google" })).error, "Google sign-in was cancelled.");
+
+  const networkSecret = "PRIVATE_NETWORK_FAILURE_1b7f";
+  const failed = googleFixture(t, (url) => {
+    if (url === ENDPOINTS.google.token) throw Error(networkSecret);
+    return { sub: "unused" };
+  });
+  await failed.oauth.rpc("connect", { provider: "google" });
+  await failed.callbackWith({ code: "authorization-code" }, 400);
+  const failedStatus = await failed.oauth.rpc("status", { provider: "google" });
+  assert.equal(failedStatus.error, "Google token exchange failed.");
+  assert.doesNotMatch(failedStatus.error, /PRIVATE_NETWORK_FAILURE/);
 });
 
 test("GitHub device flow reads account and cancellation aborts a pending CLI/device session", async () => {

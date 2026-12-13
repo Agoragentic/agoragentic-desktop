@@ -6,6 +6,7 @@ const COMMAND_PREFIXES = ["!agora ", PREFIX];
 const PLATFORMS = new Set(["slack", "discord"]);
 const MAX_PAGES = 20, LEDGER_LIMIT = 2048;
 const DEFAULT_AGENT_TIMEOUT_MS = 120000;
+const PROGRESS_STAGES = new Set(["resource-wait", "model-request", "sending"]);
 const readState = (getState) => getState().messagingGateways || { configs: {}, ledger: {} };
 const compareMessageId = (a, b) => { const x = String(a || ""), y = String(b || ""); if (/^\d+$/.test(x) && /^\d+$/.test(y)) { try { return BigInt(x) < BigInt(y) ? -1 : BigInt(x) > BigInt(y) ? 1 : 0; } catch {} } return x.localeCompare(y); };
 const safeId = (v, n = 160) => typeof v === "string" && /^[A-Za-z0-9._:-]{1,160}$/.test(v) ? v : null;
@@ -13,6 +14,13 @@ function commandText(message, gateway) {
   if (message.channelId !== gateway.channelId || message.authorId !== gateway.ownerId || message.automated) return null;
   const prefix = COMMAND_PREFIXES.find(prefix => message.text.startsWith(prefix));
   return prefix ? message.text.slice(prefix.length).trim() : null;
+}
+function resourceReasonCode(details) {
+  const reason = String(details?.reason || "").toLowerCase();
+  if (/busy|active|engine/.test(reason)) return "engine-busy";
+  if (/memory|vram|ram|headroom|pressure/.test(reason)) return "memory-headroom";
+  if (/resource|admission|paused|available|constrained/.test(reason)) return "resource-admission";
+  return "unknown-resource";
 }
 
 function createMessagingGateways({ getState, updateState, encrypt, decrypt, send, adapters = {}, now = () => Date.now(), agentTimeoutMs = DEFAULT_AGENT_TIMEOUT_MS, onLedgerChange = null } = {}) {
@@ -96,23 +104,32 @@ function createMessagingGateways({ getState, updateState, encrypt, decrypt, send
         if (prior?.state === "unknown" || prior?.state === "reserved") { write(s => { const row = s.configs[platform]; if (row?.revision === epoch) { row.paused = true;row.pauseReceiptId=id; } }); return { status: "paused", reason: "An earlier gateway run is unresolved." }; }
         if (Object.values(readState(getState).ledger || {}).filter(v => ["unknown", "reserved"].includes(v.state) || !v.receiptProjected && ["completed","skipped"].includes(v.state)).length >= LEDGER_LIMIT) { write(s => { const row = s.configs[platform]; if (row?.revision === epoch) row.paused = true; }); return { status: "paused", reason: "Unresolved gateway receipt limit reached." }; }
         const runId = randomUUID();
-        write(s => { s.ledger[id] = { id, runId, state: "reserved", at: now(), platform, channelId:fresh.channelId, ownerId:fresh.ownerId, revision:epoch, messageId: message.id }; trimLedger(s); });
+        write(s => { s.ledger[id] = { id, runId, state: "reserved", at: now(), platform, channelId:fresh.channelId, ownerId:fresh.ownerId, revision:epoch, messageId: message.id, progress:{ stage:"model-request", at:now() } }; trimLedger(s); });
+        let phase = "model-request", terminal = false;
+        const progress = event => {
+          if (terminal || !event || !PROGRESS_STAGES.has(event.type)) return;
+          const stage = event.type, reasonCode = stage === "resource-wait" ? resourceReasonCode(event.details) : undefined;
+          phase = stage;
+          write(s => { const item=s.ledger[id]; if (!item || item.state !== "reserved" || item.runId !== runId || item.revision !== epoch) return; item.progress = reasonCode ? { stage, reasonCode, at:now() } : { stage, at:now() }; });
+        };
         let result;
         let timeout;
         try {
-          const work = send({ agentId: fresh.agentId, replyModel: fresh.replyModel, text: body, source: { platform, channelId: fresh.channelId, ownerId: fresh.ownerId, messageId: message.id, revision: epoch }, runId, signal: controller.signal });
+          const work = send({ agentId: fresh.agentId, replyModel: fresh.replyModel, text: body, source: { platform, channelId: fresh.channelId, ownerId: fresh.ownerId, messageId: message.id, revision: epoch }, runId, signal: controller.signal, onProgress: progress });
           result = await Promise.race([work, new Promise((_, reject) => { timeout = setTimeout(() => { controller.abort(); reject(Error("Agent gateway reply timed out.")); }, agentTimeoutMs); })]);
         }
-        catch { write(s => { s.ledger[id].state = "unknown"; const row = s.configs[platform]; if (row?.revision === epoch) row.paused = true; }); return { status: "unknown", runId }; }
+        catch { terminal = true; write(s => { const item=s.ledger[id]; if (item) { item.state = "unknown"; item.failureStage = phase; } const row = s.configs[platform]; if (row?.revision === epoch) row.paused = true; }); return { status: "unknown", runId }; }
         finally { clearTimeout(timeout); }
-        if (controller.signal.aborted || config(platform)?.revision !== epoch) { write(s => { s.ledger[id].state = "unknown"; }); return { status: "unknown", runId }; }
+        if (controller.signal.aborted || config(platform)?.revision !== epoch) { terminal = true; write(s => { const item=s.ledger[id]; if (item) { item.state = "unknown"; item.failureStage = phase; } }); return { status: "unknown", runId }; }
         const text = normalizeReply(platform, typeof result === "string" ? result : result?.text);
-        if (!text || typeof text !== "string") { write(s => { s.ledger[id].state = "unknown"; const row = s.configs[platform]; if (row?.revision === epoch) row.paused = true; }); return { status: "unknown", runId }; }
-        if (controller.signal.aborted || config(platform)?.revision !== epoch) { write(s => { s.ledger[id].state = "unknown"; }); return { status: "unknown", runId }; }
+        if (!text || typeof text !== "string") { terminal = true; write(s => { const item=s.ledger[id]; if (item) { item.state = "unknown"; item.failureStage = phase; } const row = s.configs[platform]; if (row?.revision === epoch) row.paused = true; }); return { status: "unknown", runId }; }
+        if (controller.signal.aborted || config(platform)?.revision !== epoch) { terminal = true; write(s => { const item=s.ledger[id]; if (item) { item.state = "unknown"; item.failureStage = phase; } }); return { status: "unknown", runId }; }
+        progress({ type:"sending" });
         try { const sent = await adapter.send({ channelId: fresh.channelId, text, threadId: platform === "slack" ? message.threadId || message.id : undefined, signal: controller.signal });
           write(s => { s.ledger[id].providerMessageId = sent?.id || null; });
         }
-        catch { write(s => { s.ledger[id].state = "unknown"; const row = s.configs[platform]; if (row?.revision === epoch) row.paused = true; }); return { status: "unknown", runId }; }
+        catch { terminal = true; write(s => { const item=s.ledger[id]; if (item) { item.state = "unknown"; item.failureStage = phase; } const row = s.configs[platform]; if (row?.revision === epoch) row.paused = true; }); return { status: "unknown", runId }; }
+        terminal = true;
         write(s => { s.ledger[id].state = "completed"; s.ledger[id].receiptProjected = false; s.ledger[id].completedAt = now(); const row = s.configs[platform]; if (row?.revision === epoch) row.checkpointMessageId = message.id; trimLedger(s); });
       }
       return { status: "idle" };
@@ -122,7 +139,7 @@ function createMessagingGateways({ getState, updateState, encrypt, decrypt, send
   async function rpc(action, input = {}) {
     if (closed) throw Error("Messaging gateways are closed.");
     const platform = String(input.platform || ""); if (!PLATFORMS.has(platform) && !["snapshot", "tick", "recover", "reconcile", "projectReceipt"].includes(action)) throw Error("Choose Slack or Discord.");
-    if (action === "snapshot") return { gateways: Object.fromEntries(Object.entries(readState(getState).configs || {}).map(([id, c]) => [id, { enabled:Boolean(c.enabled),paused:Boolean(c.paused),channelId:c.channelId,ownerId:c.ownerId,agentId:c.agentId,replyModel:c.replyModel,lastCheckedAt:c.lastCheckedAt,nextPollAt:c.nextPollAt,lastError:c.lastError,pendingHistory:c.pendingHistory?{count:c.pendingHistory.messages.length}:null }])), receipts: Object.values(readState(getState).ledger || {}).map(({ id, runId, state, at, platform: p, messageId, providerMessageId, completedAt, receiptProjected }) => ({ id, runId, state, at, platform: p, messageId, ...(providerMessageId ? { providerMessageId } : {}), ...(completedAt ? { completedAt } : {}) , receiptProjected: receiptProjected === true })) };
+    if (action === "snapshot") return { gateways: Object.fromEntries(Object.entries(readState(getState).configs || {}).map(([id, c]) => [id, { enabled:Boolean(c.enabled),paused:Boolean(c.paused),channelId:c.channelId,ownerId:c.ownerId,agentId:c.agentId,replyModel:c.replyModel,lastCheckedAt:c.lastCheckedAt,nextPollAt:c.nextPollAt,lastError:c.lastError,pendingHistory:c.pendingHistory?{count:c.pendingHistory.messages.length}:null }])), receipts: Object.values(readState(getState).ledger || {}).map(({ id, runId, state, at, platform: p, messageId, providerMessageId, completedAt, receiptProjected, progress, failureStage }) => ({ id, runId, state, at, platform: p, messageId, ...(providerMessageId ? { providerMessageId } : {}), ...(completedAt ? { completedAt } : {}), ...(progress ? { progress } : {}), ...(failureStage ? { failureStage } : {}), receiptProjected: receiptProjected === true })) };
     if (action === "enable") {
       const channelId = safeId(input.channelId), ownerId = safeId(input.ownerId), agentId = safeId(input.agentId), token = String(input.token || "");
       if (!channelId || !ownerId || !agentId) throw Error("Choose a valid channel, owner and agent before enabling replies.");

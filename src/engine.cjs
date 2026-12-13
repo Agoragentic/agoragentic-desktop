@@ -65,7 +65,8 @@ function createEngine(resources, { platform = process.platform, arch = process.a
       "--parallel",
       "1",
       "--threads",
-      "4",
+      selection.gameMode ? "2" : "4",
+      ...(selection.gameMode ? ["--threads-batch", "2", "--prio", "-1"] : []),
       "--no-webui",
     ];
     if (projector) args.push("--mmproj", projector);
@@ -125,6 +126,7 @@ function createEngine(resources, { platform = process.platform, arch = process.a
               device: selection.device || null,
               ...(projector ? { vision: true, projectorPath: projector } : {}),
               offload,
+              gameMode: !!selection.gameMode,
               loadMs: Date.now() - began,
               token,
             };
@@ -226,6 +228,7 @@ function createEngine(resources, { platform = process.platform, arch = process.a
         selection.modelPath || "",
         selection.modelId || "",
         selection.backend || "cpu",
+        !!selection.gameMode,
         selection.device || "",
         selection.vision ? path.resolve(String(selection.projectorPath || "")) : "",
       ]);

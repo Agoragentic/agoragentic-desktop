@@ -46,6 +46,9 @@ function toolReceipt(name, value, elapsedMs) {
   const reason = failed ? safeToolText(value?.reason || value?.error, "Tool failed.") : value?.needsApproval || awaitingExternalApproval ? safeToolText(value?.message || value?.reason, "Approval required.") : null;
   return { name, status, reason, category, retryable: Boolean(failed && value?.retryable === true && status === "failed"), elapsedMs };
 }
+function customReadOnly(custom, args) {
+  return Boolean(custom?.trustedReadOnly === true || custom?.isReadOnly === true || (typeof custom?.isReadOnly === "function" && custom.isReadOnly(args)));
+}
 function createPrimeTurn(resources, runnerOptions = {}) {
   const run = createPrimeAgent({...runnerOptions,resources});
   // agentTools (optional): {builtin:[names the agent may use], extra:[{wire,description,parameters,execute(args,signal)}]}
@@ -59,33 +62,39 @@ function createPrimeTurn(resources, runnerOptions = {}) {
       name:t.name.replaceAll(".","_"),description:t.description,
       parameters:{type:"object",properties:supported[t.name],additionalProperties:false},
     })) : [];
-    const extra=assistantTools&&agentTools?(agentTools.extra||[]).slice(0,Math.max(0,12-descriptors.length)):[];
+    const pool=assistantTools&&agentTools ? agentTools.extra||[] : [];
+    const slots=Math.max(0,12-descriptors.length);
+    const search=pool.find(t=>t.discovery && t.wire==="tools_search");
+    const request=history.findLast(m=>m.role==="user")?.content;
+    const extra=search?.directFor && slots>=2
+      ? [...search.directFor(typeof request==="string"?request:"",slots-2), ...pool.filter(t=>t.discovery)]
+      : pool.slice(0,slots);
     for(const t of extra)descriptors.push({name:t.wire,description:t.description,parameters:t.parameters&&typeof t.parameters==="object"?t.parameters:{type:"object",properties:{}}});
-    const tools=[],receipts=[];
+    const tools=[],receipts=[], readCalls=new Set();
     const result = await run({endpoint,token,model,systemPrompt,messages:history,tools:descriptors,signal,onProgress,reserveTool,
       toolPolicy:{
-        isReadOnly: wire => {
+        isReadOnly: (wire,args) => {
           const name=Object.keys(supported).find(n=>n.replaceAll(".","_")===wire);
           const custom=extra.find(t=>t.wire===wire);
-          return Boolean((name&&READ_ONLY.has(name))||(custom?.host === "desktop-browser"&&custom.trustedReadOnly===true));
+          return Boolean((name&&READ_ONLY.has(name))||customReadOnly(custom,args));
         },
         validateReadCheckpoint: (event, result, ledgerRow, checkpoint) => {
           const name=Object.keys(supported).find(n=>n.replaceAll(".","_")===event.name);
           const custom=extra.find(t=>t.wire===event.name);
-          return ledgerRow?.state==="completed"&&ledgerRow?.name===event.name&&ledgerRow?.identity===checkpoint?.identity&&ledgerRow?.resultDigest===checkpoint?.resultDigest&&/^[a-f0-9]{64}$/.test(checkpoint?.resultDigest||"")&&Boolean((name&&READ_ONLY.has(name))||(custom?.host === "desktop-browser"&&custom.trustedReadOnly===true))&&!["unknown","failed"].includes(result?.effectStatus);
+          return ledgerRow?.state==="completed"&&ledgerRow?.name===event.name&&ledgerRow?.identity===checkpoint?.identity&&ledgerRow?.resultDigest===checkpoint?.resultDigest&&/^[a-f0-9]{64}$/.test(checkpoint?.resultDigest||"")&&Boolean((name&&READ_ONLY.has(name))||customReadOnly(custom,event.arguments))&&!["unknown","failed"].includes(result?.effectStatus);
         },
       },
       toolIdentity: (wire,args) => {
         const custom=extra.find(t=>t.wire===wire);
         return custom?.host === "desktop-browser" && typeof custom.identity === "function"
           ? custom.identity(args&&typeof args==="object"?args:{})
-          : null;
+          : custom && typeof custom.identity === "function" ? custom.identity(args&&typeof args==="object"?args:{}) : null;
       },
       execute:async(wire,args,toolSignal,callId)=>{
         const custom=extra.find(t=>t.wire===wire);
         const id = typeof callId === "string" && callId ? callId : randomUUID();
         const runId = typeof activityRunId === "string" && activityRunId ? activityRunId : randomUUID();
-        const name = custom ? (custom.label || wire) : Object.keys(supported).find(n=>n.replaceAll(".","_")===wire) || wire;
+        const name = custom ? (typeof custom.resolveName === "function" ? custom.resolveName(args) : custom.label || wire) : Object.keys(supported).find(n=>n.replaceAll(".","_")===wire) || wire;
         const startedAt = new Date().toISOString(), started = Date.now();
         const source = activitySource(name, args);
         const activity = async (status, extraFields = {}) => {
@@ -94,6 +103,7 @@ function createPrimeTurn(resources, runnerOptions = {}) {
         };
         await activity("started");
         if(custom){
+          if (customReadOnly(custom,args)) readCalls.add(id);
           try {
             // Custom agent tools execute through their owning module gates
             // (browser, MCP connector, marketplace, x402). Do not double-gate a
@@ -102,13 +112,13 @@ function createPrimeTurn(resources, runnerOptions = {}) {
             const receipt = toolReceipt(name, value, Date.now() - started);
             await activity(receipt.status, { reason: receipt.reason, category: receipt.category, retryable: receipt.retryable });
             receipts.push({...receipt, callId:id});
-            tools.push(custom.label||wire);
+            tools.push(name);
             return value;
           } catch (error) {
             if (toolSignal.aborted) throw error;
-            const failed = toolFailure(name, error, custom.host === "desktop-browser" && custom.trustedReadOnly === true, Date.now() - started);
+            const failed = toolFailure(name, error, customReadOnly(custom,args), Date.now() - started);
             await activity(failed.receipt.status, { reason: failed.receipt.reason, category: failed.receipt.category, retryable: failed.receipt.retryable });
-            receipts.push({...failed.receipt, callId:id}); tools.push(custom.label || wire);
+            receipts.push({...failed.receipt, callId:id}); tools.push(name);
             return failed.result;
           }
         }
@@ -136,11 +146,10 @@ function createPrimeTurn(resources, runnerOptions = {}) {
     if(!result?.text?.trim())throw Error("Prime Agent returned no final answer.");
     const durableReceipts = receipts.map(receipt => {
       const row = result.progress?.receipts?.find(item => item.id === receipt.callId);
-      const readOnly = READ_ONLY.has(receipt.name) || extra.some(t => (t.label || t.wire) === receipt.name && t.host === "desktop-browser" && t.trustedReadOnly === true);
+      const readOnly = READ_ONLY.has(receipt.name) || readCalls.has(receipt.callId);
       return row?.identity && !readOnly ? {...receipt,identity:row.identity} : receipt;
     });
     return {text:result.text,tools,receipts:durableReceipts,progress:result.progress,usage:result.message?.usage};
   };
 }
 module.exports={createPrimeTurn};
-

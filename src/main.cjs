@@ -97,6 +97,7 @@ protocol.registerSchemesAsPrivileged([
       standard: true,
       secure: true,
       supportFetchAPI: true,
+      stream: true,
       corsEnabled: false,
     },
   },
@@ -220,7 +221,7 @@ async function start() {
       .filter((x) => x.isFile())
       .map((x) => x.name),
   );
-  const mimeTypes = {".html":"text/html; charset=utf-8",".css":"text/css; charset=utf-8",".js":"text/javascript; charset=utf-8",".png":"image/png",".woff2":"font/woff2",".webp":"image/webp",".svg":"image/svg+xml"};
+  const mimeTypes = {".html":"text/html; charset=utf-8",".css":"text/css; charset=utf-8",".js":"text/javascript; charset=utf-8",".png":"image/png",".woff2":"font/woff2",".webp":"image/webp",".svg":"image/svg+xml",".mp4":"video/mp4"};
   protocol.handle("workspace", async (request) => {
     const u = new URL(request.url);
     const name = u.pathname.slice(1);
@@ -294,8 +295,17 @@ async function start() {
     return resourceTelemetry.readSnapshot();
   };
   const resourcePlans = require("./resource-plan.cjs").createResourcePlanCoordinator({ readSnapshot: readPlanSnapshot, policy: { readTimeoutMs: 10000 } });
+  const nativeResources = app.isPackaged ? process.resourcesPath : path.join(root,"vendor");
+  const game = require("./game-mode.cjs").createGameMode({
+    binary: path.join(nativeResources, "prime", platform.isMac() ? "agoragentic-game-load" : platform.exe("agoragentic-prime-sidecar")),
+    desktopFocused: () => !!mainWindow && !mainWindow.isDestroyed() && mainWindow.isFocused(),
+    ownMetalBusy: () => (resourceLeases.work > 0 && engine.current()?.backend === "metal") ||
+      (resourceLeases.talk > 0 && talkEngine.current()?.backend === "metal"),
+    onChange: () => sendModelState(),
+  });
+  const gameMode = () => game.snapshot().active;
   const { createLocalExecution, hasImages, imagesToOpenAI } = require("./local-execution.cjs");
-  const localExecution = createLocalExecution({ engine, library, coordinator: resourcePlans, readSnapshot: readPlanSnapshot,
+  const localExecution = createLocalExecution({ engine, library, gameMode, coordinator: resourcePlans, readSnapshot: readPlanSnapshot,
     shutdownSignal: resourceShutdown.signal, platform: process.platform,
     onActive: delta => { resourceLeases.work += delta; resourceManager?.touchResource("work"); },
   });
@@ -304,7 +314,7 @@ async function start() {
       if (options.vision) throw Error("Choose the Liquid Fusion vision model for image attachments.");
       return { config: { endpoint: normalizeEndpoint(settings.endpoint), model: settings.model }, release() {} };
     }
-    try { return await localExecution.begin({ ...settings, model: settings.model || store.getState().modelLibrary?.selected }, options); }
+    try { return await localExecution.begin({ ...settings, resourceFallback: settings.resourceFallback !== false && store.getState().settings?.resourceFallback !== false, model: settings.model || store.getState().modelLibrary?.selected }, options); }
     catch (error) {
       if (resourceShutdown.signal.aborted) error.code = "DESKTOP_RESOURCE_RESTART";
       throw error;
@@ -417,7 +427,7 @@ async function start() {
     backgroundAllowed() { return !(this.smart() && this.onBattery()); },
     state() {
       const main = engine.current?.(), talk = talkEngine.current?.();
-      return { loaded: [main?.model, talk?.model].filter(Boolean), onBattery: this.onBattery(), away: this.away(), smart: this.smart(), idleMinutes: idleMinutes(), resource: resourceManager?.snapshot() || null };
+      return { loaded: [main?.model, talk?.model].filter(Boolean), gameMode: game.snapshot(), onBattery: this.onBattery(), away: this.away(), smart: this.smart(), idleMinutes: idleMinutes(), resource: resourceManager?.snapshot() || null };
     },
   };
   function idleMinutes() {
@@ -426,6 +436,20 @@ async function start() {
     return power.smart() && (power.onBattery() || power.away()) ? Math.min(mins, 1) : mins;
   }
   const sendModelState = () => { if (mainWindow && !mainWindow.isDestroyed()) mainWindow.webContents.send("desk:model-state", power.state()); };
+  const savedGameMode = store.getState().settings?.gameMode;
+  game.setMode(["off", "on"].includes(savedGameMode) ? savedGameMode : "auto");
+  // Never evict an active turn. Check both lanes after load begins, including
+  // turns that were still running when the fullscreen app first appeared.
+  const idleGpuTimer = setInterval(() => {
+    if (!gameMode() || store.getState().settings?.modelIdleMinutes === 0) return;
+    for (const lane of [engine, talkEngine]) {
+      const live = lane.current?.();
+      if (live && live.backend !== "cpu")
+        void Promise.resolve(lane.unloadIfIdle(3000)).then(changed => { if (changed) sendModelState(); }).catch(() => {});
+    }
+  }, 3000);
+  idleGpuTimer.unref?.();
+  app.once("before-quit", () => { clearInterval(idleGpuTimer); game.stop(); });
   {
     const idleSweep = () => {
       const mins = idleMinutes();
@@ -450,6 +474,11 @@ async function start() {
   // Codex and Claude Code, run with the subscription you're signed in with (as Linger's Runtime picker).
   // Usage: one ledger of requests, model calls (tokens, estimated cost), app actions and trust checks.
   const usage = require("./usage.cjs").createUsage(store);
+  const usageTask = (source, fn, id = null) => {
+    const configured = store.readState(s=>s.usage?.taskLimit);
+    if (configured?.enabled) return usage.runTask({ id: id || source + ":" + Date.now(), label: source + " request", source, limit: configured.limit, backgroundAllowance: configured.backgroundAllowance }, fn);
+    return usage.run(source, fn);
+  };
   const subscriptions = require("./subscription-runtimes.cjs").createSubscriptionRuntimes();
   {
     const run = subscriptions.complete;
@@ -462,12 +491,12 @@ async function start() {
       } catch (e) { usage.model({ provider, model: req.model, ms: Date.now() - t0, ok: false, error: e.message }); throw e; }
     };
   }
-  const talkExecution = createLocalExecution({ engine: talkEngine, library, coordinator: resourcePlans, readSnapshot: readPlanSnapshot,
+  const talkExecution = createLocalExecution({ engine: talkEngine, library, gameMode, coordinator: resourcePlans, readSnapshot: readPlanSnapshot,
     shutdownSignal: resourceShutdown.signal, platform: process.platform,
     onActive: delta => { resourceLeases.talk += delta; resourceManager?.touchResource("talk"); },
   });
   const lanes = require("./model-lanes.cjs").createModelLanes({ ...store, talkEngine, library, hardware: () => library("hardware"), touchResource: (id) => resourceManager.touchResource(id), withResourceLease,
-    beginLocal: (settings, options) => talkExecution.begin(settings, options),
+    beginLocal: (settings, options) => talkExecution.begin({ ...settings, resourceFallback: settings.resourceFallback !== false && store.getState().settings?.resourceFallback !== false }, options),
   });
   app.once("before-quit", () => talkEngine.stop());
   const localConfig = async (settings) => {
@@ -484,7 +513,6 @@ async function start() {
     const config = await engine.connect();
     return config;
   };
-  const nativeResources = app.isPackaged ? process.resourcesPath : path.join(root,"vendor");
   const runPrimeTurn = require("./prime-turn.cjs").createPrimeTurn(nativeResources);
   async function getLocalRunner(_signal, forAgent = false, override = null, admissionKind = "foreground", options = {}) {
     let settings = override || store.getState().settings;
@@ -540,7 +568,7 @@ async function start() {
     if (model.provider === "subscription") return { model: model.model, runtime: model.runtime === "claude" ? "Claude Code" : "Codex",
       complete: async (messages, completionSignal = signal) => (await subscriptions.complete({ runtime: model.runtime, model: model.model, effort: model.effort, messages, signal: completionSignal })).text };
     if (Object.hasOwn(PROVIDERS, model.provider)) return { model: model.model, runtime: PROVIDERS[model.provider].label,
-      complete: async (messages, completionSignal = signal) => providers.complete({ provider: model.provider, model: model.model, messages, signal: completionSignal }) };
+      complete: async (messages, completionSignal = signal) => usageTask(admissionKind, () => providers.complete({ provider: model.provider, model: model.model, messages, signal: completionSignal }), "model:" + model.provider + ":" + (model.model || "default")) };
     return getLocalRunner(signal, true, model.provider === "server" ? model : model.provider === "starter" ? { provider: "starter" } : { provider: "library", model: model.model }, admissionKind, options);
   }
   // Models for each kind of work, as in Nod: schedules, background upkeep, subagents and self-started work can each
@@ -611,8 +639,8 @@ async function start() {
     }
   }
   const providers = createProviders({
-    beforeCall: (id) => usage.guard(id),
-    onUsage: (u) => usage.model(u),
+    beforeCall: (id, context = {}) => usage.guard(id, usage.estimate({ provider: id, inTokens: context.inTokens, outTokens: context.outTokens })),
+    onUsage: (u, admission) => usage.model(u, admission),
     hasKey: (id) => !!store.getState().providerKeys?.[id],
     getKey(id) {
       const value = store.getState().providerKeys?.[id];
@@ -638,6 +666,10 @@ async function start() {
       });
     },
   });
+  // Chat owns one usage scope at its entry point below. Provider admission
+  // remains a per-call guard inside that scope so fallback and formatting share
+  // the same task cap rather than creating fresh reservations.
+  const chatProviders = providers;
   const knowledge = createKnowledge(store);
   const routines = createRoutines(store);
   routines.tick();
@@ -666,7 +698,7 @@ async function start() {
   const roomTurns=require("./room-agents.cjs").createRoomTurns({...store,webSearch:(q)=>webSearch.search(q),runner:(s,agent,opts)=>roomRunner(s,agent,opts),notify:notifyConversation,
     resolveAttachments:(id,ids)=>roomAttachments.resolveDrafts(id,ids),
     resolveImages:(id,ids)=>roomAttachments.resolveImages(id,ids),
-    delegation,peerContribution:tailnet.contribute, validateSources:validateRoomSources,validateSourcesSync:validateRoomSources});
+    delegation,peerContribution:tailnet.contribute, validateSources:validateRoomSources,validateSourcesSync:validateRoomSources,usageTask});
   for(const goal of roomTurns.snapshot()){
     if(["queued","running"].includes(goal.status)) setImmediate(()=>{ void roomTurns.runGoal(goal.id); });
   }
@@ -706,7 +738,10 @@ async function start() {
     const timer=setInterval(pulse,30000);timer.unref();
     app.once("before-quit",()=>{clearTimeout(first);clearInterval(timer);scans.close();});
   }
-  const scheduledChat=require("./scheduled-chat.cjs").createScheduledChatSender({chat:(...args)=>chat(...args),store,usage,notifyConversation});
+  const scheduledChat=require("./scheduled-chat.cjs").createScheduledChatSender({
+    chat:(...args)=>usageTask("routines",()=>chat(...args),"routine:"+(args[1]?.scheduleRunId||Date.now())),
+    store,usage,notifyConversation,
+  });
   const schedules=require("./chat-schedules.cjs").createChatSchedules({...store,
     send:scheduledChat,
     estimateCost:()=>{const ev=(store.getState().usage?.events||[]).filter((e)=>e.type==="model"&&e.source==="chat").slice(-20);return ev.length?ev.reduce((t,e)=>t+(e.cost||0),0)/ev.length:0;}});
@@ -782,7 +817,7 @@ async function start() {
     ...store,
     engine,
     connectLibrary,
-    providers,
+    providers: chatProviders,
     async confirmTransfer(id,label) {
       const response = await dialog.showMessageBox(mainWindow, {
         type: "question",
@@ -802,6 +837,8 @@ async function start() {
   let market = createMarket({ getToken });
   let verified;
   async function setup(action, input) {
+    if (action === "openLicense")
+      return shell.openExternal("https://huggingface.co/adriandj3/Liquid-Fusion-VL-2B/blob/7c95c7bbfb2cf7d97ca23f36ffb266e2ee491dbc/LICENSE").then(() => true);
     if (action === "inspect") {
       const cpus = os.cpus(),
         disk = fs.statfsSync(directory);
@@ -857,6 +894,7 @@ async function start() {
               ? { chat_template_kwargs: { enable_thinking: false } }
               : {}),
             max_tokens: 64,
+            temperature: 0,
             stream: false,
           }),
         },
@@ -865,6 +903,8 @@ async function start() {
       );
       const reply = data.choices?.[0]?.message?.content?.trim();
       if (!reply) throw new Error("The model returned no text.");
+      if (!/^ready[.!]?$/i.test(reply))
+        throw new Error("The model replied but did not pass the instruction check. Retry the test or choose another model.");
       verified = {
         provider: input.provider,
         ...(input.provider === "library" ? { libraryId: input.id } : {}),
@@ -1163,24 +1203,13 @@ async function start() {
   // Proactive updates: triage new mail and calendar changes from connected apps with the local model.
   const proactive=require("./proactive.cjs").createProactive({...store,
     runner:require("./profile-local.cjs").createEmbeddedBackgroundRunner({store,localRunner:getLocalRunner}),
-    readApps:async()=>{
-      const providers=(await managed.snapshot()).providers.filter(x=>["gmail","outlook","googlecalendar","slack"].includes(x.id)&&x.connected&&x.canRead!==false);
-      const records=[];
-      for(const p of providers){try{records.push(p.id==="slack"?{provenance:{provider:"slack"},data:{appEvents:(await managed.events("slack")).events}}:await managed.read(p.id,true));}catch{}}
-      return records;
-    },
-    deliver:(item)=>{
-      const chatId=store.updateState(state=>{
-        const prefs=state.companion??={stage:"apps",revision:0};
-        let chat=state.conversations.find(c=>c.id===prefs.conversationId);
-        if(!chat){chat={id:require("node:crypto").randomUUID(),title:"Agent updates",messages:[],updated:new Date().toISOString(),agentInbox:true};state.conversations.push(chat);prefs.conversationId=chat.id;}
-        chat.updated=new Date().toISOString();
-        chat.messages.push({role:"assistant",content:item.message,kind:"proactive",proactive:{kind:item.kind,source:item.source,itemId:item.id,reason:item.reason||null},created:chat.updated});
-        if(chat.messages.length>120)chat.messages=chat.messages.slice(-120);
-        return chat.id;
-      });
-      if(Notification.isSupported()&&!(mainWindow&&!mainWindow.isDestroyed()&&mainWindow.isFocused())){
-        const note=new Notification({title:item.source+" · "+item.kind,body:String(item.message).slice(0,240),icon:path.join(ui,"brand.png")});
+    canRead:managed.canRead,
+    readApps:(sources,current)=>require("./proactive.cjs").readConnected(managed,sources,current),
+    append:require("./proactive.cjs").appendUpdate,
+    deliver:(item,chatId)=>{
+      const notify=store.readState(s=>require("./desktop-presence.cjs").preferences(s).notify);
+      if(notify&&Notification.isSupported()&&!(mainWindow&&!mainWindow.isDestroyed()&&mainWindow.isFocused())){
+        const note=new Notification({title:"Agoragentic Desktop",body:item.kind==="briefing"?"Your daily brief is ready.":"You have an update to review.",icon:path.join(ui,"brand.png")});
         note.on("click",()=>{show();if(mainWindow&&!mainWindow.isDestroyed())mainWindow.webContents.send("desk:open-chat",chatId);});
         note.show();
       }
@@ -1387,7 +1416,7 @@ async function start() {
         ...repo.recent.slice(0,5).map(item=>"- "+item.title+" · "+item.source),
       ]).join("\n");
     },
-    mcpTools:(ids,who)=>mcpConnectors.toolsFor(ids).map(t=>({wire:t.wire,label:t.serverName+" · "+t.tool,description:t.description,parameters:t.parameters,
+    mcpTools:(ids,who)=>mcpConnectors.toolsFor(ids).map(t=>({wire:t.wire,serverId:t.serverId,operationKey:JSON.stringify([t.serverId,t.tool]),label:t.serverName+" · "+t.tool,description:t.description,parameters:t.parameters,
       execute:(args,signal)=>mcpConnectors.call({serverId:t.serverId,tool:t.tool,args,...who,signal})})),
   });
   const agentsTimer=setInterval(()=>void personalAgents.tick().catch(()=>{}),5*60*1000);
@@ -1422,6 +1451,7 @@ async function start() {
   const {runTeam}=require("./agent-team.cjs");
   const primeGoals=require("./prime-goals.cjs").createPrimeGoals({
     ...store,sidecarPath:path.join(nativeResources,"prime",platform.exe("agoragentic-prime-sidecar")),
+    usageTask,
     runTeam:async options=>{
       const model=options.runner||await runnerForKind("subagents",options.signal);
       const evidence=(options.evidence||workflows.evidence(options.receiptKey)).slice();
@@ -1870,6 +1900,12 @@ async function start() {
       store.updateState((s) => { s.settings.powerSaving = v; });
       return power.state();
     }
+    if (action === "gameMode") {
+      if (!["auto", "on", "off"].includes(input?.mode)) throw Error("Choose Auto, On or Off for Game Mode.");
+      store.updateState(s => { s.settings.gameMode = input.mode; });
+      game.setMode(input.mode);
+      return power.state();
+    }
     if (action === "modelState") return power.state();
     if (action === "resourceState") return resourceManager?.snapshot() || { level: "unknown", reason: "resource monitor is starting", checking: true, work: { foreground: 0, background: 0 } };
     if (action === "resourceFallback") {
@@ -1965,8 +2001,21 @@ async function start() {
   }
   const workOverview=require("./work-overview.cjs").createWorkOverview({readState:store.readState,scanRuntime:scans.runtime});
   const workInbox=require("./work-inbox.cjs").createWorkInbox(store);
+  const chatReports=require("./chat-report.cjs").createChatReports({
+    ...store,
+    chooseLocation: options => dialog.showSaveDialog(mainWindow, options),
+    showItemInFolder: filePath => shell.showItemInFolder(filePath),
+  });
+  const chatWork = require("./chat-work.cjs").createChatWork({
+    ...store,
+    send: (action,input) => action==="send" ? usageTask("chat", () => chatWithSchedules(action,input), "chat:"+randomUUID()) : chatWithSchedules(action,input),
+    notify: notifyConversation, overview: workOverview,
+  });
   for (const [group, handler] of Object.entries({
-    chat: chatWithSchedules,
+    chat: async (action, input = {}) => {
+      if (["saveReport", "listReports", "revealReport"].includes(action)) return chatReports.rpc(action, input);
+      return chatWork(action, input);
+    },
     githubRepo:githubRepo.rpc,
     workSources:workSources.rpc,
     followUps:async(action,p)=>{
@@ -2046,6 +2095,11 @@ async function start() {
     roomSkills:(action,p)=>{
       const state=store.getState();
       if(!state.conversations.some(c=>c.id===p.conversationId && c.roomId))throw Error("Open the room conversation first.");
+      if (action==="n8nDraft" || action==="saveN8nDraft") {
+        const { draftForRoom, saveDraft } = require("./n8n-draft.cjs");
+        if (action==="n8nDraft") return draftForRoom(state,p);
+        return saveDraft(store.readState,p,options=>dialog.showSaveDialog(mainWindow,options));
+      }
       if(action==="sources")return skillSources.listSources();
       if(action==="evidence")return require("./skill-run-evidence.cjs").skillRunEvidence(state,p.conversationId,p.runId);
       if(["learning","learn","learningToggle","restoreMethod"].includes(action))return skillLearning.rpc(action,p);
@@ -2209,6 +2263,7 @@ async function start() {
   // macOS keeps a global application menu (Cmd+Q, Cmd+W, copy and paste, Window); Windows has none.
   if (platform.isMac()) Menu.setApplicationMenu(Menu.buildFromTemplate(platform.macMenuTemplate(app.getName(), { show })));
   else mainWindow.removeMenu();
+  for (const event of ["hide", "show", "minimize", "restore"]) mainWindow.on(event, sendModelState);
   mainWindow.on("hide", voice.cancel);
   mainWindow.on("hide", () => voiceLive?.end("window hidden"));
   mainWindow.webContents.on("render-process-gone", voice.cancel);
@@ -2370,4 +2425,3 @@ async function start() {
   wakeLearning();
   void checkGoalRoutines().catch(()=>{});
 }
-

@@ -32,6 +32,7 @@ for tool in node npm cargo rustup curl shasum tar ditto codesign xcrun file; do
 done
 [ -d node_modules/electron-builder ] || { echo "Run npm ci first." >&2; exit 1; }
 node scripts/generate-capability-inventory.cjs --check
+node scripts/generate-avatar-loops-manifest.cjs --check
 
 # The app icon for macOS 26 and later (Tahoe, Golden Gate) is the Icon Composer project build/agoragentic.icon, which
 # electron-builder compiles with Xcode 26's actool into Assets.car. Without it macOS shows the icon shrunk on a light
@@ -150,6 +151,7 @@ for ARCH in "${ARCHES[@]}"; do
   CARGO_TARGET_DIR="$CACHE/prime-goal-target" cargo build --locked --release --target "$TRIPLE" --manifest-path prime-sidecar/Cargo.toml
   CARGO_TARGET_DIR="$ROOT/prime-agent-loop/target" cargo build --locked --release --target "$TRIPLE" --manifest-path prime-agent-loop/Cargo.toml
   mkdir -p "$STAGE/vendor/prime" "$STAGE/vendor/prime-agent"
+  bash scripts/build-mac-game-load.sh "$ARCH" "$STAGE/vendor/prime"
   cp "$CACHE/prime-goal-target/$TRIPLE/release/agoragentic-prime-sidecar" prime-sidecar/LICENSE "$STAGE/vendor/prime/"
   [ -f vendor/prime/README.md ] && cp vendor/prime/README.md "$STAGE/vendor/prime/"
   cp "$ROOT/prime-agent-loop/target/$TRIPLE/release/agoragentic-pa-runner" "$STAGE/vendor/prime-agent/"
@@ -222,17 +224,24 @@ for ARCH in "${ARCHES[@]}"; do
   echo "Runs on macOS $MIN_OS and later; this Mac has macOS $(sw_vers -productVersion)."
   node scripts/verify-package.cjs "$APP/Contents" "$STAGE" --signed | tee "$BUILD/archive-verification.json"
   if [ "${SKIP_SMOKE:-0}" != 1 ]; then
+    if [ "$ARCH" = arm64 ] && [ "$(uname -m)" = arm64 ]; then
+      node scripts/check-mac-gpu.cjs "$APP/Contents/Resources/prime/agoragentic-game-load"
+    fi
     AG_RELIABILITY_SMOKE_DIR="$BUILD/reliability" node scripts/smoke-reliability.cjs "$APP/Contents/MacOS/$PRODUCT" || { echo "The verified app failed chat, cancellation, storage or backup checks." >&2; exit 1; }
     AG_RECOVERY_SMOKE_DIR="$BUILD/recovery" node scripts/smoke-workspace-recovery.cjs "$APP/Contents/MacOS/$PRODUCT" || { echo "The verified app failed isolated history recovery checks." >&2; exit 1; }
     AG_HISTORY_SMOKE_DIR="$BUILD/history" node scripts/smoke-chat-history.cjs "$APP/Contents/MacOS/$PRODUCT" || { echo "The verified app failed earlier-history navigation checks." >&2; exit 1; }
     node scripts/smoke-personal-agent.cjs "$APP/Contents/MacOS/$PRODUCT" || { echo "The verified app failed its startup test." >&2; exit 1; }
     node scripts/smoke-usage-reporting.cjs "$APP/Contents/MacOS/$PRODUCT" || { echo "The verified app failed its usage consent and restart test." >&2; exit 1; }
     node scripts/smoke-local-setup.cjs "$APP/Contents/MacOS/$PRODUCT" || { echo "The verified app failed local model inference and restart checks." >&2; exit 1; }
+    if [ -n "${AG_LIQUID_MODEL_DIR:-}" ]; then
+      AG_LIQUID_SMOKE_DIR="$BUILD/liquid" node scripts/smoke-liquid-setup.cjs "$APP/Contents/MacOS/$PRODUCT" || { echo "The verified app failed Liquid inference, restart or Qwen fallback checks." >&2; exit 1; }
+    fi
     node scripts/smoke-model-discovery.cjs "$APP/Contents/MacOS/$PRODUCT" || { echo "The verified app failed responsive model discovery checks." >&2; exit 1; }
     node scripts/smoke-wallet-installed.cjs "$APP/Contents/MacOS/$PRODUCT" || { echo "The verified app failed wallet onboarding and restart checks." >&2; exit 1; }
     AG_RISK_FORK_SMOKE_DIR="$BUILD/risk-fork" node scripts/smoke-risk-fork-packaged.cjs "$APP/Contents/MacOS/$PRODUCT" || { echo "The verified app failed local Risk Fork enforcement acceptance." >&2; exit 1; }
     AG_GOOGLE_SMOKE_DIR="$BUILD/google-workspace" node scripts/smoke-google-workspace.cjs "$APP/Contents/MacOS/$PRODUCT" || { echo "The verified app failed support IPC or synthetic Google viewer checks." >&2; exit 1; }
     AG_PARITY_SMOKE_DIR="$BUILD/parity" node scripts/smoke-parity.cjs "$APP/Contents/MacOS/$PRODUCT" || { echo "The verified app failed capability, remote workspace or backup provenance checks." >&2; exit 1; }
+    AG_ARTWORK_SMOKE_DIR="$BUILD/artwork" node scripts/smoke-agent-artwork.cjs "$APP/Contents/MacOS/$PRODUCT" || { echo "The verified app failed portrait playback checks." >&2; exit 1; }
   fi
 
   # 6. dmg and .app.tar.gz from the verified app. With your Developer ID electron-builder signs with the hardened

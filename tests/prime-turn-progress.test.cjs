@@ -367,3 +367,20 @@ test("a later room member failure exposes prior completed receipts immediately",
   assert.equal(Object.keys(restarted.getState().primeToolJournal).length,0);
   assert.equal(writes,1);
 });
+
+test("the host permits one verified repeated read only for the discovered read target",async()=>{
+  const {createToolDiscovery}=require("../src/tool-discovery.cjs");
+  const {tools:extra}=createToolDiscovery(["read","write","other"].map(wire=>({
+    wire,label:wire,trustedReadOnly:wire==="read",execute:async()=>({value:"same"})
+  })),2);
+  for (const target of ["read","write"]) {
+    const packets=[],claims=[];
+    const events=["a","b","c"].map(id=>({...call(id,"tools_call"),arguments:{tool:target,arguments:{}}}));
+    const turn=createPrimeTurn(".",{spawn:runner([...events,{kind:"assistant",text:"done"}],packets)});
+    const reply=turn({...base,assistantTools:{catalog:()=>[]},agentTools:{builtin:[],extra},reserveTool:e=>claims.push(e.readOnly)});
+    if(target==="read")await reply;
+    else await assert.rejects(reply,/repeated unverified/);
+    assert.deepEqual(claims,[target==="read",target==="read",target==="read"]);
+    assert.equal(packets.filter(p=>p.result?.recovery==="validated_read_checkpoint").length,target==="read"?1:0);
+  }
+});

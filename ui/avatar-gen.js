@@ -4,6 +4,7 @@
 import { PORTRAIT_NAMES } from "./agent-portraits-100.js";
 import { attachMotion, drawStill, setWorking, cheer } from "./avatar-motion.js";
 import { PORTRAIT_EYES } from "./agent-portraits-eyes.js";
+import { attachAvatarLoop, hasAvatarLoop } from "./avatar-video.js";
 
 export const PORTRAIT_COUNT = PORTRAIT_NAMES.length;
 const CELL = 192, COLUMNS = 10;
@@ -41,7 +42,15 @@ export function avatarElement(seed, label = "Agent", { working = false, talking 
   canvas.setAttribute("aria-label", label);
   canvas.title = avatarSpecies(seed);
   const i = portraitIndex(seed);
+  const loop = hasAvatarLoop(i + 1) ? attachAvatarLoop(canvas, i + 1, working || talking ? "working" : "idle") : null;
+  if (loop) { canvas.dataset.avatarLoop = String(i + 1); canvas.dataset.avatarLoopState = working || talking ? "working" : "idle"; canvas._avatarLoop = loop; }
   void loadSheet().then((img) => {
+    // Video-backed avatars use the painting only as a static fallback. Do not
+    // attach the procedural motion loop as it would compete with video frames.
+    if (loop) {
+      const fallback = () => canvas.getContext("2d")?.drawImage(img, (i % COLUMNS) * CELL, Math.floor(i / COLUMNS) * CELL, CELL, CELL, 0, 0, CELL, CELL);
+      fallback(); loop.setFallback(fallback); return;
+    }
     // Still by default; hover and work make it move (avatar-motion.js).
     const m = attachMotion(canvas, { img, sx: (i % COLUMNS) * CELL, sy: Math.floor(i / COLUMNS) * CELL, size: CELL, eyes: PORTRAIT_EYES[i] || [] });
     drawStill(m);
@@ -55,5 +64,8 @@ export function avatarElement(seed, label = "Agent", { working = false, talking 
 export function cheerAvatars(host) { for (const c of host?.querySelectorAll?.("canvas.generated-avatar") || []) cheer(c); }
 // Start or stop the working loop on every portrait inside an element.
 export function setAvatarWorking(host, on) {
-  for (const c of host?.querySelectorAll?.("canvas.generated-avatar") || []) { c.dataset.working = String(!!on); setWorking(c, on); }
+  for (const c of host?.querySelectorAll?.("canvas.generated-avatar") || []) {
+    c.dataset.working = String(!!on); c.dataset.avatarLoopState = on ? "working" : "idle";
+    if (c._avatarLoop) c._avatarLoop.setVariant(on ? "working" : "idle"); else setWorking(c, on);
+  }
 }

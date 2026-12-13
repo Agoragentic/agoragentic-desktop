@@ -3,7 +3,7 @@ const {randomUUID}=require("node:crypto");
 const path=require("node:path");
 const {openAccounting}=require("./goal-accounting.cjs");
 
-function createPrimeGoals({getState,updateState,runTeam,evaluate,verifyReceipt,now=Date.now,sidecarPath}) {
+function createPrimeGoals({getState,updateState,runTeam,evaluate,verifyReceipt,now=Date.now,sidecarPath,usageTask=null}) {
   const binary=sidecarPath||path.join(__dirname,"..","vendor","prime","agoragentic-prime-sidecar"+(process.platform==="win32"?".exe":""));
   const active=new Map();
   const snapshot=()=>getState().primeGoals||[];
@@ -36,7 +36,18 @@ function createPrimeGoals({getState,updateState,runTeam,evaluate,verifyReceipt,n
       const rows=s.primeGoals||[];
       s.primeGoals=[...rows.filter(g=>g.status==="running"||pinned.has(g.id)),...rows.filter(g=>g.status!=="running"&&!pinned.has(g.id)).slice(-60),row];
     });
-    const completion=execute();
+    const completion=usageTask
+      ? startBudgeted()
+      : execute();
+    async function startBudgeted(){
+      try {
+        return await usageTask(options.scheduleRunId ? "routines" : "primeGoals", execute, "goal:"+id);
+      } catch(error) {
+        // A malformed cap can reject before execute() enters its own finally.
+        if(active.delete(id))patch(id,{status:"failed",reason:String(error.message).slice(0,400)});
+        throw error;
+      }
+    }
     async function execute(){
       let accounting;
       try{
