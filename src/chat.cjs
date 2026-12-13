@@ -529,7 +529,7 @@ function createChat({
         });
         releaseResourceLease = localSession.release;
       } else if (acquireResourceLease && (local || state.settings.provider === "library" || state.settings.provider === "server")) {
-        releaseResourceLease = await acquireResourceLease("work", input.scheduled ? "background" : "foreground", controller.signal, local ? "ram" : "all");
+        releaseResourceLease = await acquireResourceLease("work", input.scheduled ? "background" : "foreground", controller.signal, local ? "ram" : state.settings.provider === "server" ? "server" : "all");
       }
       const usePi = !hosted && !conversation.roomId && state.agentRuntime === "pi" && piTurn;
       const usePrime = !hosted && (state.agentRuntime || "prime") === "prime" && primeTurn;

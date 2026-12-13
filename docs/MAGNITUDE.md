@@ -6,7 +6,7 @@ Magnitude is optional. Desktop still includes its offline starter and its own mo
 
 1. Install and start Magnitude using its [official instructions](https://github.com/magnitudedev/magnitude/blob/e6d5505bc25ec35022c6b6826428d86e0fde8ff5/docs/installation/cli-only.mdx). Desktop does not install it or create a background service.
 2. Choose a local model in Magnitude. Its CLI supports `magnitude models recommend`, `magnitude models list --json`, and `magnitude models pull <id>`. Downloads, hardware fit and resource usage are managed by Magnitude.
-3. In Desktop, open **Settings → Runtimes → Find local model servers**. Discovery only lists models; it does not ask them to generate a reply.
+3. In Desktop, open **Settings → Computers → Find local model servers**. Discovery only lists models; it does not ask them to generate a reply.
 4. Select the exact advertised model and choose **Test selected model**. This requests a short reply and may load the model for the first time. Once it succeeds, choose **Use**.
 5. Use **Change model** in chat to return to a saved Magnitude choice. Agents and the background-work model settings use the same picker. Saved choices survive restart; availability is checked again when work starts.
 

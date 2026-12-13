@@ -29,20 +29,26 @@ function createServerExecution({ acquireResourceLease, normalizeEndpoint, gameMo
     const signal = options.signal && shutdownSignal ? AbortSignal.any([options.signal, shutdownSignal]) : options.signal || shutdownSignal;
     const deferIfWaiting = options.deferIfWaiting === true;
     const config = { endpoint, model };
+    function reportWait(reason) {
+      try {
+        const result = options.onWait?.({ kind, reason, gameMode: Boolean(gameMode()) });
+        Promise.resolve(result).catch(() => {});
+      } catch { /* A status observer must not replace the original admission outcome. */ }
+    }
     for (;;) {
       if (signal?.aborted) throw cancelled();
       const backgroundLimit = Boolean(gameMode()) ? 1 : 2;
       const activeBlock = kind === "background" && (foreground > 0 || background >= backgroundLimit);
       if (activeBlock) {
         const reason = foreground > 0 ? "foreground work has priority over background server work." : "another background server request is active.";
-        try { options.onWait?.({ kind, reason, gameMode: Boolean(gameMode()) }); } catch { /* advisory only */ }
+        reportWait(reason);
         if (deferIfWaiting) throw new ResourceWaitError(reason);
         await wait(signal);
         continue;
       }
       let release, counted = false;
       try {
-        release = await acquireResourceLease("work", kind, signal, "all", { deferIfWaiting });
+        release = await acquireResourceLease("work", kind, signal, "server", { deferIfWaiting });
         if (signal?.aborted) throw cancelled();
         const refreshedBackgroundLimit = Boolean(gameMode()) ? 1 : 2;
         if (kind === "background" && (foreground > 0 || background >= refreshedBackgroundLimit)) {
@@ -62,6 +68,7 @@ function createServerExecution({ acquireResourceLease, normalizeEndpoint, gameMo
       } catch (error) {
         if (counted) { if (kind === "background") background--; else foreground--; counted = false; }
         release?.();
+        if (error?.code === "RESOURCE_WAIT") reportWait(error.message);
         throw error;
       }
     }

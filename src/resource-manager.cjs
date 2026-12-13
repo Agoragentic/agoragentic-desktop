@@ -78,9 +78,11 @@ function createResourceManager({ readSnapshot, now = () => Date.now(), policy: o
   const work = new Map();
   const resources = new Map();
   const targetStates = new Map();
+  let observedGpuMemory = false;
 
   function publish(next) {
     state = next;
+    if (memoryRatios(state.sample).some(x => x.kind === "gpu")) observedGpuMemory = true;
     // Preserve pressure history even when no caller is currently asking for a
     // particular target. A first background request must not skip recovery.
     targetLevel("ram");
@@ -164,6 +166,11 @@ function createResourceManager({ readSnapshot, now = () => Date.now(), policy: o
   }
 
   function targetLevel(targetKind = "all") {
+    if (targetKind === "server") {
+      // External servers can run on CPU-only and unified-memory systems.
+      // Once GPU memory is reported, missing or stale readings must wait.
+      return targetLevel(observedGpuMemory ? "all" : "ram");
+    }
     if (targetKind === "all") {
       if (!freshState()) return "unknown";
       // An unknown backend is conservative: RAM evidence alone cannot prove

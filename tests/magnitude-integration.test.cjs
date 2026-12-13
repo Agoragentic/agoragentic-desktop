@@ -129,10 +129,12 @@ test("Magnitude uses real pressure admission for scheduled work, preserves foreg
   store.updateState(state => state.chatSchedules = [{ id: scheduleId, conversationId: conversation.id, lastRun: { runId, result: "running", slot: "slot-1" } }]);
   const scheduled = chat("send", { id: conversation.id, text: "Run while resources recover.", scheduled: scheduleId, scheduleRunId: runId });
   await assert.rejects(scheduled, ResourceWaitError);
+  const waiting = store.getState().chatSchedules[0].lastRun;
+  assert.equal(waiting.result, "waiting-memory");
+  assert.equal(waiting.resourceWait.phase, "before-inference");
   assert.equal(requests, 0, "scheduled Magnitude work waits under pressure");
   assert.equal(manager.snapshot().work.background, 0, "waiting work does not create a lease");
   availableRamMiB = 8000; clock++; await manager.refresh();
-  store.updateState(state => { state.chatSchedules[0].lastRun.result = "running"; });
   const recovered = await chat("send", { id: conversation.id, text: "Run while resources recover.", scheduled: scheduleId, scheduleRunId: runId });
   assert.equal(recovered.messages.at(-1).content, "Magnitude fixture reply");
   assert.equal(manager.snapshot().work.background, 0);
@@ -199,4 +201,40 @@ test("server execution gates Game Mode and serializes background work without do
   shutdown.abort();
   await assert.rejects(pending, error => error.name === "AbortError");
   blocker.release();
+});
+
+test("a failing server wait observer cannot replace the scheduler's original wait error", async () => {
+  const waiting = new ResourceWaitError("fixture memory pressure");
+  const execution = createServerExecution({ normalizeEndpoint, acquireResourceLease: async () => { throw waiting; } });
+  const settings = { provider: "server", endpoint: "http://127.0.0.1:10100/inference/v1", model: "m" };
+  for (const onWait of [() => { throw Error("observer"); }, async () => { throw Error("async observer"); }]) {
+    await assert.rejects(execution.begin(settings, { kind: "background", deferIfWaiting: true, onWait }), e => e === waiting);
+    assert.equal(execution.snapshot().background, 0);
+  }
+});
+
+test("external servers use fresh RAM on CPU-only hosts and retain observed GPU pressure", async t => {
+  let clock = 10000;
+  let sample = { capturedAt: clock, ramMiB: 16000, availableRamMiB: 12000 };
+  const manager = createResourceManager({
+    readSnapshot: async () => sample, now: () => clock,
+    policy: { maxSampleAgeMs: 1000, recoveryDwellMs: 0 },
+  });
+  t.after(() => manager.stop());
+  const admitted = () => manager.admission("background", "server").allowed;
+  assert.equal(admitted(), false);
+  await manager.refresh();
+  assert.equal(admitted(), true);
+  assert.equal(manager.admission("background", "all").allowed, false, "unknown backend policy stays conservative");
+  clock += 1001;
+  assert.equal(admitted(), false, "stale RAM");
+  sample = { ...sample, capturedAt: ++clock, gpuDevice: { memoryMiB: 12000, freeMiB: 300 } };
+  await manager.refresh();
+  assert.equal(admitted(), false, "low GPU headroom");
+  sample = { ...sample, capturedAt: ++clock, gpuDevice: null };
+  await manager.refresh();
+  assert.equal(admitted(), false, "missing GPU after a valid measurement");
+  sample = { ...sample, capturedAt: ++clock, gpuDevice: { memoryMiB: 12000, freeMiB: 9000 } };
+  await manager.refresh();
+  assert.equal(admitted(), true);
 });
