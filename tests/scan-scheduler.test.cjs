@@ -200,3 +200,155 @@ test("actual store list uses projected reads and preserves live heartbeat freshn
   assert.ok(snapshot.runtime.lastTickAt, "heartbeat freshness remains visible after projected reads");
   assert.equal(fullReads, 0);
 });
+
+test("manual scan request IDs replay safely and stale revisions are rejected", async () => {
+  const h = harness(), s = h.make(), job = await s.rpc("create", input);
+  const first = await s.rpc("runNow", { id: job.id, requestId: "scan-manual-1", expectedRevision: job.revision });
+  assert.equal(first.status, "baseline");
+  const replay = await s.rpc("runNow", { id: job.id, requestId: "scan-manual-1", expectedRevision: job.revision });
+  assert.equal(replay.replayed, true); assert.equal(h.calls.length, 1);
+  await assert.rejects(s.rpc("runNow", { id: job.id, requestId: "scan-manual-2", expectedRevision: job.revision }), /changed/);
+});
+
+test("stop this run cancels without pausing the scan", async () => {
+  let finish; const h = harness({ search: () => new Promise(resolve => { finish = resolve; }) }), s = h.make();
+  const job = await s.rpc("create", input);
+  const pending = s.rpc("runNow", { id: job.id, requestId: "scan-stop-1", expectedRevision: job.revision });
+  await s.rpc("stopRun", { id: job.id }); finish({ results: [] });
+  const result = await pending;
+  assert.equal(result.status, "cancelled"); assert.equal(result.stopRequested, true); assert.equal(h.state.agentScans[0].enabled, true);
+});
+
+test("finite watch ends after its first verified change, but partial results do not end it", async () => {
+  let text = "original";
+  const h = harness({ open: async (q) => ({ url: q.url, text }) });
+  const s = h.make();
+  const job = await s.rpc("create", { ...input, sources: [{ kind: "url", url: "https://example.com" }], endAfterChange: true });
+  assert.equal(job.endAfterChange, true);
+  assert.equal((await s.rpc("runNow", { id: job.id })).status, "baseline");
+  text = "changed";
+  const changed = await s.rpc("runNow", { id: job.id });
+  assert.equal(changed.status, "changed");
+  assert.equal(changed.endReason, "first-verified-change");
+  assert.equal(h.state.agentScans[0].enabled, false);
+  assert.equal(h.state.agentScans[0].next, null);
+  assert.equal((await s.rpc("list")).scans[0].ended, true);
+  await assert.rejects(s.rpc("setEnabled", { id: job.id, enabled: true }), /Create a new watch/);
+  await assert.rejects(s.rpc("setLimits", { id: job.id, expectedRevision: changed.revision, endAfterChange: false, expiresAt: null }), /Create a new watch/);
+});
+
+test("expired watch records an honest terminal receipt without invoking a source", async () => {
+  const h = harness(), s = h.make();
+  const job = await s.rpc("create", { ...input, expiresAt: new Date(Date.parse("2026-12-02T12:01:00Z")).toISOString() });
+  h.advance(61_000);
+  const result = await s.tick();
+  assert.equal(result.length, 0);
+  const view = (await s.rpc("list")).scans[0];
+  assert.equal(view.ended, true);
+  assert.equal(view.endReason, "time-limit");
+  assert.equal(view.lastRun.status, "expired");
+  assert.match(view.lastRun.error, /No check was run/);
+  assert.equal(h.calls.length, 0);
+  assert.equal((await s.rpc("runNow", { id: job.id })).status, "expired");
+  await assert.rejects(s.rpc("setEnabled", { id: job.id, enabled: true }), /Create a new watch/);
+  await assert.rejects(s.rpc("setLimits", { id: job.id, endAfterChange: false, expiresAt: null }), /Create a new watch/);
+});
+
+test("expiry during an active check is terminal and never reports success", async () => {
+  let finish; const h = harness({ search: () => new Promise(resolve => { finish = resolve; }) }), s = h.make();
+  const job = await s.rpc("create", { ...input, expiresAt: new Date(Date.parse("2026-12-02T12:02:00Z")).toISOString() });
+  const pending = s.rpc("runNow", { id: job.id, expectedRevision: job.revision });
+  await new Promise(resolve => setImmediate(resolve)); h.advance(121_000); finish({ url: "https://example.com", text: "late" });
+  const result = await pending; assert.equal(result.status, "expired"); assert.equal(result.endReason, "time-limit");
+  assert.equal(h.state.agentScans[0].enabled, false); assert.equal(h.state.agentScans[0].lastSuccessAt, undefined);
+  assert.equal((await s.rpc("runNow", { id: job.id })).status, "expired");
+});
+
+test("saving limits preserves the existing next run and rejects stale saves", async () => {
+  const h = harness(), s = h.make(); const job = await s.rpc("create", input); const before = (await s.rpc("list")).scans[0];
+  const saved = await s.rpc("setLimits", { id: job.id, expectedRevision: before.revision, endAfterChange: true, expiresAt: new Date(Date.parse("2026-12-04T12:00:00Z")).toISOString() });
+  assert.equal(saved.nextAt, before.nextAt);
+  await assert.rejects(s.rpc("setLimits", { id: job.id, expectedRevision: before.revision, endAfterChange: false, expiresAt: null }), /changed/);
+});
+
+test("finite-watch limits persist and can be cleared explicitly", async () => {
+  const h = harness(), s = h.make();
+  const job = await s.rpc("create", { ...input, endAfterChange: true, expiresAt: new Date(Date.parse("2026-12-03T12:00:00Z")).toISOString() });
+  const saved = (await s.rpc("list")).scans[0];
+  assert.equal(saved.endAfterChange, true);
+  assert.ok(saved.expiresAt);
+  const cleared = await s.rpc("setLimits", { id: job.id, endAfterChange: false, expiresAt: null });
+  assert.equal(cleared.endAfterChange, false);
+  assert.equal(cleared.expiresAt, null);
+  assert.equal(cleared.ended, false);
+});
+
+test("stale stop requests cannot cancel a newer scan run", async () => {
+  let finish; const h = harness({ search: () => new Promise(resolve => { finish = resolve; }) }), s = h.make();
+  const job = await s.rpc("create", input);
+  const pending = s.rpc("runNow", { id: job.id, requestId: "scan-stale-stop", expectedRevision: job.revision });
+  await new Promise((resolve) => setImmediate(resolve));
+  const runId = h.state.agentScans[0].activeRun.runId;
+  await s.rpc("stopRun", { id: job.id, runId: "old-run" }); finish({ results: [] });
+  const result = await pending;
+  assert.equal(result.status, "baseline"); assert.equal(h.state.agentScans[0].lastRun.runId, runId); assert.equal(h.state.agentScans[0].enabled, true);
+});
+
+test("a repeated in-flight check stays single and the visible stop targets the active run",async()=>{
+  const {activeRun,receiptLines}=await import("../ui/run-details.js");
+  let finish, pending=false, readCount=0;
+  const h=harness({search:async()=>{readCount++;if(!pending)return {results:[]};return new Promise(done=>{finish=done;});}});
+  const s=h.make(), job=await s.rpc("create",input);
+  await s.rpc("runNow",{id:job.id,requestId:"original"});
+  const first=(await s.rpc("list")).scans[0];
+  h.advance(30000);pending=true;
+  const started=s.rpc("runNow",{id:job.id,requestId:"again",expectedRevision:first.revision});
+  const dup=await s.rpc("runNow",{id:job.id,requestId:"again",expectedRevision:first.revision});
+  assert.equal(dup.replayed,true);
+  assert.equal(readCount,2);
+  const current=(await s.rpc("list")).scans[0];
+  assert.notEqual(activeRun(current,true),first.lastRun.runId);
+  assert.equal(activeRun(current,true),dup.runId);
+  await s.rpc("stopRun",{id:job.id,runId:activeRun(current,true)});
+  finish({results:[]});await started;
+  const ended=(await s.rpc("list")).scans[0];
+  assert.equal(ended.nextAt,first.nextAt);
+  assert.equal(ended.lastRun.status,"cancelled");
+  assert.match(receiptLines(ended,true).join(" "),/cancelled/);
+});
+
+test("wake coalesces missed checks and explains one partial result without losing sources",async()=>{
+  const {receiptLines}=await import("../ui/run-details.js");
+  const h=harness({open:async({url})=>{if(url.includes("/miss")) throw Error("fixture timeout");return {url,title:"ok",text:"ok"};}});
+  const s=h.make();await s.rpc("create",{...input,sources:["a","b","miss"].map(x=>({kind:"url",url:"https://example.com/"+x}))});
+  h.advance(3600000);await s.tick();
+  const job=(await s.rpc("list")).scans[0];
+  assert.equal(job.history.length,1);
+  assert.equal(job.lastRun.status,"partial");
+  assert.equal(job.lastSuccessAt||null,null);
+  const lines=receiptLines(job,true).join(" ");
+  for(const match of [/2 of 3 sources checked/,/Missed checks/,/failed .*example.com\/miss/])assert.match(lines,match);
+});
+
+test("a partial scan cannot consume a first-change signal or advertise checks after expiry",async()=>{
+  let changed=false,missing=false;
+  const h=harness({open:async({url})=>{
+    if(missing && url.endsWith("/b"))throw Error("No response");
+    return {url,text:changed && url.endsWith("/a")?"New text":"First text"};
+  }});
+  const s=h.make();
+  const limits={expiresAt:"2026-12-02T12:12:00.000Z",endAfterChange:true};
+  const job=await s.rpc("create",{...input,...limits,sources:["a","b"].map(k=>({kind:"url",url:"https://example.org/"+k}))});
+  assert.equal(job.nextAt,null);
+  const run=()=>s.rpc("runNow",{id:job.id});
+  assert.equal((await run()).status,"baseline");
+  changed=true;missing=true;
+  const partial=await run();
+  assert.equal(partial.status,"partial");
+  assert.equal(partial.endReason,null);
+  missing=false;
+  const final=await run();
+  assert.equal(final.status,"changed");
+  assert.equal(final.endReason,"first-verified-change");
+  assert.equal((await run()).replayed,true);
+});

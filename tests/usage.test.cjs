@@ -60,6 +60,42 @@ test("providers report tokens and check the limit before calling", async () => {
   await assert.rejects(providers.complete({ provider: "anthropic", model: "c", messages: [{ role: "user", content: "x" }] }), /limit/);
 });
 
+test("provider admission receives a conservative estimate and releases it after transport failure", async () => {
+  const { u } = fresh(); const admissions = []; let fail = true;
+  const providers = createProviders({ getKey: () => "k", setKey: () => {},
+    beforeCall: (provider, context) => { admissions.push(context); return u.guard(provider, u.estimate({ provider, inTokens: context.inTokens, outTokens: context.outTokens })); },
+    onUsage: value => u.model(value),
+    fetchImpl: async () => { if (fail) throw Error("synthetic transport failure"); return { ok: true, status: 200, text: async () => JSON.stringify({ content: [{ type: "text", text: "ok" }], usage: { input_tokens: 1, output_tokens: 1 } }) }; },
+  });
+  await u.runTask({ id: "provider-task", source: "chat", limit: 0.02 }, async () => {
+    await assert.rejects(providers.complete({ provider: "anthropic", model: "c", messages: [{ role: "user", content: "short" }] }), /synthetic transport failure/);
+    fail = false;
+    assert.equal(await providers.complete({ provider: "anthropic", model: "c", messages: [{ role: "user", content: "short" }] }), "ok");
+  });
+  assert.equal(admissions.length, 2); assert.ok(admissions[0].inTokens >= 1); assert.equal(admissions[0].outTokens, 1024);
+  assert.equal(admissions[0].estimateBasis, "utf8-bytes-plus-bounded-overhead");
+  assert.equal(admissions[0].inputBytes, Buffer.byteLength(JSON.stringify([{ role: "user", content: "short" }]), "utf8"));
+});
+
+test("one task cap covers concurrent hosted turns and denies the second reservation", async () => {
+  const { u } = fresh(); let release;
+  const pending = new Promise(resolve => { release = resolve; });
+  const providers = createProviders({ getKey: () => "k", setKey: () => {},
+    beforeCall: (provider, context) => u.guard(provider, u.estimate({ provider, inTokens: context.inTokens, outTokens: context.outTokens })),
+    onUsage: value => u.model(value),
+    fetchImpl: async () => { await pending; return { ok: true, status: 200, text: async () => JSON.stringify({ content: [{ type: "text", text: "ok" }], usage: { input_tokens: 1, output_tokens: 1 } }) }; },
+  });
+  await u.runTask({ id: "concurrent-chat", source: "chat", limit: 0.02 }, async () => {
+    const first = providers.complete({ provider: "anthropic", model: "c", messages: [{ role: "user", content: "CJK 中文 and code `x()`" }] });
+    await new Promise(resolve => setImmediate(resolve));
+    await assert.rejects(providers.complete({ provider: "anthropic", model: "c", messages: [{ role: "user", content: "second" }] }), /cap/);
+    release();
+    assert.equal(await first, "ok");
+  });
+  const snap = await u.rpc("snapshot");
+  assert.equal(snap.recent.some(e => e.type === "task-limit" && e.taskId === "concurrent-chat"), true);
+});
+
 test("'what did you do today?' is recognised, and other questions aren't", () => {
   const now = new Date("2026-11-29T12:00:00Z");
   assert.equal(askedWhatYouDid("What did you do today?", now), "");

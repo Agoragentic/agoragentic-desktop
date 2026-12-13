@@ -157,6 +157,22 @@ export function appendLearningReceipt(article,app,conversationId,message){
       if(row.reason)content.append(node("p",row.reason,"muted"));
       appendWorkflowDecision(content,row.workflowTrial);
       const table=scoreTable(row.scores);if(table)content.append(table);
+      if (row.kind==="trial" && row.accepted && row.version===learning.version) {
+        const status=node("p","","muted");
+        status.setAttribute("role","status");
+        const restore=button("Restore previous method",async()=>{
+          restore.disabled=true;
+          try {
+            await app.roomSkills("restoreMethod",{conversationId,id:message.roomSkillId,version:row.version,decisionId:row.id});
+            status.textContent="Previous version restored. Learning is paused.";
+            restore.remove();
+          } catch(error) {
+            status.textContent=error.message;
+            restore.disabled=false;
+          }
+        });
+        content.append(node("p","Restoring the previous version will pause learning.","muted"),restore,status);
+      }
       const receipts=receiptIds(row);
       if(receipts){const disclosure=document.createElement("details");disclosure.append(node("summary","Source receipt IDs"),node("p",receipts,"muted"));content.append(disclosure);}
     }catch(error){loaded=false;content.textContent=error.message;}

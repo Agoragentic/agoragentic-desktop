@@ -173,15 +173,32 @@ function agentEditor(app, snap, agent, { run, done }) {
 
   const conns = el("fieldset", "agent-checks");
   conns.append(el("legend", "", "Custom connectors this agent may use"));
+  conns.append(el("p", "muted", "Local Prime shows a few tools directly and searches the rest. The saved defaults below can change with each request. Existing approvals still apply."));
   if (!snap.connectors.length) {
     const p = el("p", "muted", "No custom connectors yet. ");
     p.append(button("Add one in Connections", () => app.openConnections(), "btn link"));
     conns.append(p);
   }
   const chosenConns = new Set(agent?.connectors || []);
+  const stats=agent?.id ? app.personalAgents("toolStatus",{id:agent.id}).catch(()=>null) : null;
   for (const c of snap.connectors) {
     const box = el("input"); box.type = "checkbox"; box.value = c.id; box.checked = chosenConns.has(c.id);
-    const l = el("label", "agents-inline"); l.append(box, document.createTextNode(" " + c.name + " (" + plural(c.tools, "tool") + ")")); conns.append(l);
+    const count=c.eligible ?? c.tools ?? 0;
+    const line=el("label","agents-inline"), hint=el("span","muted");
+    const draw=(status)=>{
+      const info=[count+" eligible"];
+      if(c.off) info.push(c.off+" off");
+      if(c.unavailable) info.push(c.unavailable+" unavailable");
+      if(box.checked && chosenConns.has(c.id) && status){
+        const direct=status.direct.filter(id=>id===c.id).length;
+        info.push(direct+" direct", Math.max(0,count-direct)+" via search");
+      } else if (box.checked && !chosenConns.has(c.id)) info.push("after saving");
+      hint.textContent=" ("+info.join(" · ")+")";
+    };
+    let loaded;
+    draw(null); box.onchange=()=>draw(loaded);
+    stats?.then(status=>{loaded=status; draw(loaded);});
+    line.append(box,document.createTextNode(" "+c.name),hint);conns.append(line);
   }
   form.append(conns);
 

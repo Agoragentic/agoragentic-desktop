@@ -34,14 +34,26 @@ function createOwnerMemory({ getState, updateState, runner, now = () => Date.now
   const write = (fn) => updateState((s) => fn((s.ownerMemory ??= { notes: [], seen: {} })));
   const iso = () => new Date(now()).toISOString();
 
-  function add(m, { area, text, quote, conversationId = null, status }) {
+  function add(m, { area, text, quote, conversationId = null, source = null, status }) {
     if (!Object.hasOwn(AREAS, area)) return null;
     text = clean(text, 240); quote = clean(quote, 400);
     if (text.length < 3 || SECRET.test(text) || SECRET.test(quote)) return null;
     const key = norm(text);
     const same = (m.notes || []).find((n) => n.area === area && norm(n.text) === key);
-    if (same) { if (status === "confirmed") same.status = "confirmed"; same.updated = iso(); return same; }
-    const note = { id: randomUUID(), area, text, quote, conversationId, status, created: iso(), updated: iso(), uses: 0 };
+    if (same) {
+      if (status === "confirmed") {
+        same.status = status;
+        delete same.archivedAt;
+        same.quote = quote;
+        same.conversationId=conversationId;
+        same.source=source || (conversationId ? {kind:"conversation",conversationId,label:"Your message in this chat"} : null);
+      } else if (same.status !== "confirmed" && !same.archivedAt && source) {
+        same.source=source; same.quote=quote; same.conversationId=conversationId;
+      }
+      same.updated = iso();
+      return same;
+    }
+    const note = { id: randomUUID(), area, text, quote, conversationId, source: source || (conversationId ? { kind: "conversation", conversationId, label: "Your message in this chat" } : null), status, created: iso(), updated: iso(), uses: 0 };
     m.notes = [note, ...(m.notes || [])];
     const inArea = m.notes.filter((n) => n.area === area);
     if (inArea.length > MAX_PER_AREA) { const drop = inArea.filter((n) => n.status !== "confirmed").at(-1) || inArea.at(-1); m.notes = m.notes.filter((n) => n !== drop); }
@@ -75,7 +87,7 @@ function createOwnerMemory({ getState, updateState, runner, now = () => Date.now
       for (const c of getState().conversations || []) {
         const msgs = c.messages || [];
         const from = seen[c.id] || 0;
-        for (let i = from; i < msgs.length; i++) if (isOwner(msgs[i]) && !msgs[i].privateMemory && !/^\s*(?:remember|forget)\b/i.test(msgs[i].content) && msgs[i].content.length >= 12) batch.push({ c: c.id, text: msgs[i].content.slice(0, 1200) });
+        for (let i = from; i < msgs.length; i++) if (isOwner(msgs[i]) && !msgs[i].privateMemory && !/^\s*(?:remember|forget)\b/i.test(msgs[i].content) && msgs[i].content.length >= 12) batch.push({ c: c.id, index: i, text: msgs[i].content.slice(0, 1200) });
         seen[c.id] = msgs.length;
       }
       if (!batch.length) { write((m) => { m.seen = seen; }); return 0; }
@@ -90,7 +102,7 @@ function createOwnerMemory({ getState, updateState, runner, now = () => Date.now
             const q = norm(n.quote);
             const from = q.length >= 4 && part.find((p) => norm(p.text).includes(q));
             if (!from) continue; // the quote must really be your words
-            if (add(m, { area: String(n.area || ""), text: n.text, quote: n.quote, conversationId: from.c, status: "tentative" })) added++;
+            if (add(m, { area: String(n.area || ""), text: n.text, quote: n.quote, conversationId: from.c, source: { kind: "conversation", conversationId: from.c, messageIndex: from.index, label: "Your message in this chat" }, status: "tentative" })) added++;
           }
         });
       }
@@ -106,9 +118,10 @@ function createOwnerMemory({ getState, updateState, runner, now = () => Date.now
     write((m) => {
       const keep = [], keys = new Map();
       for (const n of m.notes || []) {
-        const k = n.area + "|" + norm(n.text);
+        const k = (n.archivedAt?"archived":"active") + "|" + n.area + "|" + norm(n.text);
         const prev = keys.get(k);
         if (prev) { if (n.status === "confirmed") prev.status = "confirmed"; prev.uses += n.uses || 0; removed++; continue; }
+        if (n.archivedAt) { keys.set(k, n); keep.push(n); continue; }
         if (n.status === "tentative" && !n.uses && n.created < cutoff) { removed++; continue; }
         keys.set(k, n); keep.push(n);
       }
@@ -119,7 +132,7 @@ function createOwnerMemory({ getState, updateState, runner, now = () => Date.now
 
   // What the model is told. Confirmed notes first; tentative ones are marked so the model holds them loosely.
   function context(limit = 30) {
-    const notes = (read().notes || []).slice().sort((a, b) => (a.status === b.status ? 0 : a.status === "confirmed" ? -1 : 1)).slice(0, limit);
+    const notes = (read().notes || []).filter((n) => !n.archivedAt).slice().sort((a, b) => (a.status === b.status ? 0 : a.status === "confirmed" ? -1 : 1)).slice(0, limit);
     if (!notes.length) return "";
     write((m) => { const ids = new Set(notes.map((n) => n.id)); for (const n of m.notes || []) if (ids.has(n.id)) n.uses = (n.uses || 0) + 1; });
     return notes.map((n) => "- [" + AREAS[n.area] + "] " + n.text + (n.status === "tentative" ? " (not yet confirmed)" : "")).join("\n");
@@ -149,6 +162,19 @@ function createOwnerMemory({ getState, updateState, runner, now = () => Date.now
       if (SECRET.test(text)) throw Error("Keep passwords, codes and account numbers in a password manager, not in memory.");
       write((m) => { const n = (m.notes || []).find((x) => x.id === p.id); if (!n) throw Error("That note is gone."); n.text = text; if (p.area && Object.hasOwn(AREAS, p.area)) n.area = p.area; n.status = "confirmed"; n.updated = iso(); });
       return rpc("snapshot");
+    }
+    if (action === "archive" || action === "restore") {
+      write((m) => { const n = (m.notes || []).find((x) => x.id === p.id); if (!n) throw Error("That note is gone."); if (action === "archive") n.archivedAt = iso(); else delete n.archivedAt; n.updated = iso(); });
+      return rpc("snapshot");
+    }
+    if (action === "export") {
+      const ids = Array.isArray(p.ids) ? new Set(p.ids.map((x) => String(x)).slice(0, MAX_NOTES)) : null;
+      const area = Object.hasOwn(AREAS, p.area) ? p.area : null;
+      const notes = (read().notes || []).filter((n) => !n.archivedAt && (!ids || ids.has(n.id)) && (!area || n.area === area));
+      if (!notes.length) throw Error("Choose at least one active note to export.");
+      const lines = ["# Agoragentic local memory export", "", "Exported locally; archived notes are excluded.", ""];
+      for (const n of notes) lines.push(`## ${AREAS[n.area] || n.area}`, `- ${n.text}`, `- Source: ${n.source?.label || (n.conversationId ? "Your message in this chat" : "Added locally")}`, `- Quote: “${n.quote}”`, "");
+      return { filename: "agoragentic-memory.md", content: lines.join("\n"), count: notes.length, scope: area || "selected" };
     }
     if (action === "forget") { write((m) => { m.notes = (m.notes || []).filter((x) => x.id !== p.id); }); return rpc("snapshot"); }
     if (action === "add") { let note; write((m) => { note = add(m, { area: String(p.area || "about"), text: p.text, quote: p.text, status: "confirmed" }); }); if (!note) throw Error("That can't be saved as a note."); return rpc("snapshot"); }

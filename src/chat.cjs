@@ -211,7 +211,8 @@ function createChat({
       .map((x) => x.id)
       .filter((x) => typeof x === "string" && x.length);
   }
-  async function chat(action, input = {}) {
+  async function chat(action, input = {}, scheduleSignal) {
+    scheduleSignal?.throwIfAborted();
     if (action === "list") return list();
     if (action === "models") return models(input.endpoint);
     if (action === "get") return readState(state => {
@@ -351,7 +352,7 @@ function createChat({
     busy.add(input.id);
     const controller = new AbortController();
     cancellations.set(input.id, controller);
-    const signal = controller.signal;
+    const signal = scheduleSignal ? AbortSignal.any([controller.signal, scheduleSignal]) : controller.signal;
     const checkCancelled = () => {
       if (signal.aborted) throw Object.assign(Error("Reply cancelled."), { name: "AbortError", scheduledOutcome: "cancelled" });
     };
@@ -396,6 +397,7 @@ function createChat({
     let releaseResourceLease = null;
     let localSession = null;
     try {
+      checkCancelled();
       if (!scheduledRun) startInFlight();
       const local = state.settings.provider === "starter";
       const hosted = !["starter", "server", "library"].includes(

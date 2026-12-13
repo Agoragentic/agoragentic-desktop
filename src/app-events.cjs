@@ -25,8 +25,9 @@ async function readEvents(provider, proxy) {
     if (!me?.ok || !me.user_id) throw Error("Slack didn't confirm the account.");
     for (const [query, kind] of [["<@" + me.user_id + ">", "mention"], ["is:dm", "direct message"]]) {
       const r = await proxy("https://slack.com/api/search.messages?" + new URLSearchParams({ query, sort: "timestamp", sort_dir: "desc", count: "10" }));
-      if (!r?.ok) continue;
-      for (const m of r.messages?.matches || []) {
+      if (!r || r.ok !== true || !Array.isArray(r.messages?.matches))
+        throw Error("Slack search did not return a complete result.");
+      for (const m of r.messages.matches) {
         if (m.user === me.user_id) continue;
         const at = m.ts ? new Date(Number(m.ts) * 1000).toISOString() : "";
         add((m.channel?.id || "") + ":" + m.ts, (m.username || "Someone") + (m.channel?.name && kind === "mention" ? " in #" + m.channel.name : "") + ": " + m.text, kind, m.permalink, at);

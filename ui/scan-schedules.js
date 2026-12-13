@@ -1,3 +1,4 @@
+import {runControls} from "./run-details.js";
 // Source scans: bounded URL/search checks that run while Desktop is open and awake.
 const el = (tag, cls, text) => {
   const node = document.createElement(tag);
@@ -11,8 +12,12 @@ const button = (text, cls, handler) => {
   node.onclick = handler;
   return node;
 };
-const when = (value) => value ? new Date(value).toLocaleString([], { weekday: "short", hour: "numeric", minute: "2-digit" }) : "not recorded";
+const when = (value) => value ? new Date(value).toLocaleString([], { weekday: "short", hour: "numeric", minute: "2-digit", timeZoneName:"short" }) : "not recorded";
 const statusText = (value) => String(value || "idle").replace(/[-_]/g, " ");
+const endLabel = scan => scan.endReason === "first-verified-change" ? "Ended after first verified change" :
+  scan.endReason === "time-limit" ? "Ended at its time limit" : scan.endAfterChange && scan.expiresAt ?
+    "Ends after the first verified change or at its time limit" : scan.endAfterChange ?
+      "Ends after the first verified change" : scan.expiresAt ? "Ends at its time limit" : "Runs until you pause it";
 
 function sourceLabel(source) {
   return source?.kind === "url" ? source.url : "Search: " + (source?.query || "(empty)");
@@ -39,20 +44,40 @@ export async function mountScanSchedules(host, app) {
       const row = el("div", "owner-memory-note" + (scan.enabled ? "" : " is-tentative"));
       const sourceNames = (scan.sources || []).map(sourceLabel).join(" · ");
       row.append(el("strong", "", scan.prompt || "Untitled scan"));
-      row.append(el("p", "muted", (scan.enabled ? "Every " + scan.intervalMinutes + " minutes" : "Paused") +
+      row.append(el("p", "muted", (scan.ended ? "Ended" : scan.enabled ? "Every " + scan.intervalMinutes + " minutes" : "Paused") +
         (scan.nextAt && scan.enabled ? " · next " + when(scan.nextAt) : "") +
         " · " + (sourceNames || "No sources")));
+      row.append(el("p", "muted", endLabel(scan) + (scan.expiresAt && !scan.endReason ? " · " + when(scan.expiresAt) : "")));
       if (scan.lastRun) row.append(el("p", "muted", "Last run " + statusText(scan.lastRun.status) + " · " + when(scan.lastRun.completedAt || scan.lastRun.startedAt) +
         (scan.lastRun.error ? " · " + scan.lastRun.error : "")));
+      if (scan.lastSuccessAt || scan.model) row.append(el("p", "muted", "Last success " + when(scan.lastSuccessAt) + " · destination chat · model " + (scan.model || "web source")));
+      if (scan.coverage) row.append(el("p", "muted", "Coverage " + scan.coverage.checked + "/" + scan.coverage.total + " sources checked" + (scan.coverage.failed ? " · " + scan.coverage.failed + " failed" : "")));
+      if ((scan.history || []).length) {
+        const details = el("details", "scan-history"); details.append(el("summary", "", "Run history (" + scan.history.length + ")"));
+        for (const run of scan.history.slice(0, 5)) details.append(el("p", "muted", statusText(run.status) + " · " + when(run.completedAt || run.startedAt) + (run.coverage ? " · " + run.coverage.checked + "/" + run.coverage.total + " sources" : "") + (run.error ? " · " + run.error : "")));
+        row.append(details);
+      }
       const actions = el("div", "owner-memory-actions");
-      const run = button("Run now", "btn ghost", async () => {
-        run.disabled = true;
-        try { await act(async () => { await app.scans("runNow", { id: scan.id }); return app.scans("list"); }); }
-        finally { run.disabled = false; }
-      });
-      actions.append(run,
-        button(scan.enabled ? "Pause" : "Resume", "btn ghost", () => act(() => app.scans("setEnabled", { id: scan.id, enabled: !scan.enabled }))),
+      runControls({actions,status,job:scan,scan:true,api:app.scans,refresh:()=>act(()=>app.scans("list"))});
+      actions.append(
+        ...(scan.endReason ? [] : [button(scan.enabled ? "Pause" : "Resume", "btn ghost", () => act(() => app.scans("setEnabled", { id: scan.id, enabled: !scan.enabled })))]),
         button("Remove", "btn ghost", () => act(() => app.scans("remove", { id: scan.id }))));
+      if (!scan.endReason) {
+        const limits = el("div", "scan-watch-limits");
+        const change = el("label", "field", "End after first verified change");
+        const changeBox = el("input"); changeBox.type = "checkbox"; changeBox.checked = scan.endAfterChange === true; change.append(changeBox);
+        const days = el("input"); days.type = "number"; days.min = "0"; days.max = "365"; days.step = "1"; days.value = scan.expiresAt ? Math.max(1, Math.ceil((Date.parse(scan.expiresAt) - Date.now()) / 86400000)) : ""; days.placeholder = "0 = no limit"; days.setAttribute("aria-label", "End after days");
+        const save = button("Save watch limits", "btn ghost small", async () => {
+          save.disabled = true;
+          try {
+            const n = days.value.trim() === "" ? 0 : Number(days.value);
+            if (!Number.isInteger(n) || n < 0 || n > 365) throw Error("Choose 0 to 365 days.");
+            await app.scans("setLimits", { id: scan.id, expectedRevision: scan.revision, endAfterChange: changeBox.checked, expiresAt: n ? new Date(Date.now() + n * 86400000).toISOString() : null });
+            await act(() => app.scans("list"));
+          } catch (error) { status.textContent = error?.message || String(error); save.disabled = false; }
+        });
+        limits.append(change, el("label", "field", "End after days"), days, save); row.append(limits);
+      }
       row.append(actions);
       row.dataset.scanId = scan.id;
       card.append(row);

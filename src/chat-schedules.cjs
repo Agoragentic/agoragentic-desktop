@@ -89,6 +89,7 @@ function createChatSchedules({ getState, readState = select => select(getState()
   const iso = (t = now()) => new Date(t).toISOString();
   let running = false;
   const runningJobs = new Set();
+  const runningRuns = new Map();
   const runningConversations = new Set();
 
   // A running slot may have reached a tool or published its answer. Only an
@@ -141,7 +142,7 @@ function createChatSchedules({ getState, readState = select => select(getState()
       intervalMinutes = Number(intervalMinutes);
       if (!(Number.isInteger(intervalMinutes) && intervalMinutes >= MIN_INTERVAL_MINUTES && intervalMinutes <= MAX_INTERVAL_MINUTES)) throw Error("Choose an interval from 15 minutes to 24 hours.");
       if (!(getState().conversations || []).some((c) => c.id === conversationId)) throw Error("That chat is gone.");
-      const s = { id: randomUUID(), conversationId, prompt, kind, intervalMinutes, enabled: true, created: iso(), history: [] };
+      const s = { id: randomUUID(), conversationId, prompt, kind, intervalMinutes, enabled: true, revision: 1, created: iso(), history: [] };
       s.next = nextRun(s, now());
       updateState((st) => { st.chatSchedules ??= []; if (st.chatSchedules.length >= MAX) throw Error("Remove a schedule before adding another (limit " + MAX + ")."); st.chatSchedules.unshift(s); });
       return view(s);
@@ -150,12 +151,20 @@ function createChatSchedules({ getState, readState = select => select(getState()
     weekdays = kind === "weekdays" ? [1, 2, 3, 4, 5] : kind === "weekly" ? [...new Set((weekdays || []).map(Number).filter((d) => d >= 0 && d <= 6))].sort() : [];
     if (kind === "weekly" && !weekdays.length) throw Error("Choose at least one day.");
     if (!(getState().conversations || []).some((c) => c.id === conversationId)) throw Error("That chat is gone.");
-    const s = { id: randomUUID(), conversationId, prompt, kind, hour, minute, weekdays, enabled: true, created: iso(), history: [] };
+    const s = { id: randomUUID(), conversationId, prompt, kind, hour, minute, weekdays, enabled: true, revision: 1, created: iso(), history: [] };
     s.next = nextRun(s, now());
     updateState((st) => { st.chatSchedules ??= []; if (st.chatSchedules.length >= MAX) throw Error("Remove a schedule before adding another (limit " + MAX + ")."); st.chatSchedules.unshift(s); });
     return view(s);
   }
-  function view(s) { return { ...s, label: describe(s), cost: projected(s, s.conversationId), nextAt: s.next ? iso(s.next) : null }; }
+  function view(s) {
+    const history = (s.history || []).slice(0, HISTORY);
+    const lastSuccess = history.find((run) => ["responded", "verified"].includes(run.result));
+    return { ...s, revision: Number.isInteger(s.revision) ? s.revision : 1, history,
+      label: describe(s), cost: projected(s, s.conversationId), nextAt: s.next ? iso(s.next) : null,
+      lastSuccessAt: lastSuccess?.finishedAt || lastSuccess?.at || null,
+      destination: { kind: "chat", conversationId: s.conversationId },
+      model: s.lastRun?.model || null };
+  }
 
   // The chat adapter may return either a direct status or the persisted
   // assistant message. Keep tool-level uncertainty visible without treating
@@ -177,9 +186,10 @@ function createChatSchedules({ getState, readState = select => select(getState()
   }
 
   function settle(schedule, run, result, error) {
-    const { resourceWait, ...identity } = run;
-    schedule.lastRun = { ...identity, result, ...(error ? { error } : {}) };
+    const { resourceWait, controller, ...identity } = run;
+    schedule.lastRun = { ...identity, result, finishedAt: iso(), ...(error ? { error } : {}) };
     schedule.history = [schedule.lastRun, ...(schedule.history || [])].slice(0, HISTORY);
+    schedule.revision = (Number.isInteger(schedule.revision) ? schedule.revision : 1) + 1;
     if (["interrupted", "unconfirmed", "waiting-approval", "unsupported"].includes(result)) {
       schedule.enabled = false;
       schedule.pauseReason = result === "unsupported" ? "Paused: " + error : result === "waiting-approval"
@@ -198,9 +208,15 @@ function createChatSchedules({ getState, readState = select => select(getState()
     });
   }
 
-  async function runOne(id, { manual = false } = {}) {
+  async function runOne(id, { manual = false, requestId = null, expectedRevision = null } = {}) {
     const s = read().find((x) => x.id === id);
     if (!s) throw Error("That schedule is gone.");
+    const revision = Number.isInteger(s.revision) ? s.revision : 1;
+    if (manual && requestId) {
+      const previous = [s.lastRun, ...(s.history || [])].find((run) => run?.requestId === requestId);
+      if (previous) return { result: previous.result, requestId, replayed: true, run: structuredClone(previous) };
+    }
+    if (manual && expectedRevision != null && Number(expectedRevision) !== revision) throw Error("This schedule changed. Refresh it before running again.");
     const resuming = s.lastRun?.result === "waiting-memory" && s.lastRun?.resourceWait?.phase === "before-inference";
     if (!manual && (!s.enabled || !resuming && (!s.next || s.next > now()))) return { result: "deferred" };
     if (runningJobs.has(id)) return { result: "busy", error: "A run is already in progress." };
@@ -210,23 +226,39 @@ function createChatSchedules({ getState, readState = select => select(getState()
       return { result: "busy", error: "Scheduled work for this chat is already in progress or all run slots are occupied." };
     runningJobs.add(id);
     runningConversations.add(s.conversationId);
+    const controller = new AbortController();
     const run = {
       at: resuming ? s.lastRun.at : iso(),
       slot: resuming ? s.lastRun.slot ?? (s.lastRun.manual ? null : s.next) : manual ? null : s.next,
       result: "running",
       manual: resuming ? s.lastRun.manual ?? manual : manual,
       runId: resuming && s.lastRun.runId ? s.lastRun.runId : randomUUID(),
+      requestId: requestId || (resuming ? s.lastRun.requestId : randomUUID()),
+      revision,
+      controller,
     };
+    runningRuns.set(id, run);
+    const persistedRun = () => { const { controller, ...safe } = run; return safe; };
     let result = "responded", error = null;
     try {
-      if (!resuming || !s.lastRun.runId) updateState((st) => { const x = (st.chatSchedules || []).find((y) => y.id === id); if (x) x.lastRun = run; });
+      if (!resuming || !s.lastRun.runId) updateState((st) => { const x = (st.chatSchedules || []).find((y) => y.id === id); if (x) { x.lastRun = persistedRun(); x.revision = (Number.isInteger(x.revision) ? x.revision : 1) + 1; } });
       try {
-        result = responseOutcome(await send(s.conversationId, s.prompt, s.id, { runId: run.runId, slot: run.slot }));
+        const response = await send(s.conversationId, s.prompt, s.id, { runId: run.runId, slot: run.slot, requestId: run.requestId, signal: controller.signal });
+        const answer = response?.message || response?.messages?.at?.(-1);
+        run.model = answer?.model || response?.model || response?.runtime?.model || null;
+        const receipts = response?.toolReceipts || answer?.toolReceipts || [];
+        if (Array.isArray(receipts) && receipts.length) run.coverage = { total: receipts.length, completed: receipts.filter((r) => ["completed", "verified", "responded"].includes(String(r.status || r.state || "").toLowerCase())).length, failed: receipts.filter((r) => ["failed", "error"].includes(String(r.status || r.state || "").toLowerCase())).length };
+        result = responseOutcome(response);
+        // A stop request cannot turn an already-sent or approval-gated action
+        // into a clean cancellation. Keep the uncertainty visible for retry
+        // and receipt reconciliation.
+        if (run.stopRequested && !response?.message && !receipts.length && !["unconfirmed", "waiting-approval"].includes(result)) result = "cancelled";
       } catch (e) {
         const current = read().find(x => x.id === id)?.lastRun;
         if (["RESOURCE_WAIT", "DESKTOP_RESOURCE_RESTART"].includes(e?.code) && current?.result === "waiting-memory" && current.runId === run.runId)
           return { result: "waiting-memory", runId: run.runId };
-        result = ["unconfirmed", "waiting-approval", "cancelled", "unsupported"].includes(e?.scheduledOutcome) ? e.scheduledOutcome : "failed";
+        const scheduledOutcome = ["unconfirmed", "waiting-approval", "cancelled", "unsupported"].includes(e?.scheduledOutcome) ? e.scheduledOutcome : null;
+        result = run.stopRequested && !["unconfirmed", "waiting-approval"].includes(scheduledOutcome) ? "cancelled" : scheduledOutcome || "failed";
         error = clean(e?.message || e, 240);
       }
       updateState((st) => {
@@ -238,6 +270,7 @@ function createChatSchedules({ getState, readState = select => select(getState()
       });
     } finally {
       runningJobs.delete(id);
+      runningRuns.delete(id);
       runningConversations.delete(s.conversationId);
     }
     return { result, error };
@@ -291,8 +324,17 @@ function createChatSchedules({ getState, readState = select => select(getState()
     if (action === "list") return { schedules: read().map(view), ideas: ideas() };
     if (action === "offer") { const o = offerFor(p.text); return o ? { ...o, cost: projected(o, p.conversationId) } : null; }
     if (action === "create") return create({ conversationId: String(p.conversationId || ""), prompt: p.prompt, kind: p.kind, hour: p.hour, minute: p.minute, weekdays: p.weekdays, intervalMinutes: p.intervalMinutes });
-    if (action === "runNow") return runOne(String(p.id || ""), { manual: true });
-    if (action === "setEnabled") { updateState((st) => { const x = (st.chatSchedules || []).find((y) => y.id === p.id); if (!x) throw Error("That schedule is gone."); x.enabled = p.enabled !== false; if (x.enabled) { x.next = nextRun(x, now()); delete x.pauseReason; } }); return rpc("list"); }
+    if (action === "runNow") return runOne(String(p.id || ""), { manual: true, requestId: p.requestId ? clean(p.requestId, 120) : null, expectedRevision: p.expectedRevision });
+    if (action === "stopRun") {
+      const id = String(p.id || ""), current = read().find((x) => x.id === id);
+      if (!current) throw Error("That schedule is gone.");
+      const run = runningRuns.get(id);
+      if (!run || (p.runId && p.runId !== run.runId)) return view(current);
+      run.stopRequested = true;
+      run.controller.abort();
+      return view(current);
+    }
+    if (action === "setEnabled") { updateState((st) => { const x = (st.chatSchedules || []).find((y) => y.id === p.id); if (!x) throw Error("That schedule is gone."); x.enabled = p.enabled !== false; x.revision = (Number.isInteger(x.revision) ? x.revision : 1) + 1; if (x.enabled) { x.next = nextRun(x, now()); delete x.pauseReason; } }); return rpc("list"); }
     if (action === "remove") { updateState((st) => { st.chatSchedules = (st.chatSchedules || []).filter((x) => x.id !== p.id); }); return rpc("list"); }
     throw Error("Unknown schedule action.");
   }

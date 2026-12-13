@@ -1,0 +1,48 @@
+.chat-work-strip[hidden] { display:none }
+.chat-work-strip { grid-column:1/-1; min-width:0; display:flex; align-items:center; gap:8px }
+.chat-work-strip button { display:inline-flex; align-items:center; gap:8px; background:color-mix(in srgb,var(--accent) 8%,transparent); border-radius:16px; flex-wrap:wrap; max-width:100%; white-space:normal; font-size:13px; font-weight:600; text-align:left }
+.chat-work-strip button::before { content:""; width:7px; height:7px; border-radius:50%; background:var(--accent) }
+.chat-work-strip button::after { content:"›"; margin-inline-start:4px }
+.chat-work-list { display:grid; gap:12px; min-width:0 }
+.chat-work-card { display:grid; min-width:0; gap:7px; border:1px solid var(--line); padding:14px; border-radius:14px; overflow-wrap:anywhere }
+.chat-work-card p,.chat-work-list p { font-size:13px; line-height:1.6; margin:0 }
+.chat-work-kicker { font-size:12px; font-weight:650; color:var(--muted) }
+.chat-work-actions { display:flex; gap:7px; flex-wrap:wrap; align-items:center }
+.chat-work-actions textarea { width:100%; min-height:80px }
+.chat-work-actions:empty {display:none}
+
+.daily-brief { width:min(620px,calc(100vw - 48px)); color:var(--ink); overflow-wrap:anywhere }
+.daily-brief .brief-top,.brief-row { display:flex; justify-content:space-between; gap:14px; align-items:center }
+.daily-brief h2,.daily-brief h3,.daily-brief p { margin:0 }
+.daily-brief h3 { font-size:14px; font-weight:650; margin-block-end:5px }
+.daily-brief .brief-nav { display:flex; flex-wrap:wrap; gap:6px; margin-block:14px 18px }
+.brief-nav button[aria-pressed=true] { background:color-mix(in srgb,var(--accent) 13%,transparent); border-color:color-mix(in srgb,var(--accent) 50%,var(--line)) }
+.daily-brief [role=status]:not(:empty) { margin-bottom:14px }
+.brief-content,.brief-settings { display:grid; grid-template-columns:minmax(0,1fr); gap:15px; min-width:0 }
+.brief-summary { border-radius:14px; padding:18px; background:color-mix(in srgb,var(--accent) 8%,transparent) }
+.brief-summary strong { display:block; line-height:1.35; font-size:18px; margin-bottom:6px }
+.daily-brief .muted { font-size:13px; line-height:1.55 }
+.brief-row { font-size:14px; padding-block:11px; border-bottom:1px solid var(--line) }
+.brief-row small { display:block; margin-top:2px }
+.brief-row button { flex-shrink:0 }
+.brief-content>button,.brief-settings>button { justify-self:start }
+.brief-settings .brief-tick,.scan-watch-limits .field { display:flex; align-items:center; gap:9px; font-weight:550; font-size:14px; margin:0; cursor:pointer }
+.brief-settings input[type=checkbox],.scan-watch-limits input[type=checkbox] { flex:0 0 17px; width:17px; height:17px; margin:0; accent-color:var(--accent) }
+.brief-providers,.brief-fields { display:grid; grid-template-columns:repeat(auto-fit,minmax(min(158px,100%),1fr)); gap:12px; padding-block:10px }
+.brief-providers { border-block:1px solid var(--line) }
+.brief-field { display:grid; min-width:0; gap:4px; font-size:13px }
+.brief-field select { min-width:0; width:100%; padding:7px; font:inherit; border-radius:8px; border:1px solid var(--line); color:inherit; background-color:var(--panel) }
+.scan-watch-limits { display:flex; align-items:center; flex-wrap:wrap; gap:10px; margin-block:10px }
+.scan-watch-limits input[type=number] { width:108px }
+
+
+dialog.workspace-dialog.daily-brief[open] { display:flex; flex-direction:column; width:min(710px,92vw); max-height:88vh; overflow:hidden; padding:clamp(16px,2.7vw,26px) }
+.daily-brief .brief-top { flex-wrap:wrap }
+.daily-brief .brief-top h2 { margin:0 }
+.daily-brief .brief-content { overflow:auto; overscroll-behavior:contain; scrollbar-width:none; padding:4px 4px 6px; margin:-4px }
+.daily-brief .brief-content::-webkit-scrollbar { display:none }
+.daily-brief .brief-nav { align-self:flex-start; width:fit-content; padding:4px; background:color-mix(in srgb,var(--muted) 11%, transparent); border-radius:12px }
+.daily-brief .brief-nav button.btn { border-color:transparent!important; background:transparent!important; box-shadow:none!important }
+.daily-brief .brief-nav button.btn[aria-pressed=true] { background:var(--panel)!important; box-shadow:0 1px 4px #17233b20!important; font-weight:650 }
+.daily-brief .brief-settings { gap:12px }
+.daily-brief .brief-providers { grid-template-columns:repeat(auto-fit,minmax(min(130px,100%),1fr)) }

@@ -12,6 +12,7 @@ const MAX_EVENTS = 6000, KEEP_DAYS = 90;
 // Estimated USD per million tokens, used until you set your own.
 const DEFAULT_RATES = { openai: { in: 2.5, out: 10 }, anthropic: { in: 3, out: 15 }, gemini: { in: 1.25, out: 10 }, openrouter: { in: 2.5, out: 10 } };
 const DEFAULT_LIMIT = 200;
+const DEFAULT_TASK_LIMIT = { enabled: false, limit: 0, backgroundAllowance: 0 };
 const SOURCES = { chat: "Chat", projects: "Rooms", personalAgents: "Agents", primeGoals: "Goals", routines: "Schedules", background: "Background", trust: "Trust check", lanes: "Quick replies", voiceLive: "Voice" };
 const clean = (v, n) => String(v ?? "").replace(/\s+/g, " ").trim().slice(0, n);
 const day = (iso) => String(iso).slice(0, 10);
@@ -22,8 +23,9 @@ class SpendingLimitError extends Error {}
 function createUsage({ getState, updateState, now = () => Date.now() }) {
   const scope = new AsyncLocalStorage();
   const read = () => getState().usage || {};
-  const settings = () => { const u = read(); return { limit: u.limit ?? DEFAULT_LIMIT, rates: { ...DEFAULT_RATES, ...(u.rates || {}) } }; };
-  const source = () => scope.getStore() || "background";
+  const settings = () => { const u = read(); return { limit: u.limit ?? DEFAULT_LIMIT, rates: { ...DEFAULT_RATES, ...(u.rates || {}) }, taskLimit: { ...DEFAULT_TASK_LIMIT, ...(u.taskLimit || {}) } }; };
+  const current = () => scope.getStore() || null;
+  const source = () => current()?.source || "background";
 
   function record(entry) {
     const at = new Date(now()).toISOString();
@@ -38,16 +40,40 @@ function createUsage({ getState, updateState, now = () => Date.now() }) {
     return row;
   }
   function costOf(provider, inTokens, outTokens, reported) {
-    if (Number.isFinite(reported)) return reported;
+    if (Number.isFinite(reported) && reported >= 0) return reported;
     const r = settings().rates[provider];
     if (!r) return 0;
-    return ((inTokens || 0) * r.in + (outTokens || 0) * r.out) / 1e6;
+    const tokens=n=>Number.isSafeInteger(n) && n>0 ? n : 0;
+    return (tokens(inTokens)*r.in+tokens(outTokens)*r.out)/1e6;
   }
+  const estimate = ({ provider, inTokens = 0, outTokens = 0, cost = null }) => Object.hasOwn(DEFAULT_RATES, provider) ? costOf(provider, inTokens, outTokens, cost) : 0;
   // provider: "openai" … for API keys, "subscription:codex", "local", "starter", "server" or "desktop-inference".
-  function model({ provider, model: name, inTokens = 0, outTokens = 0, cost = null, ms = null, ok = true, error = null }) {
+  function model({ provider, model: name, inTokens = 0, outTokens = 0, cost = null, ms = null, ok = true, error = null }, admission) {
     const hosted = Object.hasOwn(DEFAULT_RATES, provider);
+    const knownCost=Number.isFinite(cost)&&cost>=0;
+    const missingUsage=!knownCost && !(Number.isSafeInteger(inTokens)&&inTokens>0 && Number.isSafeInteger(outTokens)&&outTokens>=0);
+    let actual = hosted ? Math.round(costOf(provider, inTokens, outTokens, cost) * 1e6) / 1e6 : 0;
+    const ctx = current();
+    let taskFields = {};
+    if (ctx?.task && hosted) {
+      // Calls can finish out of order. Settle only the estimate for this call.
+      const reservation=admission ? ctx.reservations.find(row=>row===admission.reservation) : ctx.reservations[0];
+      if (reservation) {
+        const index=ctx.reservations.indexOf(reservation);
+        ctx.reservations.splice(index,1);
+        if(missingUsage)actual=Math.max(actual,reservation.amount);
+        reservation.released=true;
+        ctx.reserved=Math.max(0,ctx.reserved-reservation.amount);
+      }
+      ctx.spent += actual;
+      taskFields = { taskId: ctx.task.id, taskLabel: ctx.task.label, taskSpend: Math.round(ctx.spent * 1e6) / 1e6,
+        taskEstimate: reservation?.amount ?? null, taskBase:ctx.task.limit, taskAllowance:ctx.cap-ctx.task.limit,
+        ...(missingUsage && reservation?{taskUsageEstimated:true}:{}),
+        taskLimit: ctx.cap, ...(actual > (reservation?.amount || 0) ? { taskEstimateShortfall: true } : {}),
+        ...(ctx.spent > ctx.cap ? { taskOverrun: true } : {}) };
+    }
     return record({ type: "model", provider, model: clean(name, 120), inTokens: inTokens | 0, outTokens: outTokens | 0,
-      cost: hosted ? Math.round(costOf(provider, inTokens, outTokens, cost) * 1e6) / 1e6 : 0, ...(ms != null ? { ms } : {}), ok, ...(error ? { error: clean(error, 200) } : {}) });
+      cost: actual, ...taskFields, ...(ms != null ? { ms } : {}), ok, ...(error ? { error: clean(error, 200) } : {}) });
   }
   const action = ({ app, tool, agentName = "", result, detail = "" }) => record({ type: "action", app: clean(app, 80), tool: clean(tool, 120), agentName: clean(agentName, 80), result: clean(result, 60), ...(detail ? { detail: clean(detail, 240) } : {}) });
   const request = ({ text, conversationId = null }) => record({ type: "request", text: clean(text, 160), conversationId });
@@ -55,10 +81,51 @@ function createUsage({ getState, updateState, now = () => Date.now() }) {
   const month = () => new Date(now()).toISOString().slice(0, 7);
   function monthSpend() { const m = month(); return (read().events || []).reduce((t, e) => t + (e.type === "model" && e.at.startsWith(m) ? e.cost || 0 : 0), 0); }
   // Called before each hosted API-key call.
-  function guard(provider) {
+  function guard(provider, estimate = null) {
     if (!Object.hasOwn(DEFAULT_RATES, provider)) return;
     const { limit } = settings();
     if (limit > 0 && monthSpend() >= limit) throw new SpendingLimitError("You've reached your monthly spending limit of $" + limit.toFixed(2) + " for API-key models. Raise it in Settings → Usage, or switch to a local model or a subscription.");
+    const ctx = current();
+    if (!ctx?.task) return;
+    const taskFields = { taskId: ctx.task.id, taskLabel: ctx.task.label, taskBase:ctx.task.limit, taskAllowance:ctx.cap-ctx.task.limit, taskSpend: Math.round(ctx.spent * 1e6) / 1e6, taskLimit: ctx.cap,
+      ...(ctx.spent > ctx.cap ? { taskOverrun: true } : {}),
+      ...(Number.isFinite(estimate) ? { taskEstimate: estimate } : {}) };
+    if (!Number.isFinite(estimate) || estimate < 0) {
+      record({ type: "task-limit", taskStatus: "blocked", reason: "no reliable cost estimate", ...taskFields });
+      throw new SpendingLimitError("This task has a hosted cost cap, but this call has no reliable cost estimate. Use a local or subscription model, or provide an estimate before continuing.");
+    }
+    if (ctx.spent + ctx.reserved + estimate > ctx.cap + 1e-9) {
+      record({ type: "task-limit", taskStatus: "blocked", reason: "task cap would be exceeded", ...taskFields });
+      throw new SpendingLimitError("This task's hosted cost cap of $" + ctx.cap.toFixed(2) + " would be exceeded. The completed work is preserved; raise the task cap or continue with a local or subscription model.");
+    }
+    ctx.reserved += estimate;
+    const reservation = { amount: estimate, released: false };
+    ctx.reservations.push(reservation);
+    return { reservation, release() {
+      if (reservation.released) return;
+      reservation.released = true;
+      const index = ctx.reservations.indexOf(reservation);
+      if (index >= 0) { ctx.reservations.splice(index, 1); ctx.reserved = Math.max(0, ctx.reserved - reservation.amount); }
+    } };
+  }
+
+  function normalizeTask(task) {
+    const t = task && typeof task === "object" ? task : {};
+    const limit = Number(t.limit), allowance = Number(t.backgroundAllowance ?? 0);
+    if (!Number.isFinite(limit) || limit <= 0 || limit > 100000) throw Error("A budgeted task needs a hosted API cap from $0.01 to $100,000.");
+    if (!Number.isFinite(allowance) || allowance < 0 || allowance > 100000) throw Error("Background allowance must be from $0 to $100,000.");
+    const sourceName = clean(t.source || source(), 40) || "background";
+    return { id: clean(t.id || "task", 120), label: clean(t.label || "Budgeted task", 160), source: sourceName, limit: Math.round(limit * 1e6) / 1e6, backgroundAllowance: Math.round(allowance * 1e6) / 1e6 };
+  }
+  async function runTask(task, fn) {
+    // Entry points own the task scope. Nested provider/runner wrappers must not
+    // reset the cap for every model turn in the same goal or room run.
+    if (current()?.task) return fn();
+    const configured = settings().taskLimit;
+    const t = normalizeTask(task && typeof task === "object" ? task : (configured.enabled ? { id: "configured-task", label: "Budgeted task", limit: configured.limit, backgroundAllowance: configured.backgroundAllowance, source: source() } : null));
+    const cap = t.limit + (["background", "routines"].includes(t.source) ? t.backgroundAllowance : 0);
+    const ctx = { source: t.source, task: t, cap, spent: 0, reserved: 0, reservations: [] };
+    return scope.run(ctx, fn);
   }
 
   function summary(date = day(new Date(now()).toISOString())) {
@@ -103,10 +170,18 @@ function createUsage({ getState, updateState, now = () => Date.now() }) {
   }
 
   async function rpc(act, p = {}) {
-    if (act === "snapshot") { const st = settings(); return { limit: st.limit, rates: st.rates, monthSpend: monthSpend(), month: month(), today: summary(), days: days(30), recent: (read().events || []).slice(-60).reverse(), sources: SOURCES }; }
+    if (act === "snapshot") { const st = settings(); return { limit: st.limit, rates: st.rates, taskLimit: st.taskLimit, monthSpend: monthSpend(), month: month(), today: summary(), days: days(30), recent: (read().events || []).slice(-60).reverse(), sources: SOURCES }; }
     if (act === "day") return summary(String(p.date || "").slice(0, 10) || undefined);
     if (act === "csv") return csv();
     if (act === "setLimit") { const v = Number(p.limit); if (!(v >= 0 && v <= 100000)) throw Error("Enter a limit from $0 to $100,000. $0 means no limit."); updateState((s) => { s.usage ??= {}; s.usage.limit = Math.round(v * 100) / 100; }); return rpc("snapshot"); }
+    if (act === "setTaskLimit") {
+      const enabled = p.enabled === true;
+      const limit = Number(p.limit), backgroundAllowance = Number(p.backgroundAllowance ?? 0);
+      if (enabled && !(limit >= 0.01 && limit <= 100000)) throw Error("Enter a task cap from $0.01 to $100,000, or turn the optional cap off.");
+      if (!(backgroundAllowance >= 0 && backgroundAllowance <= 100000)) throw Error("Enter a background allowance from $0 to $100,000.");
+      updateState((s) => { s.usage ??= {}; s.usage.taskLimit = { enabled, limit: enabled ? Math.round(limit * 100) / 100 : 0, backgroundAllowance: Math.round(backgroundAllowance * 100) / 100 }; });
+      return rpc("snapshot");
+    }
     if (act === "setRate") {
       const id = String(p.provider || ""); if (!Object.hasOwn(DEFAULT_RATES, id)) throw Error("Unknown provider.");
       const r = { in: Number(p.in), out: Number(p.out) }; if (!(r.in >= 0 && r.out >= 0 && r.in < 10000 && r.out < 10000)) throw Error("Enter rates in dollars per million tokens.");
@@ -114,7 +189,8 @@ function createUsage({ getState, updateState, now = () => Date.now() }) {
     }
     throw Error("Unknown usage action.");
   }
-  return { rpc, record, model, action, request, guard, summary, describe, csv, monthSpend, run: (src, fn) => scope.run(src, fn), source };
+  return { rpc, record, model, action, request, guard, estimate, summary, describe, csv, monthSpend,
+    run: (src, fn) => scope.run(current()?.task ? current() : { source: src }, fn), runTask, source };
 }
 
 // "What did you do today?" and close variants. Returns the date to describe ("" for today), or null.
@@ -126,4 +202,4 @@ function askedWhatYouDid(text, today = new Date()) {
   return null;
 }
 
-module.exports = { createUsage, askedWhatYouDid, SpendingLimitError, DEFAULT_RATES, DEFAULT_LIMIT };
+module.exports = { createUsage, askedWhatYouDid, SpendingLimitError, DEFAULT_RATES, DEFAULT_LIMIT, DEFAULT_TASK_LIMIT };

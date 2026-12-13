@@ -36,6 +36,13 @@ function interval(value) {
   if (!Number.isInteger(n) || n < MIN_INTERVAL || n > MAX_INTERVAL) throw Error("Choose a scan interval from 15 to 1440 minutes.");
   return n;
 }
+function expiry(value, current = Date.now()) {
+  if (value == null || value === "") return null;
+  const t = typeof value === "number" ? value : Date.parse(String(value));
+  if (!Number.isFinite(t) || t <= current) throw Error("Choose a future watch end time.");
+  if (t > current + 365 * 24 * 60 * 60000) throw Error("A watch can run for at most one year.");
+  return new Date(t).toISOString();
+}
 function scanIntent(text) {
   const t = clean(text, 3000);
   if (/^(?:what|why|how|who|when|where|which|is|are|does|do|did|should)\b/i.test(t)) return false;
@@ -78,8 +85,13 @@ function createScanScheduler({ getState, readState, updateState, search, open, c
   }
   function view(s) {
     // Fingerprints and raw state are local implementation details, not renderer inputs.
-    const { baseline, activeRun, history, ...rest } = s;
-    return { ...structuredClone(rest), nextAt: s.enabled && s.next ? iso(s.next) : null, heartbeat: heartbeat(s) };
+    const { baseline, activeRun, history: storedHistory, ...rest } = s;
+    const history = (storedHistory || []).slice(0, 10);
+    const last = s.lastRun || history[0] || null;
+    const coverage = last?.coverage || (last ? { checked: (last.sources || []).filter((x) => x.status === "checked").length, total: (last.sources || []).length, failed: (last.sources || []).filter((x) => x.status === "failed").length } : null);
+    return { ...structuredClone(rest), endAfterChange: s.endAfterChange === true, expiresAt: s.expiresAt || null, endReason: s.endReason || null,
+      ended: Boolean(s.endReason || last?.status === "expired"), revision: Number.isInteger(s.revision) ? s.revision : 1, history, coverage,
+      nextAt: s.enabled && s.next && (!s.expiresAt || s.next<Date.parse(s.expiresAt)) ? iso(s.next) : null, heartbeat: heartbeat(s), destination: { kind: "chat", conversationId: s.conversationId }, model: last?.model || null };
   }
   function snapshot() {
     const scans = read().map(view);
@@ -97,8 +109,8 @@ function createScanScheduler({ getState, readState, updateState, search, open, c
   // A prior process cannot leave a job falsely labelled as running.
   for (const s of read().filter((x) => x.activeRun)) {
     patch(s.id, (x, st) => {
-      const receipt = { scanId: x.id, runId: x.activeRun.runId, status: "interrupted", startedAt: x.activeRun.startedAt,
-        completedAt: iso(), sources: [], changes: [], error: "Desktop stopped before this scan finished. No completed check is claimed.", nextAt: x.enabled ? iso(now() + x.intervalMinutes * 60000) : null };
+      const receipt = { scanId: x.id, runId: x.activeRun.runId, requestId: x.activeRun.requestId || randomUUID(), status: "interrupted", startedAt: x.activeRun.startedAt,
+        completedAt: iso(), sources: [], changes: [], coverage:{checked:0,total:x.sources?.length||0,failed:0}, error: "Desktop stopped before this scan finished. No completed check is claimed.", nextAt: x.enabled ? iso(now() + x.intervalMinutes * 60000) : null };
       x.lastRun = receipt; x.history = [receipt, ...(x.history || [])].slice(0, 10); x.activeRun = null;
       x.next = now() + x.intervalMinutes * 60000;
       publishReceipt(st, x.conversationId, receipt, receipt.error, "scan-result");
@@ -118,8 +130,9 @@ function createScanScheduler({ getState, readState, updateState, search, open, c
     if (prompt.length < 4) throw Error("Describe what to monitor.");
     const sources = normalizeSources(p.sources), intervalMinutes = interval(p.intervalMinutes);
     for (const source of sources) if (!canRead(c.id, source.kind === "url" ? "web.open" : "web.search")) throw Error("Enable this agent's required web tools before scheduling a scan.");
+    const expiresAt = expiry(p.expiresAt, now());
     const scan = { id: randomUUID(), conversationId: c.id, agentId: c.agentId || null, prompt, sources, intervalMinutes,
-      enabled: true, createdAt: iso(), next: now() + intervalMinutes * 60000, history: [], baseline: {}, ...(p.draftId ? { draftId: p.draftId } : {}) };
+      enabled: true, endAfterChange: p.endAfterChange === true, expiresAt, revision: 1, createdAt: iso(), next: now() + intervalMinutes * 60000, history: [], baseline: {}, ...(p.draftId ? { draftId: p.draftId } : {}) };
     updateState((st) => {
       st.agentScans ??= [];
       if (st.agentScans.length >= MAX_SCANS) throw Error("Remove a scan before adding another (limit 40).");
@@ -133,22 +146,36 @@ function createScanScheduler({ getState, readState, updateState, search, open, c
     return view(scan);
   }
 
-  async function run(id, { manual = false } = {}) {
+  async function run(id, { manual = false, requestId = null, expectedRevision = null } = {}) {
     const s = find(id);
     if (closed || !s) throw Error("That scan is unavailable.");
+    if (s.endReason || s.lastRun?.status === "expired") return {...structuredClone(s.lastRun || view(s)),replayed:true};
+    const revision = Number.isInteger(s.revision) ? s.revision : 1;
+    if (s.expiresAt && Date.parse(s.expiresAt) <= now()) {
+      if(active.has(id))return {...s.activeRun,status:"checking",replayed:true};
+      return expire(id);
+    }
+    if (manual && requestId) {
+      if (s.activeRun?.requestId===requestId) return {...s.activeRun,status:"checking",replayed:true};
+      const previous = [s.lastRun, ...(s.history || [])].find((run) => run?.requestId === requestId);
+      if (previous) return { ...structuredClone(previous), replayed: true };
+    }
+    if (manual && expectedRevision != null && Number(expectedRevision) !== revision) throw Error("This scan changed. Refresh it before running again.");
     if (!s.enabled) throw Error("Resume the scan before running it.");
     if (active.has(id)) throw Error("This scan is already checking its sources.");
     if (active.size >= 2) throw Error("Two scans are already running. Try again when one finishes.");
     if (!conversation(s.conversationId)) throw Error("That scan's chat was removed.");
     const runId = randomUUID(), began = iso();
-    const token = { runId, cancelled: false, removed: false, conversationId: s.conversationId };
+    const token = { runId, requestId: requestId || randomUUID(), revision, cancelled: false, stopRequested: false, removed: false, conversationId: s.conversationId };
     active.set(id, token);
-    const receipt = { scanId: id, runId, status: "checking", startedAt: began, completedAt: null, sources: [], changes: [], manual };
+    const receipt = { scanId: id, runId, requestId: token.requestId, revision, status: "checking", startedAt: began, completedAt: null, sources: [], changes: [], manual, destination: { kind: "chat", conversationId: s.conversationId }, model: null };
+    if (!manual && s.next && now()-s.next >= s.intervalMinutes*60000)
+      receipt.delayNote="Missed checks were combined into one run when the worker became available.";
     token.receipt = receipt;
     const baseline = structuredClone(s.baseline || {});
-    const isCancelled = () => closed || token.cancelled || !find(id)?.enabled;
+    const isCancelled = () => closed || token.cancelled || !find(id)?.enabled || (find(id)?.expiresAt && Date.parse(find(id).expiresAt) <= now());
     try {
-      patch(id, (x, st) => { x.activeRun = { runId, startedAt: began }; publishReceipt(st, s.conversationId, receipt, "Checking selected sources…", "scan-progress"); });
+      patch(id, (x, st) => { x.activeRun = { runId, requestId: token.requestId, startedAt: began }; publishReceipt(st, s.conversationId, receipt, "Checking selected sources…", "scan-progress"); });
       notify({ conversationId: s.conversationId });
       for (const source of s.sources) {
         if (isCancelled()) break;
@@ -186,24 +213,41 @@ function createScanScheduler({ getState, readState, updateState, search, open, c
         notify({ conversationId: s.conversationId });
       }
       const passed = receipt.sources.filter((r) => r.status === "checked").length;
-      receipt.status = isCancelled() ? "cancelled" : !passed ? "failed" : passed < s.sources.length ? "partial" : receipt.sources.every((r) => r.baseline) ? "baseline" : receipt.changes.length ? "changed" : "unchanged";
-      if (receipt.status === "cancelled") for (const row of receipt.sources) if (row.status === "checking") row.status = "cancelled";
+      const expiredDuringRun = Boolean(find(id)?.expiresAt && Date.parse(find(id).expiresAt) <= now());
+      receipt.status = expiredDuringRun ? "expired" : isCancelled() ? "cancelled" : !passed ? "failed" : passed < s.sources.length ? "partial" : receipt.sources.every((r) => r.baseline) ? "baseline" : receipt.changes.length ? "changed" : "unchanged";
+      if (receipt.status === "expired") { receipt.error = "Watch reached its configured time limit before this check completed. No completed check is claimed."; for (const row of receipt.sources) if (row.status === "checking") row.status = "expired"; }
+      if (receipt.status === "cancelled") { receipt.stopRequested = token.stopRequested === true; for (const row of receipt.sources) if (row.status === "checking") row.status = "cancelled"; }
       receipt.changes = receipt.changes.slice(0, 64);
       receipt.completedAt = iso();
       if (token.removed) return receipt;
       patch(id, (x, st) => {
-        x.activeRun = null; x.next = now() + x.intervalMinutes * 60000;
-        receipt.nextAt = x.enabled ? iso(x.next) : null;
-        if (receipt.status !== "cancelled") x.baseline = baseline;
+        x.activeRun = null;
+        const expired = x.expiresAt && Date.parse(x.expiresAt) <= now();
+        const endedForChange = x.endAfterChange && receipt.status === "changed";
+        if (expired || endedForChange || receipt.status === "expired") { x.enabled = false; x.next = null; x.endReason = expired || receipt.status === "expired" ? "time-limit" : "first-verified-change"; }
+        else if (!(manual && token.stopRequested && x.next>now())) x.next = now() + x.intervalMinutes * 60000;
+        receipt.endReason = x.endReason || null;
+        receipt.nextAt = x.enabled && (!x.expiresAt || x.next<Date.parse(x.expiresAt)) ? iso(x.next) : null;
+        receipt.coverage = { checked: passed, total: s.sources.length, failed: receipt.sources.filter((r) => r.status === "failed").length };
+        // A partial check must not consume the first change before a complete comparison.
+        if (["baseline","changed","unchanged"].includes(receipt.status)) x.baseline = baseline;
         if (["baseline", "changed", "unchanged"].includes(receipt.status)) x.lastSuccessAt = receipt.completedAt;
-        x.lastRun = receipt; x.history = [receipt, ...(x.history || [])].slice(0, 10);
-        const summary = { baseline: "First scan completed. A baseline is saved for future comparisons.", changed: `${receipt.changes.length} new or changed result(s) found.`, unchanged: "Scan completed. No changes found in the selected results.", partial: "Scan incomplete: some sources could not be checked.", failed: "Scan failed: no source was successfully checked.", cancelled: "Scan stopped. No completed check is claimed." }[receipt.status];
+        x.lastRun = receipt; x.history = [receipt, ...(x.history || [])].slice(0, 10); x.revision = (Number.isInteger(x.revision) ? x.revision : 1) + 1;
+        const summary = { baseline: "First scan completed. A baseline is saved for future comparisons.", changed: `${receipt.changes.length} new or changed result(s) found.`, unchanged: "Scan completed. No changes found in the selected results.", partial: "Scan incomplete: some sources could not be checked.", failed: "Scan failed: no source was successfully checked.", cancelled: "Scan stopped. No completed check is claimed.", expired: "Scan reached its time limit. No completed check is claimed." }[receipt.status];
         publishReceipt(st, s.conversationId, receipt, `${summary} Checked ${passed} of ${s.sources.length} selected source(s).`, "scan-result");
       });
       notify({ conversationId: s.conversationId, title: ["changed", "partial", "failed"].includes(receipt.status) ? "Scheduled scan: " + receipt.status : undefined,
         body: receipt.status === "changed" ? `${receipt.changes.length} new or changed results in ${s.prompt}` : "Open the chat for sources and the scan receipt." });
       return receipt;
     } finally { active.delete(id); }
+  }
+  function expire(id) {
+    const s = find(id);
+    if (!s || s.endReason === "time-limit" || s.lastRun?.status === "expired") return s ? structuredClone(s.lastRun || view(s)) : null;
+    const receipt = { scanId: s.id, runId: randomUUID(), requestId: randomUUID(), status: "expired", startedAt: null, completedAt: iso(), sources: [], changes: [], coverage: { checked: 0, total: s.sources?.length || 0, failed: 0 }, error: "Watch ended at its configured time limit. No check was run.", endReason: "time-limit", nextAt: null, destination: { kind: "chat", conversationId: s.conversationId } };
+    patch(id, (x, st) => { x.enabled = false; x.next = null; x.endReason = "time-limit"; x.activeRun = null; x.lastRun = receipt; x.history = [receipt, ...(x.history || [])].slice(0, 10); x.revision = (Number.isInteger(x.revision) ? x.revision : 1) + 1; publishReceipt(st, x.conversationId, receipt, receipt.error, "scan-result"); });
+    notify({ conversationId: s.conversationId });
+    return structuredClone(receipt);
   }
   async function tick() {
     if (closed) return [];
@@ -214,7 +258,9 @@ function createScanScheduler({ getState, readState, updateState, search, open, c
     const done = [];
     try {
       // Coalesce missed intervals into one read, never replay a burst after sleep.
-      for (const s of read()) if (s.enabled && s.next <= now() && !active.has(s.id) && active.size < 2) {
+      for (const s of read()) {
+        if (s.enabled && s.expiresAt && Date.parse(s.expiresAt) <= now() && !active.has(s.id)) { expire(s.id); continue; }
+        if (!(s.enabled && s.next <= now() && !active.has(s.id) && active.size < 2)) continue;
         if (!conversation(s.conversationId)) { patch(s.id, (x) => { x.enabled = false; }); continue; }
         done.push(await run(s.id).catch(() => ({ scanId: s.id, status: "failed" })));
       }
@@ -253,11 +299,26 @@ function createScanScheduler({ getState, readState, updateState, search, open, c
   async function rpc(action, p = {}) {
     if (action === "list") return snapshot();
     if (action === "create") return create(p);
-    if (action === "runNow") return run(String(p.id || ""), { manual: true });
+    if (action === "runNow") return run(String(p.id || ""), { manual: true, requestId: p.requestId ? clean(p.requestId, 120) : null, expectedRevision: p.expectedRevision });
+    if (action === "setLimits") {
+      const id = String(p.id || ""), s = find(id); if (!s) throw Error("That scan was removed.");
+      if (s.endReason || s.lastRun?.status === "expired" || (s.expiresAt && Date.parse(s.expiresAt)<=now())) throw Error("This watch ended. Create a new watch to start again.");
+      if (active.has(id)) throw Error("Wait for this check to finish before changing its limits.");
+      if (p.expectedRevision != null && Number(p.expectedRevision) !== (Number.isInteger(s.revision) ? s.revision : 1)) throw Error("This watch changed. Refresh it before saving limits.");
+      const expiresAt = expiry(p.expiresAt, now());
+      patch(id, (x) => { x.endAfterChange = p.endAfterChange === true; x.expiresAt = expiresAt; x.revision = (Number.isInteger(x.revision) ? x.revision : 1) + 1; });
+      return view(find(id));
+    }
+    if (action === "stopRun") {
+      const token = active.get(String(p.id || ""));
+      if (token && (!p.runId || p.runId === token.runId)) { token.stopRequested = true; token.cancelled = true; }
+      return snapshot();
+    }
     if (action === "setEnabled") {
       if (!find(p.id)) throw Error("That scan was removed.");
+      if (p.enabled === true && (find(p.id)?.endReason || find(p.id)?.lastRun?.status === "expired" || Date.parse(find(p.id)?.expiresAt)<=now())) throw Error("This watch ended. Create a new watch to start again.");
       if (active.has(p.id)) active.get(p.id).cancelled = true;
-      patch(p.id, (x) => { x.enabled = p.enabled === true; if (x.enabled) x.next = now() + x.intervalMinutes * 60000; });
+      patch(p.id, (x) => { x.enabled = p.enabled === true; x.revision = (Number.isInteger(x.revision) ? x.revision : 1) + 1; if (x.enabled) x.next = now() + x.intervalMinutes * 60000; });
       return snapshot();
     }
     if (action === "remove") {

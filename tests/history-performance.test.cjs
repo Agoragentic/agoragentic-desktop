@@ -101,7 +101,7 @@ test("a heartbeat keeps the newest activity accepted by the thread refresh", asy
   const thread = { isConnected: true, scrollHeight: 0, scrollTop: 0, clientHeight: 0, querySelector: () => null };
   const drawn = [];
   const context = {
-    chat, thread, id: "current", activeId: "current", page: "chat", historyWindows: new Map(),
+    chat, thread, id: "current", activeId: "current", page: "chat", historyWindows: new Map(), sending: new Map(), pending: null,
     api: { chat: async () => updated, scans: async () => ({ heartbeats: [] }) },
     drawActivity: trail => drawn.push(trail), renderedMessages: [],
     timelineDelta: () => ({ trim: 0, appendFrom: 0 }), timelineKey: () => "",
