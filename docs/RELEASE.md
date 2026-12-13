@@ -1,22 +1,16 @@
-# Agoragentic Desktop 0.19.22
+# Agoragentic Desktop 0.19.23
 
-## See what needs your attention
+## Use a model you already run in Magnitude
 
-Open **Work → Today’s brief** for approvals, open drafts, upcoming deadlines, reminders and recent results. Jump back to a linked conversation to take action. **Schedule & sources** lets you choose a daily brief time, quiet hours and a daily alert limit.
+Start Magnitude separately and choose a local model there. In **Settings → Runtimes**, choose **Find local model servers**, pick the model, then **Test selected model** and **Use**. Switch back from **Change model** in chat. You can also assign a saved model to an agent or background work.
 
-The brief works from saved information on your computer. Separate, optional checks use supported managed Outlook and Slack connections and can cache results locally. Google Workspace remains a manual, read-only pilot. The brief can display previously saved calendar entries. Desktop must be running and awake to check for updates to your work.
+The short connection test can request a visible reply without reasoning when the model supports it. Your regular chat keeps its own model settings. Magnitude is optional and this update keeps your existing model selection. See the [setup guide](https://github.com/Agoragentic/agoragentic-desktop/blob/desktop-v0.19.23/docs/MAGNITUDE.md).
 
-## Stay in the conversation
+## Keep working in Game Mode
 
-Review work in progress, edit a queued follow-up, stop a reply or inspect a scheduled run from chat. See which sources a watch checked, pause it, or set it to end after a verified change or a deadline. Incomplete reads keep the last successful comparison. An interrupted follow-up stays available for review.
+Desktop lets one background request at a time start on local model servers in Game Mode, down from two. New background work waits while a foreground request is active or memory is tight. Scheduled chats can retry without holding up the rest of the schedule. Work already running can finish.
 
-## Give agents clearer assignments
-
-Room agents get a focused brief for each step. In a contest, each agent prepares an independent answer. Prime can find tools beyond its initial shortlist, and the usual approval rules still apply. Review and restore eligible skill versions, archive memory notes, or export an inactive n8n draft for inspection before connecting it.
-
-## Windows dependency update
-
-Desktop now ships `cross-spawn` 7.1.2 for the MCP SDK. This includes the fix for [CVE-2026-137199](https://github.com/advisories/GHSA-ghv9-86vm-4v8m) reported in [#49](https://github.com/Agoragentic/agoragentic-desktop/issues/49).
+Magnitude controls its own GPU, RAM and SSD use. Desktop does not install or stop its service. Choose a local model in Magnitude if your work needs to stay on this computer.
 
 ## Updating
 

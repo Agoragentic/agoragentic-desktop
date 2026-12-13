@@ -64,3 +64,40 @@ test("proofs are single-use, exact and expire against an injected clock",async()
   await assert.rejects(api("selectServer",{id:"magnitude",proof:fresh.proof,endpoint:fresh.endpoint,model:fresh.model}),/test again/);
 });
 
+
+test("a short Magnitude test uses the selected model's advertised reasoning options and releases its lease", async () => {
+  const endpoint = "http://127.0.0.1:10100/inference/v1";
+  const { serverProbeOptions } = require("../src/desktop-runtimes.cjs");
+  const listing = { data: [
+    { id: "normal", reasoning: { supported_efforts: ["high"] } },
+    { id: "test", reasoning: { supported_efforts: ["none", "high"] } },
+  ] };
+  assert.deepEqual(serverProbeOptions(endpoint, "normal", listing), {});
+  assert.deepEqual(serverProbeOptions("http://localhost:1234/v1", "test", listing), {});
+  assert.deepEqual(serverProbeOptions(endpoint, "test", {}), {});
+  let active = 0, fail = false;
+  const api = createDesktopRuntimes({
+    loopbackEndpoints: [{ id: "magnitude", label: "Magnitude", endpoint }],
+    beginServer: async (settings, options) => {
+      assert.equal(settings.model, "test");
+      assert.equal(options.kind, "foreground");
+      active++;
+      return { release: () => { active--; } };
+    },
+    fetchImpl: async (url, options) => {
+      if (url.endsWith("/models")) return { ok: true, json: async () => listing };
+      assert.equal(active, 1);
+      if (fail) return { ok: false, status: 503 };
+      const body = JSON.parse(options.body);
+      return { ok: true, json: async () => ({ choices: [{ message: {
+        content: body.reasoning_effort === "none" ? "READY" : "",
+      } }] }) };
+    },
+  });
+  const request = { id: "magnitude", model: "test" };
+  assert.equal((await api("testServer", request)).runnable, true);
+  assert.equal(active, 0);
+  fail = true;
+  assert.match((await api("testServer", request)).reason, /503/);
+  assert.equal(active, 0);
+});

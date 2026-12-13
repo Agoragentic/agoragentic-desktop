@@ -37,7 +37,7 @@ jobs:
       - name: Check main process and UI syntax
         run: node scripts/check-source-syntax.cjs
       - name: Check optional local model servers
-        run: node --test tests/desktop-runtimes.test.cjs tests/local-server-models.test.cjs tests/magnitude-integration.test.cjs tests/prime-agent.test.cjs tests/pi-runtime.test.cjs tests/model-lanes.test.cjs
+        run: node --test tests/desktop-runtimes.test.cjs tests/local-server-models.test.cjs tests/magnitude-integration.test.cjs tests/setup-managed-resources.test.cjs tests/prime-agent.test.cjs tests/pi-runtime.test.cjs tests/model-lanes.test.cjs
       - name: Check bundled portraits and bounded playback
         shell: bash
         run: |

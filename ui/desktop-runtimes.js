@@ -41,7 +41,7 @@ export async function mountRuntimes(root, app, { embedded = false } = {}) {
     const local = section("Local model servers");
     local.append(el("p","muted",data.selectedServer.reason));
     const found = el("div","stack");
-    local.append(el("p","muted","Magnitude uses its own GPU, RAM and SSD resource manager. Desktop only tests and selects its local OpenAI-compatible endpoint; it does not install, start or stop Magnitude."));
+    local.append(el("p","muted","Start Magnitude separately, then find and test a model here. Game Mode limits background requests. Magnitude manages its own GPU, RAM and SSD use."));
     local.append(button("Find local model servers", async () => {
       found.replaceChildren(el("p","muted","Finding local model servers…"));
       try {

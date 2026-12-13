@@ -82,7 +82,13 @@ function harness({ query = async () => ({ choices: [{ message: { content: "Ready
     resourceLeases,
     engine,
     connectLibrary: async id => engine.connect({ modelId: id }),
-    beginManagedLocal: (settings, options) => localExecution.begin(settings, options),
+    beginManagedLocal: (settings, options) => {
+      if (settings.provider !== "server") return localExecution.begin(settings, options);
+      return require("../src/server-execution.cjs").createServerExecution({
+        normalizeEndpoint: require("../src/chat.cjs").normalizeEndpoint,
+        acquireResourceLease: async () => { active++; return () => { active--; }; },
+      }).begin(settings, options);
+    },
     withResourceLease: async (_kind, work) => {
       active++;
       try { return await work(); }
@@ -97,7 +103,7 @@ function harness({ query = async () => ({ choices: [{ message: { content: "Ready
     Error,
     String,
     JSON,
-    require,
+    require: require("node:module").createRequire(path.join(repo, "src", "main.cjs")),
   };
   const setup = vm.runInNewContext(`${setupSource}\nsetup`, context, { filename: "src/main.cjs#setup" });
   return { setup, context, get active() { return active; }, get acquireAttempts() { return acquireAttempts; }, get queryCalls() { return queryCalls; } };
@@ -112,7 +118,7 @@ test("actual setup.verify admits starter before active count and releases after 
   assert.equal(f.acquireAttempts, 1);
 });
 
-test("actual setup.verify retains selected library provenance and server verification bypasses local admission", async () => {
+test("actual setup.verify retains selected library provenance and server verification bypasses bundled engine selection", async () => {
   const library = harness();
   const libraryProof = await library.setup("verify", { provider: "library", id: "selected" });
   assert.deepEqual({ provider: libraryProof.provider, libraryId: libraryProof.libraryId, sha256: libraryProof.sha256, path: libraryProof.path }, { provider: "library", libraryId: "selected", sha256: "sha", path: "D:/selected.gguf" });
@@ -121,6 +127,18 @@ test("actual setup.verify retains selected library provenance and server verific
   const serverProof = await server.setup("verify", { provider: "server", endpoint: "http://127.0.0.1:1/v1", model: "server-model" });
   assert.equal(serverProof.provider, "server");
   assert.equal(server.acquireAttempts, 0);
+});
+
+test("Magnitude setup uses a short visible reply and releases the foreground lease", async () => {
+  const f = harness({query: async (_endpoint, route, options, _timeout, _fetch, status) => {
+    assert.equal(status.active, 1);
+    if (route === "/models") return {data:[{id:"m",reasoning:{supported_efforts:["none","high"]}}]};
+    assert.equal(JSON.parse(options.body).reasoning_effort, "none");
+    return {choices:[{message:{content:"Ready"}}]};
+  }});
+  await f.setup("verify", { provider: "server", endpoint: "http://127.0.0.1:10100/inference/v1", model: "m" });
+  assert.equal(f.active, 0);
+  assert.equal(f.queryCalls, 2);
 });
 
 test("actual setup.verify keeps selected library model and disables fallback", async () => {

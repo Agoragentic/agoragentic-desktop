@@ -304,6 +304,7 @@ async function start() {
     onChange: () => sendModelState(),
   });
   const gameMode = () => game.snapshot().active;
+  let serverExecution;
   const { createLocalExecution, hasImages, imagesToOpenAI } = require("./local-execution.cjs");
   const localExecution = createLocalExecution({ engine, library, gameMode, coordinator: resourcePlans, readSnapshot: readPlanSnapshot,
     shutdownSignal: resourceShutdown.signal, platform: process.platform,
@@ -312,7 +313,7 @@ async function start() {
   const beginManagedLocal = async (settings, options = {}) => {
     if (settings.provider === "server") {
       if (options.vision) throw Error("Choose the Liquid Fusion vision model for image attachments.");
-      return { config: { endpoint: normalizeEndpoint(settings.endpoint), model: settings.model }, release() {} };
+      return serverExecution.begin(settings, options);
     }
     try { return await localExecution.begin({ ...settings, resourceFallback: settings.resourceFallback !== false && store.getState().settings?.resourceFallback !== false, model: settings.model || store.getState().modelLibrary?.selected }, options); }
     catch (error) {
@@ -343,35 +344,10 @@ async function start() {
     },
   });
   const touchResource = (id = "work") => resourceManager.touchResource(id);
-  async function acquireResourceLease(kind, admissionKind = "foreground", signal = null, targetKind = resourceTargets[kind] || "all") {
-    const combined = signal ? AbortSignal.any([signal, resourceShutdown.signal]) : resourceShutdown.signal;
-    let lease;
-    for (;;) {
-      if (admissionKind === "background") {
-        // Autonomous work waits in bounded, cancellable cadence slices. It is
-        // not failed or converted to cloud work merely because a sample is
-        // stale/constrained; the next slice rechecks fresh main-process state.
-        await resourceManager.waitForAdmission("background", { signal: combined, intervalMs: 1000, targetKind });
-      }
-      const id = kind + ":" + randomUUID();
-      lease = resourceManager.begin(id, admissionKind, targetKind);
-      if (lease.started) {
-        // Keep the id private to the returned release closure.
-        resourceLeases[kind]++;
-        touchResource(kind);
-        let released = false;
-        return () => {
-          if (released) return;
-          released = true;
-          resourceLeases[kind]--;
-          resourceManager.end(id);
-          touchResource(kind);
-        };
-      }
-      if (admissionKind !== "background") break;
-    }
-    if (!lease.started) throw Error(lease.reason || "Local work is unavailable.");
-  }
+  const acquireResourceLease = require("./resource-manager.cjs").createResourceLeaseAcquirer(
+    resourceManager, resourceLeases, resourceTargets, resourceShutdown.signal,
+  );
+  serverExecution = require("./server-execution.cjs").createServerExecution({ acquireResourceLease, normalizeEndpoint, gameMode, shutdownSignal: resourceShutdown.signal });
   async function withResourceLease(kind, work, admissionKind = "foreground", signal = null, targetKind = resourceTargets[kind] || "all") {
     const release = await acquireResourceLease(kind, admissionKind, signal, targetKind);
     try { return await work(); }
@@ -867,7 +843,7 @@ async function start() {
       if (!["starter", "server", "library"].includes(input.provider))
         throw new Error("Choose a local model to verify.");
       const session = input.provider === "server"
-        ? { config: { endpoint: normalizeRuntimeEndpoint(input.endpoint, store.getState().agentRuntime || "prime"), model: String(input.model || "").trim() }, release() {} }
+        ? await beginManagedLocal({ provider: "server", endpoint: normalizeRuntimeEndpoint(input.endpoint, store.getState().agentRuntime || "prime"), model: input.model }, { kind: "foreground" })
         : await beginManagedLocal(
             input.provider === "library" ? { provider: "library", model: input.id, resourceFallback: false } : { provider: "starter", resourceFallback: false },
             { kind: "foreground" },
@@ -877,6 +853,11 @@ async function start() {
         if (!config.model) throw new Error("Choose a model first.");
       const headers = { "Content-Type": "application/json" };
       if (config.token) headers.Authorization = "Bearer " + config.token;
+      let probe = {};
+      if (input.provider === "server" && config.endpoint.endsWith("/inference/v1")) {
+        const listing = await query(config.endpoint, "/models", {}, 2500, fetch);
+        probe = require("./desktop-runtimes.cjs").serverProbeOptions(config.endpoint, config.model, listing);
+      }
       const askedAt = Date.now();
       const testedItem = input.provider === "library" ? store.getState().modelLibrary?.models?.[input.id] : null;
       const data = await query(
@@ -893,6 +874,7 @@ async function start() {
             ...(input.provider === "library"
               ? { chat_template_kwargs: { enable_thinking: false } }
               : {}),
+            ...probe,
             max_tokens: 64,
             temperature: 0,
             stream: false,
@@ -1438,6 +1420,7 @@ async function start() {
     return userProfile("addSource",{kind:"file",title:path.basename(src),text,...extra});
   }
   const runtimes = require("./desktop-runtimes.cjs").createDesktopRuntimes({
+    beginServer: beginManagedLocal,
     resources:modelDirectory, nativeResources, appVersion:app.getVersion(), getState:store.getState,
     setRuntime: mode=>store.updateState(state=>{if(state.settings?.provider==="server")normalizeRuntimeEndpoint(state.settings.endpoint,mode);state.agentRuntime=mode;}),
     selectServer: async ({endpoint,model})=>{

@@ -498,7 +498,7 @@ function createChat({
         }
         if (laneInfo?.lane === "work") lanes.log({ lane: "work", reason: laneInfo.laneReason, by: decision.by, ms: decision.ms });
       }
-      if (beginLocal && (local || state.settings.provider === "library")) {
+      if (beginLocal && (local || state.settings.provider === "library" || state.settings.provider === "server")) {
         const resourceState = (waiting, meta = {}) => {
           const reason = waiting ? meta.reason || "Waiting for local memory" : null;
           if (waitReason === reason || (waitReason === undefined && !waiting)) return;
@@ -520,12 +520,15 @@ function createChat({
           });
           onActivity?.(input.id);
         };
-        localSession = await beginLocal(state.settings, {
+        const settings = state.settings.provider === "server"
+          ? { ...state.settings, endpoint: normalizeRuntimeEndpoint(state.settings.endpoint, state.agentRuntime || "prime") }
+          : state.settings;
+        localSession = await beginLocal(settings, {
           kind: input.scheduled ? "background" : "foreground", signal, deferIfWaiting: Boolean(scheduledRun && !inFlightSaved),
           onWait: meta => resourceState(true, meta), onReady: () => resourceState(false),
         });
         releaseResourceLease = localSession.release;
-      } else if (acquireResourceLease && (local || state.settings.provider === "library")) {
+      } else if (acquireResourceLease && (local || state.settings.provider === "library" || state.settings.provider === "server")) {
         releaseResourceLease = await acquireResourceLease("work", input.scheduled ? "background" : "foreground", controller.signal, local ? "ram" : "all");
       }
       const usePi = !hosted && !conversation.roomId && state.agentRuntime === "pi" && piTurn;
