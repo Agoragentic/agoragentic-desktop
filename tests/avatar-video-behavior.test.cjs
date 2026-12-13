@@ -179,6 +179,29 @@ test("a second pause cancels all late retries and stale decoders cannot poison t
   assert.deepEqual(h.controller.snapshot().failed, []);
   h.controller.dispose();
 });
+test("a proven clip gets one bounded decode retry even outside the wake window", async t => {
+  t.mock.timers.enable({ apis: ["setTimeout"] });
+  const h=harness(), item=h.add(23);
+  h.visible([item.c]); await h.flush();
+  const original=h.videos[0];
+  original.tick(); original.tick();
+  h.controller.setResourceState({level:"constrained"}); await h.flush();
+  t.mock.timers.tick(30000);
+  original.error={code:3}; original.emit("error"); await h.flush();
+  assert.deepEqual(h.controller.snapshot().interrupted,["23:idle"]);
+  t.mock.timers.tick(500); await h.flush();
+  const replacement=h.videos[1];
+  assert.match(replacement.src,/retry=1/);
+  assert.equal(h.controller.snapshot().frameLimit,8);
+  const before=item.c.draws;
+  replacement.tick(0); replacement.tick(60); replacement.tick(125);
+  assert.equal(item.c.draws,before+2);
+  replacement.error={code:3}; replacement.emit("error"); await h.flush();
+  t.mock.timers.tick(60000); await h.flush();
+  assert.equal(h.videos.length,2);
+  assert.deepEqual(h.controller.snapshot().failed,["23:idle"]);
+  h.controller.dispose();
+});
 test("late recovery expires and an unrelated error cannot restart playback", async t => {
   t.mock.timers.enable({ apis: ["setTimeout"] });
   const h = harness(), a = h.add();

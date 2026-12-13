@@ -73,9 +73,10 @@ export function createAvatarLoopController(env) {
     if (recentErrors.length > limit) recentErrors.shift();
     // A play rejection or media error may arrive after the wake check, even
     // after frames were painted. Keep the retry budget independent of its timer.
-    // New portraits get one startup retry. Once painted, only a recent
-    // resume (five seconds) can make a later failure eligible for retry.
-    if ((recoveryTimer !== null || !played.has(key)) && !retried.has(key)) {
+    // A hardware decoder can fail on a loop boundary well after startup.
+    // MEDIA_ERR_DECODE shares the single retry budget with startup and wake.
+    const decodeError = kind === "media" && video.error?.code === 3;
+    if ((decodeError || recoveryTimer !== null || !played.has(key)) && !retried.has(key)) {
       interrupted.add(key);
       if (wakeTimer === null && retryTimer === null) retryTimer = setTimeout(retryInterrupted, 500);
     } else failed.add(key);
@@ -208,7 +209,8 @@ export function createAvatarLoopController(env) {
       stream.refs = refs;
       stream.limited = saving;
       // Reduce decoding work as well as limiting canvas paints.
-      stream.video.playbackRate = saving ? 2 / 3 : level() === "calm" ? 0.8 : level() === "lively" ? 1.15 : 1;
+      const rate = saving ? 2 / 3 : level() === "calm" ? 0.8 : level() === "lively" ? 1.15 : 1;
+      if (stream.video.playbackRate !== rate) stream.video.playbackRate = rate;
       start(stream);
     }
   }

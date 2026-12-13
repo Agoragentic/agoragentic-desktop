@@ -44,8 +44,10 @@ The normal stream limit returns after all these conditions clear.
 Offscreen or removed portraits release their decoder when no other visible
 canvas uses it. Critical memory pressure, a hidden or minimized window,
 screen lock, reduced motion and the Off preference stop playback and restore
-the painting. These conditions are independent. Failed media stays on its static
-fallback for the renderer session instead of retrying continuously.
+the painting. These conditions are independent. A decoder error during playback
+can trigger the same single retry as a startup or restore failure. If the retry
+fails, the painting stays visible. A later wake can restart a clip that has
+already played successfully.
 
 The workspace protocol serves only its existing flat asset allowlist, with
 MP4 MIME support and the local streaming privilege. CSP permits same-origin
