@@ -28,7 +28,13 @@ let app;
   const hero=page.locator('.workroom-cover');
   await hero.waitFor();
   const resource = level => windowHandle.evaluate((win, level) => win.webContents.send("desk:resource-state", {level}), level);
-  await page.evaluate(async () => { window.playbackProbe = (await import("./avatar-video.js")).avatarPlaybackState; });
+  await page.evaluate(async () => {
+    window.playbackProbe = (await import("./avatar-video.js")).avatarPlaybackState;
+    window.artworkSample = 0;
+    window.workspace.onResourceState(state=>{
+      if (Object.hasOwn(state,"capturedAt")) window.artworkSample++;
+    });
+  });
   await resource("normal");
   await page.waitForFunction(()=>Array.from(document.querySelectorAll('.agent-artwork canvas')).length===3 && Array.from(document.querySelectorAll('.agent-artwork canvas')).every(c=>c._motion || c.dataset.avatarLoop));
   await page.waitForFunction(()=>Array.from(document.querySelectorAll('.agent-artwork canvas')).filter(c=>c.dataset.avatarLoop).length>=2);
@@ -39,26 +45,37 @@ let app;
   const playback=await portrait.evaluate(c=>({species:c.title,rosterId:c.dataset.avatarLoop,state:c.dataset.avatarLoopState,videoBacked:!c._motion}));
   assert.equal(playback.state,'idle');
   assert.equal(playback.videoBacked,true);
+  // Live telemetry publishes every five seconds, on the same IPC channel as
+  // our test inputs. Start each measured window just after a real sample,
+  // so a fresh reading cannot silently replace the condition under test.
+  async function afterLiveSample() {
+    const previous = await page.evaluate(()=>window.artworkSample);
+    await page.waitForFunction(n=>window.artworkSample>n,previous,{polling:30,timeout:15000});
+    return page.evaluate(()=>window.artworkSample);
+  }
   const limitedRuns = [];
-  async function checkLimited(reason) {
+  async function checkLimited(reason, sampleNumber) {
     await page.waitForFunction(() => {
       const state = window.playbackProbe();
       return state.frameLimit === 8 && state.streams === 1;
     },null,{polling:50,timeout:5000});
-    const sample = await page.evaluate(async () => {
+    const sample = await page.evaluate(async sampleNumber => {
       const [active,...rest] = document.querySelectorAll(".agent-artwork canvas[data-avatar-loop]");
       const stills = rest.map(c=>c.toDataURL());
       let last = active.toDataURL(), changes = 0;
       const start = performance.now();
       for (let i = 0; i < 16; i++) {
         await new Promise(r=>setTimeout(r,65));
+        if (window.artworkSample!==sampleNumber) throw Error("Live telemetry superseded the playback test input");
+        const state=window.playbackProbe();
+        if (state.frameLimit!==8 || state.streams!==1) throw Error("Lost limited playback during measurement");
         const next = active.toDataURL();
         if (next !== last) changes++;
         last = next;
       }
       return { elapsed:performance.now()-start, changes, key:active.dataset.avatarLoop+":idle",
         staticOthers:rest.length===2 && rest.every((c,i)=>c.toDataURL()===stills[i]), state:window.playbackProbe() };
-    });
+    }, sampleNumber);
     console.log("Limited portrait",reason,JSON.stringify(sample));
     assert.deepEqual(sample.state.keys,[sample.key]);
     assert.equal(sample.state.frameLimit,8);
@@ -66,8 +83,9 @@ let app;
     assert.ok(sample.changes >= 2 && sample.changes <= Math.floor(sample.elapsed / 125)+1,reason+" must honor the paint budget");
     limitedRuns.push({reason,...sample});
   }
+  const memorySample=await afterLiveSample();
   await resource("constrained");
-  await checkLimited("constrained");
+  await checkLimited("constrained",memorySample);
   await resource("critical");
   await page.waitForFunction(()=>window.playbackProbe().paused && !window.playbackProbe().streams);
   const pressureFrame=await portrait.evaluate(c=>c.toDataURL());
@@ -116,8 +134,9 @@ let app;
   }
   await gameMode("on");
   await page.waitForFunction(()=>window.artworkPower?.active===true);
+  const gameSample=await afterLiveSample();
   await resource("normal");
-  await checkLimited("game-mode");
+  await checkLimited("game-mode",gameSample);
   // Exercise the production room component with two synthetic live tasks.
   // Only the owner named by the current summary should get the single slot.
   await hero.evaluate(async host=>{
@@ -189,6 +208,11 @@ let app;
     }
     return results;
   });
+  // Decoding all 200 clips spans multiple telemetry updates. Explicitly
+  // establish headroom again before checking the working-loop transition.
+  await afterLiveSample();
+  await resource("normal");
+  await page.waitForFunction(()=>window.playbackProbe().streams>=3);
   await page.evaluate(async()=>{const {setAvatarWorking}=await import('./avatar-gen.js');setAvatarWorking(document.querySelector('.agent-artwork'),true);});
   await page.waitForFunction(()=>document.querySelector('.agent-artwork canvas[data-avatar-loop]')?.dataset.avatarLoopState==='working');
   const workingFrame=await portrait.evaluate(c=>c.toDataURL());
