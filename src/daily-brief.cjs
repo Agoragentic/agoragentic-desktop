@@ -59,9 +59,9 @@ function dailyView(s, at=new Date()){
     if(c.restoredFrom)continue;
     const sent=new Map((c.actionReceipts||[]).map(r=>[r.draftId,r.status]));
     const recent=(c.messages||[]).slice(-128);
-    for(const m of recent)if(m.privateWork && m.followUpDraft && m.draftId && !sent.has(m.draftId))
+    for(const m of recent)if(m.privateWork && m.followUpDraft && m.draftId && (!sent.has(m.draftId) || sent.get(m.draftId)==="rejected"))
       add("Review a draft in "+(c.title||"chat"),"Needs you",c.id);
-    if([...sent.values()].some(status=>["unknown","unconfirmed"].includes(status)))
+    if([...sent.values()].some(status=>["sending","unknown","unconfirmed"].includes(status)))
       add("Check delivery before retrying in "+(c.title||"chat"),"Outcome unknown",c.id);
   }
   const seenTasks=new Set();

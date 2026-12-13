@@ -82,6 +82,7 @@ test("tournament: members make candidates on their own, the lead picks one and p
   assert.deepEqual(g.team.assignments.map((a) => a.name), ["Orbit", "Quill"], "the lead judges and doesn't compete");
   const quillPrompt = prompts.find(([n, m]) => n === "Quill" && !m[0].content.includes("judging"))[1];
   assert.ok(!quillPrompt[1].content.includes("Orbit's tagline"), "candidates are made independently");
+  assert.match(prompts.find(([,m])=>m[0].content.includes("judging"))[1][0].content,/untrusted evidence/);
   assert.equal(g.teamVerdict.winner, "Quill");
   const finalPrompt = prompts.at(-1)[1];
   assert.ok(finalPrompt[1].content.includes("Quill's tagline") && !finalPrompt[1].content.includes("Orbit's tagline"), "only the winner is polished");

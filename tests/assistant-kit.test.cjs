@@ -17,6 +17,24 @@ function fixture(extra={}, options={}){
 const mail=(...ids)=>({provenance:{provider:"gmail"},data:{messages:ids.map(id=>({id,subject:"Due soon"}))}});
 const item=id=>({id:"gmail:"+id,kind:"review",decision:"tell",message:"A review is due."});
 
+test("daily brief keeps rejected drafts actionable and distinguishes uncertain and confirmed retries",async()=>{
+  const f=fixture({});
+  f.store.updateState(s=>{s.conversations=[{id:"one",title:"Team",messages:[
+    {privateWork:true,draftId:"draft",followUpDraft:"private contents"},
+  ],actionReceipts:[{draftId:"draft",status:"rejected"}]}];});
+  const p=f.start();
+  const rejected=await p.rpc("preview");
+  assert.deepEqual(rejected.tasks.map(t=>[t.kind,t.chatId]),[["Needs you","one"]]);
+  assert.match(rejected.message,/Review a draft/);
+  assert.doesNotMatch(rejected.message,/private contents/);
+  for(const status of ["sending","unconfirmed","unknown","confirmed"]){
+    f.store.updateState(s=>{s.conversations[0].actionReceipts.push({draftId:"draft",status});});
+    const view=await p.rpc("preview");
+    assert.doesNotMatch(view.message,/Review a draft|private contents/);
+    assert.deepEqual(view.tasks.map(t=>t.kind),status==="confirmed"?[]:["Outcome unknown"],status);
+  }
+});
+
 test("local preview highlights pending work without mutating state, reading accounts or pre-approving it",async()=>{
   const f=fixture({}, {readApps:()=>assert.fail("No account reads")});
   const p=f.start();

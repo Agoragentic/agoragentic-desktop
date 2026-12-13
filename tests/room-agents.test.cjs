@@ -3,6 +3,7 @@ const test=require("node:test"),assert=require("node:assert/strict");
 const fs=require("node:fs"),os=require("node:os"),path=require("node:path");
 const {assignPortraits,createRoomTurns}=require("../src/room-agents.cjs");
 const {openStore}=require("../src/store.cjs");
+const {createUsage}=require("../src/usage.cjs");
 test("new agents keep distinct stable serials even after all six portraits have appeared",()=>{
   const a=Array.from({length:16},(_,i)=>({id:String(i)}));assignPortraits(a);
   const before=a.map(x=>[x.avatarSerial,x.portrait]);assert.equal(new Set(a.map(x=>x.avatarSerial)).size,16);assert.equal(new Set(a.map(x=>x.portrait)).size,6);
@@ -101,6 +102,35 @@ async function waitForGoal(state,id){
   }
   throw Error("room goal did not settle");
 }
+
+test("scheduled and event room goals use background allowance while manual stays foreground",async()=>{
+  for(const [trigger,expectedSource] of [["schedule","routines"],["event","background"],["source-change","background"]]){
+    const state={workspace:{agents:[{id:"a",name:"Mira"}]},roomLibrary:{rooms:[{id:"r",name:"Planning",memberAgentIds:["a"]}],pages:[]},conversations:[{id:"c",roomId:"r",messages:[]}],roomGoals:[],usage:{}};
+    const usage=createUsage({getState:()=>state,updateState:fn=>fn(state)}),usageCalls=[];
+    const runner=async()=>({complete:async()=>"Background result."});
+    const usageTask=async(source,fn,id)=>{
+      usageCalls.push({source,id});
+      return usage.runTask({id,source,limit:0.10,backgroundAllowance:0.05},async()=>{
+        const reservation=usage.guard("openai",0.14);reservation.release();
+        return fn();
+      });
+    };
+    const turns=createRoomTurns({getState:()=>state,updateState:fn=>fn(state),runner,usageTask});
+    const started=turns.startGoal("c","Run the saved room skill",{trigger});
+    const done=await waitForGoal(state,started.id);
+    assert.equal(done.status,"completed");
+    assert.deepEqual(usageCalls,[{source:expectedSource,id:"room:"+started.id}]);
+  }
+  const state={workspace:{agents:[{id:"a",name:"Mira"}]},roomLibrary:{rooms:[{id:"r",name:"Planning",memberAgentIds:["a"]}],pages:[]},conversations:[{id:"c",roomId:"r",messages:[]}],roomGoals:[],usage:{}};
+  const usage=createUsage({getState:()=>state,updateState:fn=>fn(state)}),usageCalls=[];
+  const usageTask=async(source,fn,id)=>{usageCalls.push({source,id});return usage.runTask({id,source,limit:0.10,backgroundAllowance:0.05},async()=>{const reservation=usage.guard("openai",0.14);reservation.release();return fn();});};
+  const turns=createRoomTurns({getState:()=>state,updateState:fn=>fn(state),runner:async()=>({complete:async()=>"Manual result."}),usageTask});
+  const started=turns.startGoal("c","Run manually");
+  const done=await waitForGoal(state,started.id);
+  assert.equal(done.status,"failed");
+  assert.match(done.error,/hosted cost cap of \$0\.10 would be exceeded/);
+  assert.deepEqual(usageCalls,[{source:"projects",id:"room:"+started.id}]);
+});
 
 test("skill/source goal final result records the successful synthesis model",async()=>{
   const state={workspace:{agents:[{id:"a",name:"Mira"}]},roomLibrary:{rooms:[{id:"r",name:"Planning",memberAgentIds:["a"]}],pages:[]},conversations:[{id:"c",roomId:"r",messages:[]}],roomGoals:[]};

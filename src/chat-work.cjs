@@ -27,11 +27,20 @@ function binding(state, c) {
 function reviewNeeded(state, c) {
   const unresolved = ["waiting","running","unknown","unconfirmed","requested","pending","pending_approval","awaiting-approval","approval_required","awaiting-external-approval"];
   const answer = c.messages.at(-1);
+  // Room members reply in one batch. The last member's success cannot clear
+  // an earlier member's failed call or an approval in the same turn.
+  const roomReply = c.roomId && answer?.kind === "room-agent-reply";
+  if (roomReply) {
+    const user = c.messages.findLastIndex(m => m.role === "user");
+    if (user < 0 || c.messages.slice(user + 1).some(m =>
+      m.role !== "assistant" || m.kind !== "room-agent-reply" || m.scheduleOffer ||
+      (m.toolReceipts || []).some(r => (r.status || r.state) !== "completed"))) return true;
+  }
   return (state.mcpConnectors?.pending || []).some(p => p.conversationId === c.id && unresolved.includes(p.status)) ||
     (c.actionReceipts || []).some(r => ["unknown","sending","unconfirmed"].includes(r.status)) ||
     c.messages.some(m=>m.privateWork && m.followUpDraft && m.actionPreview) ||
     (answer?.toolReceipts || []).some(r => [...unresolved,"failed","error","rejected"].includes(r.status || r.state)) ||
-    !!answer?.kind || answer?.role !== "assistant" || !!answer?.scheduleOffer;
+    (!!answer?.kind && !roomReply) || answer?.role !== "assistant" || !!answer?.scheduleOffer;
 }
 function createChatWork({readState, updateState, send, notify = () => {}, overview, now = () => new Date().toISOString()}) {
   const live = new Map();

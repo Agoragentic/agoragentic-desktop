@@ -65,6 +65,40 @@ test("chat stays available, queued edits are scoped and only the latest revision
   assert.equal((await f.ask("get")).messages.at(-1).content,"Saved three bullets");
 });
 
+test("ordinary room replies release one queued follow-up only after every member finished cleanly",async t=>{
+  for (const outcome of ["clean","failed","unknown","pending","offer","plan","unrelated"]) {
+    const {store}=fixture(t);
+    store.updateState(s=>{s.conversations[0].roomId="team";});
+    const calls=[];
+    let done;
+    const ready=new Promise(resolve=>{done=resolve;});
+    const work=createChatWork({...store,send:async(action,{text})=>{
+      assert.equal(action,"send");
+      calls.push(text);
+      if(calls.length===1)await ready;
+      store.updateState(s=>{
+        const row=s.conversations[0];
+        const first={role:"assistant",kind:"room-agent-reply",agentId:"a",content:"First answer"};
+        const second={...first,agentId:"b",content:"Second answer"};
+        first.toolReceipts=[{status:["failed","unknown","pending"].includes(outcome)?outcome:"completed"}];
+        if(outcome==="offer")first.scheduleOffer={};
+        if(outcome==="plan")second.kind="room-plan";
+        row.messages.push({role:"user",content:text,created:new Date().toISOString()},first,second);
+        if(outcome==="unrelated")row.messages.push({role:"assistant",kind:"room-peer-approval"});
+      });
+    }});
+    const sending=work("send",{id:"one",text:"Compare"});
+    const parentId=(await work("work",{id:"one"})).running.id;
+    await work("queue",{id:"one",text:"Summarize",requestId:randomUUID(),parentId});
+    done();
+    await sending;
+    await until(async()=>!(await work("work",{id:"one"})).running);
+    const status=await work("work",{id:"one"});
+    assert.deepEqual(calls,outcome==="clean"?["Compare","Summarize"]:["Compare"],outcome);
+    assert.deepEqual(status.queued.map(x=>x.state),outcome==="clean"?[]:["review"],outcome);
+  }
+});
+
 test("changing model destination, pending approval or an uncertain action holds the queue for review",async t=>{
   for(const reason of ["provider","approval","unknown"]) {
     const f=fixture(t);

@@ -572,7 +572,14 @@ const goal=updateState(state=>{const goals=roomGoalState(state), row={id:"roomgo
   }
   async function runGoal(goalId) {
     if(!usageTask)return executeGoal(goalId);
-    try {return await usageTask("projects",()=>executeGoal(goalId),"room:"+goalId);}
+    const goal=roomGoalState(getState()).find(item=>item.id===goalId);
+    // Saved room skills use the schedule trigger for unattended runs. Keep
+    // those runs in the schedules usage bucket so the optional background
+    // allowance applies; interactive room goals remain foreground projects.
+    const source=goal && ["schedule","event","source-change"].includes(goal.trigger)
+      ? (goal.trigger==="schedule" ? "routines" : "background")
+      : "projects";
+    try {return await usageTask(source,()=>executeGoal(goalId),"room:"+goalId);}
     catch(error) {
       const current=roomGoalState(getState()).find(x=>x.id===goalId);
       if(current?.status==="queued") {

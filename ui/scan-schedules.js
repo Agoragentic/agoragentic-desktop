@@ -13,6 +13,14 @@ const button = (text, cls, handler) => {
   return node;
 };
 const when = (value) => value ? new Date(value).toLocaleString([], { weekday: "short", hour: "numeric", minute: "2-digit", timeZoneName:"short" }) : "not recorded";
+export function watchDeadline(original, initialDays, input, now = Date.now()) {
+  const days = Number(input.trim());
+  if (!Number.isInteger(days) || days < 0 || days > 365) throw Error("Choose 0 to 365 days.");
+  // The form rounds remaining time up. Saving only the checkbox must never
+  // turn a few remaining minutes into another full day.
+  if (original && days === Number(initialDays)) return original;
+  return days ? new Date(now + days * 86400000).toISOString() : null;
+}
 const statusText = (value) => String(value || "idle").replace(/[-_]/g, " ");
 const endLabel = scan => scan.endReason === "first-verified-change" ? "Ended after first verified change" :
   scan.endReason === "time-limit" ? "Ended at its time limit" : scan.endAfterChange && scan.expiresAt ?
@@ -66,13 +74,14 @@ export async function mountScanSchedules(host, app) {
         const limits = el("div", "scan-watch-limits");
         const change = el("label", "field", "End after first verified change");
         const changeBox = el("input"); changeBox.type = "checkbox"; changeBox.checked = scan.endAfterChange === true; change.append(changeBox);
-        const days = el("input"); days.type = "number"; days.min = "0"; days.max = "365"; days.step = "1"; days.value = scan.expiresAt ? Math.max(1, Math.ceil((Date.parse(scan.expiresAt) - Date.now()) / 86400000)) : ""; days.placeholder = "0 = no limit"; days.setAttribute("aria-label", "End after days");
+        const originalExpiresAt = scan.expiresAt || null;
+        const initialDays = originalExpiresAt ? String(Math.max(1, Math.ceil((Date.parse(originalExpiresAt) - Date.now()) / 86400000))) : "";
+        const days = el("input"); days.type = "number"; days.min = "0"; days.max = "365"; days.step = "1"; days.value = initialDays; days.placeholder = "0 = no limit"; days.setAttribute("aria-label", "End after days");
         const save = button("Save watch limits", "btn ghost small", async () => {
           save.disabled = true;
           try {
-            const n = days.value.trim() === "" ? 0 : Number(days.value);
-            if (!Number.isInteger(n) || n < 0 || n > 365) throw Error("Choose 0 to 365 days.");
-            await app.scans("setLimits", { id: scan.id, expectedRevision: scan.revision, endAfterChange: changeBox.checked, expiresAt: n ? new Date(Date.now() + n * 86400000).toISOString() : null });
+            const expiresAt = watchDeadline(originalExpiresAt, initialDays, days.value);
+            await app.scans("setLimits", { id: scan.id, expectedRevision: scan.revision, endAfterChange: changeBox.checked, expiresAt });
             await act(() => app.scans("list"));
           } catch (error) { status.textContent = error?.message || String(error); save.disabled = false; }
         });

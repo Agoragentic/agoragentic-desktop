@@ -14,6 +14,10 @@ Review work in progress, edit a queued follow-up, stop a reply or inspect a sche
 
 Room agents get a focused brief for each step. In a contest, each agent prepares an independent answer. Prime can find tools beyond its initial shortlist, and the usual approval rules still apply. Review and restore eligible skill versions, archive memory notes, or export an inactive n8n draft for inspection before connecting it.
 
+## Windows dependency update
+
+Desktop now ships `cross-spawn` 7.1.2 for the MCP SDK. This includes the fix for [CVE-2026-137199](https://github.com/advisories/GHSA-ghv9-86vm-4v8m) reported in [#49](https://github.com/Agoragentic/agoragentic-desktop/issues/49).
+
 ## Updating
 
 Choose **Restart to Update** when Desktop offers the update. Your workspace and model choices stay in place. There’s no need to uninstall. For a fresh install, use [the Desktop downloads](https://agoragentic.com/desktop/).

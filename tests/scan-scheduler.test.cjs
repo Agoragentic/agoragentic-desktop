@@ -271,6 +271,22 @@ test("saving limits preserves the existing next run and rejects stale saves", as
   await assert.rejects(s.rpc("setLimits", { id: job.id, expectedRevision: before.revision, endAfterChange: false, expiresAt: null }), /changed/);
 });
 
+test("saving unchanged limits preserves the exact deadline after time passes", async () => {
+  const h = harness(), s = h.make();
+  const {watchDeadline}=await import("../ui/scan-schedules.js");
+  const expiresAt = new Date(h.config.now() + 86400000).toISOString();
+  const job = await s.rpc("create", { ...input, expiresAt });
+  const before = (await s.rpc("list")).scans[0];
+  h.advance(23 * 60 * 60 * 1000);
+  const resolve = value => watchDeadline(before.expiresAt, "1", value, h.config.now());
+  assert.equal(resolve("0"),null);
+  assert.equal(resolve(""),null);
+  assert.equal(resolve("2"),new Date(h.config.now()+2*86400000).toISOString());
+  assert.throws(()=>resolve("1.5"),/days/);
+  const saved = await s.rpc("setLimits", { id: job.id, expectedRevision: before.revision, endAfterChange: !before.endAfterChange, expiresAt:resolve("1") });
+  assert.equal(saved.expiresAt, expiresAt);
+});
+
 test("finite-watch limits persist and can be cleared explicitly", async () => {
   const h = harness(), s = h.make();
   const job = await s.rpc("create", { ...input, endAfterChange: true, expiresAt: new Date(Date.parse("2026-12-03T12:00:00Z")).toISOString() });
