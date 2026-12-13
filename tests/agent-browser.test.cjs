@@ -13,6 +13,7 @@ const {
 class FakeWindow extends EventEmitter {
   constructor(options) {
     super();
+    this.id = (FakeWindow.last?.id || 0) + 1;
     FakeWindow.last = this;
     this.options = options;
     this.visible = Boolean(options.show);
@@ -262,4 +263,19 @@ test("a trust-check delay cannot apply a click to a newly navigated page", async
   await tools.browser_read.execute({});
   await assert.rejects(tools.browser_click.execute({ id: "1" }), /Read the page again/);
   assert.equal(effects, 0);
+});
+
+test("a task cannot return another window or reuse stale browser ownership", async () => {
+  const h=harness();
+  await h.app.rpc("show",{agentId:"orbit"});
+  const state=await h.app.rpc("show",{agentId:"quill"});
+  const first=state.agents.find(a=>a.agentId==="orbit");
+  const route={agentId:"orbit",windowId:first.windowId,controlEpoch:first.controlEpoch};
+  const taken=await h.app.rpc("takeover",route);
+  assert.equal(taken.agents.find(a=>a.agentId==="quill").control,"agent");
+  await assert.rejects(h.app.rpc("returnControl",route),/ownership changed/);
+  await assert.rejects(h.app.rpc("returnControl",{...route,agentId:"quill"}),/ownership changed/);
+  const current=taken.agents.find(a=>a.agentId==="orbit");
+  assert.equal(current.control,"user");
+  await h.app.rpc("returnControl",{...route,controlEpoch:current.controlEpoch});
 });

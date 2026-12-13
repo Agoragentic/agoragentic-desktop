@@ -132,7 +132,7 @@ function projectWorkOverview(state, { scanRuntime, now = Date.now() } = {}) {
       lastActivity: activity("Check started", scan.activeRun?.startedAt) ||
         activity("Check attempt ended", scan.lastRun?.completedAt) || activity("Check started", scan.lastRun?.startedAt) ||
         activity("Last successful check", scan.lastSuccessAt),
-      nextCheckAt: scan.enabled && !scan.activeRun ? scan.next : null,
+      nextCheckAt: scan.enabled && !scan.activeRun && (!scan.expiresAt||scan.next<Date.parse(scan.expiresAt)) ? scan.next : null,
     });
   }
 

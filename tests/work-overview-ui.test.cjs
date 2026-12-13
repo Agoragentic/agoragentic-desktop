@@ -1,7 +1,7 @@
 "use strict";
 const { test } = require("node:test");
 const assert = require("node:assert/strict");
-const fs = require("node:fs");
+const { pathToFileURL } = require("node:url");
 const path = require("node:path");
 
 function node(tag) {
@@ -24,8 +24,7 @@ test("the Work view renders actual status and only navigates to the originating 
   global.document = { activeElement: null, createElement: node };
   try {
     const filename = path.resolve(__dirname, "../ui/work-overview.js");
-    const source = fs.readFileSync(filename).toString("base64");
-    const { mountWorkOverview } = await import("data:text/javascript;base64," + source);
+    const { mountWorkOverview } = await import(pathToFileURL(filename).href);
     const host = node("main");
     const calls = [];
     let unreachable = false;

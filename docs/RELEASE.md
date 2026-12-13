@@ -1,16 +1,22 @@
-# Agoragentic Desktop 0.19.21
+# Agoragentic Desktop 0.19.22
 
-## Mac Game Mode recognizes fullscreen apps and GPU load
+## See what needs your attention
 
-Open **Settings → Desktop → Game Mode** and leave **Automatic** selected. Desktop now detects another app filling the screen and sustained GPU use on Apple Silicon Macs. It also responds to sustained CPU load. If the Mac doesn’t report GPU use, fullscreen and CPU detection still work.
+Open **Work → Today’s brief** for approvals, open drafts, upcoming deadlines, reminders and recent results. Jump back to a linked conversation to take action. **Schedule & sources** lets you choose a daily brief time, quiet hours and a daily alert limit.
 
-While Game Mode is active, portraits pause and new built-in local replies use two lower-priority CPU threads. A reply already in progress can finish. Once the load drops, new replies can use Metal again. If you allow smaller models, large text jobs may temporarily use the offline starter. External model servers and hosted providers keep their own resource settings.
+The brief works from saved information on your computer. Separate, optional checks use supported managed Outlook and Slack connections and can cache results locally. Google Workspace remains a manual, read-only pilot. The brief can display previously saved calendar entries. Desktop must be running and awake to check for updates to your work.
 
-The Mac monitor checks window bounds and available device counters locally. It doesn’t read window titles or capture the screen. While Desktop is in front and generating a Metal reply, it ignores aggregate GPU readings to avoid mistaking its own work for a game.
+## Stay in the conversation
 
-## Portraits resume more reliably on Windows and Mac
+Review work in progress, edit a queued follow-up, stop a reply or inspect a scheduled run from chat. See which sources a watch checked, pause it, or set it to end after a verified change or a deadline. Incomplete reads keep the last successful comparison. An interrupted follow-up stays available for review.
 
-An interrupted video can now retry at startup or when you restore the window. Reduced motion, Game Mode, power saving and memory limits still take precedence.
+## Give agents clearer assignments
+
+Room agents get a focused brief for each step. In a contest, each agent prepares an independent answer. Prime can find tools beyond its initial shortlist, and the usual approval rules still apply. Review and restore eligible skill versions, archive memory notes, or export an inactive n8n draft for inspection before connecting it.
+
+## Windows dependency update
+
+Desktop now ships `cross-spawn` 7.1.2 for the MCP SDK. This includes the fix for [CVE-2026-137199](https://github.com/advisories/GHSA-ghv9-86vm-4v8m) reported in [#49](https://github.com/Agoragentic/agoragentic-desktop/issues/49).
 
 ## Updating
 

@@ -1,3 +1,4 @@
+import {runControls} from "./run-details.js";
 // Settings → Schedules (Nod): what runs on its own, from chat. Run now, pause, remove, the projected monthly cost, and
 // ideas drawn from requests you've made on several days.
 import { mountScanSchedules } from "./scan-schedules.js";
@@ -21,13 +22,19 @@ export async function mountSchedules(host, app) {
     if (!data.schedules.length) card.append(el("p", "muted", "Nothing is scheduled."));
     for (const s of data.schedules) {
       const row = el("div", "owner-memory-note" + (s.enabled ? "" : " is-tentative"));
-      row.append(el("strong", "", s.prompt), el("p", "muted", s.label + (s.enabled && s.nextAt ? " · next " + new Date(s.nextAt).toLocaleString([], { weekday: "short", hour: "numeric", minute: "2-digit" }) : s.enabled ? "" : " · paused") +
-        " · " + (s.cost.perMonth ? "about $" + s.cost.perMonth.toFixed(2) + " a month" : s.cost.runsPerMonth + " runs a month, no extra cost") +
+      row.append(el("strong", "", s.prompt), el("p", "muted", s.label + (s.enabled && s.nextAt ? " · next " + new Date(s.nextAt).toLocaleString([], { weekday: "short", hour: "numeric", minute: "2-digit", timeZoneName:"short" }) : s.enabled ? "" : " · paused") +
+        " · " + (s.cost.perMonth ? "about $" + s.cost.perMonth.toFixed(2) + " a month" : s.cost.runsPerMonth + " runs a month · price not estimated") +
         (s.pauseReason ? " · " + s.pauseReason : "") +
         (s.lastRun ? " · last run " + s.lastRun.result + (s.lastRun.error ? ": " + s.lastRun.error : "") : "")));
+      if (s.lastSuccessAt || s.model || s.destination) row.append(el("p", "muted", "Last success " + (s.lastSuccessAt ? new Date(s.lastSuccessAt).toLocaleString() : "not recorded") + " · destination chat · model " + (s.model || "not recorded")));
+      if ((s.history || []).length) {
+        const details = el("details", "schedule-history"); details.append(el("summary", "", "Run history (" + s.history.length + ")"));
+        for (const run of s.history.slice(0, 5)) details.append(el("p", "muted", (run.result || "unknown") + " · " + (run.finishedAt || run.at || "not recorded") + (run.coverage ? " · " + run.coverage.completed + "/" + run.coverage.total + " tool results" : "") + (run.error ? " · " + run.error : "")));
+        row.append(details);
+      }
       const actions = el("div", "owner-memory-actions");
-      const run = btn("Run now", "btn ghost", async () => { run.disabled = true; run.setAttribute("aria-busy", "true"); await act(async () => { await app.schedules("runNow", { id: s.id }); return app.schedules("list"); }); });
-      actions.append(run,
+      runControls({actions,status,job:s,scan:false,api:app.schedules,refresh:()=>act(()=>app.schedules("list"))});
+      actions.append(
         btn("Open chat", "btn ghost", () => app.openChat?.(s.conversationId)),
         btn(s.enabled ? "Pause" : "Resume", "btn ghost", () => act(() => app.schedules("setEnabled", { id: s.id, enabled: !s.enabled }))),
         btn("Remove", "btn ghost", () => act(() => app.schedules("remove", { id: s.id }))));

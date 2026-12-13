@@ -27,6 +27,7 @@ const labels = {
 };
 function createManagedAccounts(io) {
   const heldForPilot = id => io.googleWorkspacePilot === true && GOOGLE_MANAGED_PROVIDERS.has(id);
+  const canRead = id => Object.hasOwn(CATALOG,id) && !heldForPilot(id) && !CATALOG[id].authorizationOnly;
   function requireLegacyAccess(id) {
     if (heldForPilot(id)) throw Error(GOOGLE_PILOT_MESSAGE);
   }
@@ -117,7 +118,7 @@ function createManagedAccounts(io) {
           id,
           label: labels[id] || id,
           description: item.summary,
-          canRead: !heldForPilot(id) && !item.authorizationOnly,
+          canRead: canRead(id),
           connected: !!saved,
           sharingRef: saved ? require("./delegation-policy.cjs").accountKey(saved.id) : null,
           status: pending ? "pending" : saved ? "connected" : "available",
@@ -180,9 +181,10 @@ function createManagedAccounts(io) {
     timer.unref();
   }
   schedule();
-  async function read(id, scheduled) {
+  async function read(id, scheduled, current = () => true) {
     requireLegacyAccess(id);
     const result = await api("read", { provider: id, userId: account });
+    if (!current()) throw Error("Source check was cancelled.");
     const record = {
       id: crypto.randomUUID(),
       kind: "account-read",
@@ -274,6 +276,7 @@ function createManagedAccounts(io) {
   return {
     rpc,
     snapshot,
+    canRead,
     read,
     async selectedSource(provider, operation, input) {
       requireLegacyAccess(provider);

@@ -1,6 +1,7 @@
 // Settings, as in Linger: a section list on the left and one section shown at a time. Models (local models, servers
 // and providers) and Computers (this PC, runtimes, Tailscale) used to be pages of their own.
 // Sections: Account, Desktop, Approvals, Usage, API keys, Computers, Models, Voice, Language, Privacy & data, About.
+import {openBrief,checkSummary} from "./daily-brief.js";
 import { mountVoiceSettings } from "./voice-live.js";
 import { mountWorkspaceBackups } from "./workspace-backups.js";
 import { motionLevel } from "./avatar-motion.js";
@@ -109,29 +110,22 @@ async function proactiveCard(app, notify) {
   const draw = () => {
     body.replaceChildren();
     if (!p) { body.append(el("p", "muted", "Proactive updates are unavailable.")); return; }
-    body.append(switchRow(
-      "Watch my inbox and calendar",
-      "Every 10 minutes your local model reads new mail headers and calendar changes from connected apps and decides what to tell you now, what to follow up on later, and what to leave. Quiet " + p.quietStart + ":00–" + p.quietEnd + ":00, at most " + p.dailyCap + " a day.",
-      p.enabled,
-      async (on) => { try { p = await app.proactive("configure", { enabled: on }); draw(); } catch (e) { notify(e.message); throw e; } },
-    ));
-    body.append(switchRow(
-      "Morning briefing",
-      "Each morning at " + p.quietEnd + ":00, one message in Agent updates: yesterday's highlights, today's calendar, follow-ups due and anything waiting on you. Built from your workspace, not invented.",
-      p.briefing,
-      async (on) => { try { p = await app.proactive("configure", { briefing: on }); draw(); } catch (e) { notify(e.message); throw e; } },
-    ));
-    const status = el("p", "muted");
-    status.textContent = p.lastRunAt
-      ? "Last check " + new Date(p.lastRunAt).toLocaleTimeString([], { hour: "numeric", minute: "2-digit" }) + (p.lastResult ? " · " + p.lastResult.checked + " new, " + p.lastResult.tell + " told, " + p.lastResult.later + " for later, " + p.lastResult.silent + " left alone" : "")
-      : "Not checked yet. Connect Gmail, Outlook or Google Calendar in Connections.";
-    const check = button("Check now", "btn", async () => {
-      check.disabled = true;
-      status.textContent = "Checking with your local model…";
-      try { p = await app.proactive("runNow"); } catch (e) { notify(e.message); }
-      draw();
-    });
-    body.append(status, check);
+    const sources=p.providers.filter(k=>!p.manualOnly?.includes(k)).map(k=>p.providerLabels[k]).join(", ") || "No supported sources";
+    const text=p.enabled?"Selected connected apps · "+sources+" · Every "+p.intervalMinutes+" min":"Connected checks off";
+    body.append(el("strong","",text),el("p","muted",p.briefing?"Daily brief in Agent updates at "+p.briefHour+":00 or after quiet hours.":"Daily brief delivery off."));
+    const status=el("p","muted",checkSummary(p));
+    const actions=el("div","chat-work-actions");
+    const routes=(settings)=>openBrief(app,{settings,onSave:next=>{p=next;draw();}});
+    actions.append(button("Schedule & sources","btn",()=>routes(true)),button("Today’s brief","btn ghost",()=>routes(false)));
+    if(p.enabled){
+      const check=button("Check now","btn ghost",async()=>{
+        check.disabled=true;status.textContent="Checking selected sources…";
+        try{ p=await app.proactive("runNow",{revision:p.revision}); }catch(e){notify(e.message);}
+        draw();
+      });
+      actions.append(check);
+    }
+    body.append(status,actions);
     body.append(el("span", "settings-label", "Learned rules"));
     if (!p.rules.length) body.append(el("p", "muted", "Use the buttons under a proactive update to teach how each kind should reach you."));
     for (const r of p.rules) {

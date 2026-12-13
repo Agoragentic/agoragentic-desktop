@@ -63,7 +63,10 @@ test("learning is singleflight, pauses, promotes, and restores across store relo
   await Promise.all([first,second]);
   let learning=await service.rpc("learning",{id:f.skill.id,conversationId:"room"});assert.equal(calls.length,1);assert.equal(learning.version,2);assert.equal(learning.history.length,1);
   await service.rpc("learningToggle",{id:f.skill.id,conversationId:"room",enabled:false});assert.equal((await service.rpc("learning",{id:f.skill.id,conversationId:"room"})).status,"paused");
-  await service.rpc("restoreMethod",{id:f.skill.id,conversationId:"room",version:2});
+  const restore={id:f.skill.id,conversationId:"room",version:2,decisionId:learning.history[0].id};
+  await assert.rejects(service.rpc("restoreMethod",{...restore,decisionId:"other-receipt"}),/Refresh this skill/);
+  await service.rpc("restoreMethod",restore);
+  await assert.rejects(service.rpc("restoreMethod",restore),/Refresh this skill/);
   const reloaded=createSkillLearning({...store(f.state),getRunner:async()=>({model:"fixture"}),evaluate:async()=>{throw Error("should not replay");}});
   learning=await reloaded.rpc("learning",{id:f.skill.id,conversationId:"room"});assert.equal(learning.version,3);assert.equal(learning.enabled,false);assert.equal(learning.history.length,2);assert.match(learning.method,/Review current evidence/);
   reloaded.close();service.close();

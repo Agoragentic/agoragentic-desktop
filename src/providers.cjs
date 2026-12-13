@@ -269,15 +269,33 @@ function createProviders({
           ? { max_completion_tokens: 2048 }
           : { max_tokens: 1024 }),
       };
-    beforeCall?.(providerId);
+    const outputTokens = providerId === "openai" ? 2048 : 1024;
+    // Admission is intentionally conservative: UTF-8 bytes cover CJK and code
+    // more safely than character counts, while bounded per-message/request
+    // overhead covers role, JSON and provider envelope tokens. This is an
+    // estimate for admission only; the provider response remains authoritative.
+    const inputBytes = Buffer.byteLength(JSON.stringify(history), "utf8");
+    const inputTokens = inputBytes + history.length * 64 + 512;
+    const admission = beforeCall?.(providerId, { model: selectedModel, messages: history, inputBytes, inTokens: inputTokens, outTokens: outputTokens, estimateBasis: "utf8-bytes-plus-bounded-overhead" });
     const started = Date.now();
-    const data = await request(providerId, path, {
-      method: "POST",
-      body: JSON.stringify(body),
-      signal,
-    }, streaming ? onText : undefined);
-    signal?.throwIfAborted();
-    onUsage?.({ provider: providerId, model: selectedModel, ms: Date.now() - started, ...usageOf(providerId, data) });
+    let data;
+    try {
+      data = await request(providerId, path, {
+        method: "POST",
+        body: JSON.stringify(body),
+        signal,
+      }, streaming ? onText : undefined);
+    } catch (error) {
+      admission?.release?.();
+      throw error;
+    }
+    try {
+      onUsage?.({ provider: providerId, model: selectedModel, ms: Date.now() - started, ...usageOf(providerId, data) },admission);
+      signal?.throwIfAborted();
+    } catch (error) {
+      admission?.release?.();
+      throw error;
+    }
     const reply = extractReply(providerId, data);
     if (!reply.trim()) throw new Error(`${provider.label} returned no text.`);
     return reply.trim();

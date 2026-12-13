@@ -334,18 +334,15 @@ function createComposio({
         data = { channels: slim(d.channels, ["id", "name", "is_member"]) };
         break;
       }
-      case "outlook":
-        data = {
-          messages: slim(
-            (
-              await proxy(
-                graph + "/messages?$top=8&$select=id,subject,receivedDateTime",
-              )
-            ).value,
-            ["id", "subject", "receivedDateTime"],
-          ),
-        };
+      case "outlook": {
+        const d = await proxy(
+          graph + "/messages?$top=8&$select=id,subject,receivedDateTime",
+        );
+        if (!d || !Array.isArray(d.value))
+          throw Error("Outlook returned an incomplete message list.");
+        data = { messages: slim(d.value, ["id", "subject", "receivedDateTime"]) };
         break;
+      }
       case "onedrive":
         data = {
           files: slim(

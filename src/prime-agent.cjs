@@ -105,7 +105,10 @@ function createPrimeAgent({resources,spawn=defaultSpawn,requestTimeoutSeconds=12
           write(prior.delivery);return;
         }
         if(receipts.size>=16)throw Error("Prime tool budget reached.");
-        await input.reserveTool?.({identity,name:event.name,callId:event.call_id,readOnly:input.toolPolicy?.isReadOnly?.(event.name)===true});
+        // A discovered call's read status belongs to its exact target. Resolve
+        // once before execution so errors and repeat checks use the same decision.
+        const readOnly=input.toolPolicy?.isReadOnly?.(event.name,event.arguments)===true;
+        await input.reserveTool?.({identity,name:event.name,callId:event.call_id,readOnly});
         if(finished||toolSignal.aborted)return;
         progress.begin({id:event.call_id,name:event.name,identity});
         await emitProgress();
@@ -113,7 +116,6 @@ function createPrimeAgent({resources,spawn=defaultSpawn,requestTimeoutSeconds=12
         let result,failed=false;
         try{result=await input.execute(event.name,event.arguments,toolSignal,event.call_id);}
         catch(error){
-          const readOnly=input.toolPolicy?.isReadOnly?.(event.name)===true;
           result={error:String(error.message).slice(0,320),effectStatus:readOnly?"failed":"unknown"};failed=true;
         }
         if(finished||toolSignal.aborted)return;
@@ -126,7 +128,6 @@ function createPrimeAgent({resources,spawn=defaultSpawn,requestTimeoutSeconds=12
         if(finished||toolSignal.aborted)return;
         repeats=valueHash===lastRead?repeats+1:0;lastRead=valueHash;
         if(repeats>=2){
-          const readOnly=input.toolPolicy?.isReadOnly?.(event.name)===true;
           const ledgerRow=progress.get(event.call_id);
           const checkpoint=ledgerRow?.state==="completed"&&ledgerRow.identity===identity&&ledgerRow.resultDigest===valueHash&&input.toolPolicy?.validateReadCheckpoint?.(event,result,ledgerRow,{identity,resultDigest:valueHash})===true;
           if(!readOnly||!checkpoint||recoveryUsed)throw Error("Prime stopped after repeated unverified tool results.");

@@ -1,4 +1,5 @@
 import {mountSkillLearning} from "./skill-learning.js";
+import {previewN8nDraft} from "./n8n-draft.js";
 const el=(tag,text,cls)=>{
   const element=document.createElement(tag);
   if(text!==undefined)element.textContent=text;
@@ -118,6 +119,10 @@ export async function mountRoomSkills(root,app,{conversationId,goals}){
     if(skill.scheduleError || skill.sourceTrigger?.lastError)card.append(el("p",skill.scheduleError||skill.sourceTrigger.lastError,"status"));
     const controls=el("div",undefined,"row"),run=button("Run now",()=>act(()=>rpc("run",{id:skill.id}),r=>r.status==="queued"?"Skill queued in this room.":"Skill run started in this room."));run.disabled=!skill.enabled;
     controls.append(run,button(skill.enabled?"Pause skill":"Resume skill",()=>act(()=>rpc(skill.enabled?"disable":"enable",{id:skill.id}),skill.enabled?"Skill paused.":"Skill resumed.")));
+    controls.append(button("Export n8n draft",async()=>{
+      try { await previewN8nDraft({rpc,id:skill.id,status}); }
+      catch(error) { status.textContent=error.message; }
+    }));
     const peer=el("input");peer.type="checkbox";peer.checked=skill.peerEnabled===true;
     const peerLabel=el("label","Use paired agent for scheduled and source-triggered runs");peer.setAttribute("aria-label","Use paired agent for scheduled and source-triggered runs");peerLabel.prepend(peer);
     peer.onchange=()=>act(()=>rpc("peerAutomation",{id:skill.id,enabled:peer.checked}),peer.checked?"Paired agent enabled.":"Paired agent disabled.");
