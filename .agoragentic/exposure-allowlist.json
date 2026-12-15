@@ -4,6 +4,20 @@
       "repo": "Agoragentic/agoragentic-desktop",
       "path": "src/capability-inventory.json",
       "rule": "generic-api-key",
+      "fingerprint": "sha256:98861352fe1dcc2f68215026c399eebcda368005be18ceda8c736c3475b4863c",
+      "reason": "Generated SHA-256 binding of src/account-oauth.cjs in Desktop 0.19.25. Verified against the UTF-8 LF source at 5a892cf. Limited to this exact digest, rule and inventory path."
+    },
+    {
+      "repo": "Agoragentic/agoragentic-desktop",
+      "path": "src/capability-inventory.json",
+      "rule": "generic-api-key",
+      "fingerprint": "sha256:aff95d820751d30eb360d2532c80d23fb0ea0ba837c4bc8a8090d05f73017746",
+      "reason": "Generated SHA-256 binding of tests/account-oauth.test.cjs in Desktop 0.19.25. Verified against the UTF-8 LF source at 5a892cf. Limited to this exact digest, rule and inventory path."
+    },
+    {
+      "repo": "Agoragentic/agoragentic-desktop",
+      "path": "src/capability-inventory.json",
+      "rule": "generic-api-key",
       "fingerprint": "sha256:2633dcbb809ed5fb3c72a8c48d5d348402147e5b4c86d714f050c9d3d24e0db7",
       "reason": "Reviewed generated SHA-256 binding of src/account-oauth.cjs at 29237f8, recomputed from UTF-8 LF source bytes; not an OAuth credential. Limited to this exact value, rule and inventory path."
     },
