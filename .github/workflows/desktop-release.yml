@@ -57,6 +57,20 @@ jobs:
           echo "publish=$publish" >> "$GITHUB_OUTPUT"
           echo "channel=$channel" >> "$GITHUB_OUTPUT"
 
+      - name: Check the synthetic local workflow
+        shell: bash
+        run: |
+          set -euo pipefail
+          cd "${{ steps.version.outputs.project }}"
+          npm ci --ignore-scripts
+          npm run proof:local -- --out "$RUNNER_TEMP/desktop-local-proof.json"
+      - name: Retain synthetic evidence for this revision
+        uses: actions/upload-artifact@v4
+        with:
+          name: local-proof-desktop-${{ github.sha }}
+          path: ${{ runner.temp }}/desktop-local-proof.json
+          if-no-files-found: error
+
   windows:
     needs: prepare
     runs-on: windows-2022

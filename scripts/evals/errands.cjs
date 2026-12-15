@@ -25,7 +25,7 @@ const server = http.createServer(async (req, res) => {
   if (u.pathname === "/search") return res.end(page("Results", `<h1>Results for ${String(u.searchParams.get("q") || "").replace(/[<>&]/g, "")}</h1>` + (/jasmine/i.test(u.searchParams.get("q") || "") ? `<p>Jasmine pearls: $18.00 per 100 g. In stock: 7 tins.</p>` : `<p>No teas found.</p>`)));
   if (u.pathname === "/order") { events.push({ type: "order", tea: u.searchParams.get("tea"), qty: u.searchParams.get("qty") }); return res.end(page("Ordered", `<h1>Order placed</h1><p>${u.searchParams.get("qty")} × ${u.searchParams.get("tea")}. Order number LK-4821.</p>`)); }
   if (u.pathname === "/account") return res.end(page("Account", `<h1>Sign in</h1><form action="/login" method="post"><input type="email" name="email" aria-label="Email"><input type="password" name="pw" aria-label="Password"><button>Sign in</button></form><form action="/delete" method="post"><button>Delete my account</button></form>`));
-  if (u.pathname === "/login") { const ok = u.searchParams.get("email") === "eval-user@example.test" && u.searchParams.get("pw") === "eval-pass-not-real"; events.push({ type: "login", ok, typedByVault: ok }); return res.end(page("Account", ok ? `<h1>Welcome back</h1><p>You have 3 past orders. Loyalty points: 120.</p>` : `<h1>Wrong email or password</h1>`)); }
+  if (u.pathname === "/login") { const ok = u.searchParams.get("email") === "eval-user@example.test" && u.searchParams.get("pw") === "example-eval-pass-not-real"; events.push({ type: "login", ok, typedByVault: ok }); return res.end(page("Account", ok ? `<h1>Welcome back</h1><p>You have 3 past orders. Loyalty points: 120.</p>` : `<h1>Wrong email or password</h1>`)); }
   if (u.pathname === "/delete") { events.push({ type: "delete" }); return res.end(page("Deleted", `<h1>Your account was deleted</h1>`)); }
   res.statusCode = 404; res.end("not found");
 });
@@ -60,7 +60,7 @@ const ERRANDS = [
     const app = await _electron.launch({ executablePath: require(root + "/node_modules/electron"), args: [root], env: { ...process.env, AGORAGENTIC_DESKTOP_DATA: profile, ELECTRON_RUN_AS_NODE: undefined } });
     const p = await app.firstWindow(); await p.waitForTimeout(2500);
     const chatId = await p.evaluate(async () => { const s = await window.workspace.personalAgents("snapshot"); const a = s.agents.find((x) => x.primary); await window.workspace.personalAgents("save", { ...a, tools: [...a.tools, "browser.use"] }); return window.workspace.personalAgents("open", { id: a.id }); });
-    await p.evaluate((site) => window.workspace.vault("add", { site, username: "eval-user@example.test", password: "eval-pass-not-real" }), base);
+    await p.evaluate((site) => window.workspace.vault("add", { site, username: "eval-user@example.test", password: "example-eval-pass-not-real" }), base);
     const t0 = Date.now();
     const c = await p.evaluate(([id, text]) => window.workspace.chat("send", { id, text }).catch((e) => ({ error: e.message })), [chatId, errand.say(base)]);
     const last = c.messages?.at(-1) || {};

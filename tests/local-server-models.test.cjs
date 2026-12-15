@@ -26,9 +26,9 @@ test("a saved Magnitude choice survives switching to the starter and a database 
 });
 
 test("existing server settings migrate into choices without networking or secrets", () => {
-  const state = { settings: { provider: "server", endpoint: endpoint + "/", model: "m", token: "must-not-leak" }, localServerModels: [
+  const state = { settings: { provider: "server", endpoint: endpoint + "/", model: "m", token: "example-must-not-leak" }, localServerModels: [
     { endpoint: "http://user:secret@127.0.0.1:10100/inference/v1", model: "bad" },
-    { endpoint, model: "m", secret: "must-not-leak" },
+    { endpoint, model: "m", secret: "example-must-not-leak" },
   ] };
   assert.deepEqual(serverModelChoices(state), [{ endpoint, model: "m", label: "Magnitude" }]);
   assert.throws(() => resolveServerModelChoice(state, { endpoint: "https://example.com/v1", model: "m" }, "desktop"), /loopback/);

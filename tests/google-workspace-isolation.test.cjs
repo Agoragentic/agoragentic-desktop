@@ -129,7 +129,7 @@ test("managed provider blocks all Google content and new connections while metad
   });
   const store = stateMemory({
     managedUserId: account,
-    composio: { apiKey: "encrypted-project", connections: ["gmail", "googledrive", "googlecalendar", "googlemeet", "github"].map(active),
+    composio: { apiKey: "example-encrypted-project", connections: ["gmail", "googledrive", "googlecalendar", "googlemeet", "github"].map(active),
       pending: [{ ...active("gmail"), id: "ca_pending", status: "INITIATED" }] },
     connections: { records: [historic] },
   });

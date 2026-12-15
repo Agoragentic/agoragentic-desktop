@@ -398,7 +398,14 @@ function createEcosystem({ getState, updateState, pickFolder, saveMarkdown, open
         status: a.doctor?.status === "blocked" ? "blocked" : a.effective_audit.receipt?.pass ? "ready" : "needs_fixes", score: p.summary?.score ?? null,
         risks: (p.risks || []).slice(0, 8).map((r) => ({ severity: r.severity, title: String(r.title || r.id).slice(0, 160), evidence: (r.evidence || []).slice(0, 3).map((e) => String(e).slice(0, 200)), more: Math.max(0, (r.evidence || []).length - 3) })),
         stages: (g.stages || []).map((s) => ({ id: s.id, status: s.status })),
-        fixes: (a.healing?.plan?.actions || []).slice(0, 8).map((x) => ({ title: String(x.title || x.id).slice(0, 120), target: String(x.target || "").slice(0, 160), reason: String(x.reason || "").slice(0, 240) })),
+        // The plan also lists existing documents. Only offer outstanding work.
+        fixes: (a.healing?.plan?.actions || [])
+          .filter(action => action.type === "create_file")
+          .slice(0, 8).map(x => ({
+            title: String(x.title || x.id).slice(0, 120),
+            target: String(x.target || "").slice(0, 160),
+            reason: String(x.reason || "").slice(0, 240),
+          })),
         markdown: core.renderAuditSummaryMarkdown(a).slice(0, 60000),
       };
       updateState((next) => { const target = ensure(next); target.releaseAudits.unshift(audit); target.releaseAudits = target.releaseAudits.slice(0, 5); });

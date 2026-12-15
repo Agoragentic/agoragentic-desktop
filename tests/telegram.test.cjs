@@ -1,4 +1,5 @@
 "use strict";
+const fakeBot = { token: "123456789:" + "A".repeat(35) };
 const test = require("node:test");
 const assert = require("node:assert/strict");
 const { createTelegram } = require("../src/telegram.cjs");
@@ -32,7 +33,7 @@ test("only the paired chat reaches Prime; pairing needs the one-time code in a p
   });
   t.after(() => tg.stop());
   const st = await tg.rpc("setToken", {
-    token: "123456789:AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA",
+    token: fakeBot.token,
   });
   assert.equal(st.bot, "my_test_bot");
   assert.ok(
@@ -99,7 +100,7 @@ test("remote approval review is opt-in, private-chat bound, and runs only the ex
   });
   t.after(() => tg.stop());
   const status = await tg.rpc("setToken", {
-    token: "123456789:AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA",
+    token: fakeBot.token,
   });
   const code = status.pairing.code;
   const msg = (chatId, text, type = "private") => ({
@@ -132,7 +133,7 @@ test("remote approval can deny a supported browser target without exposing form 
     fetchImpl: async (url, opts) => { const method = url.split("/").pop(); const body = JSON.parse(opts.body); if (method === "getMe") return { json: async () => ({ ok: true, result: { username: "review_bot" } }) }; if (method === "getUpdates") return { json: async () => ({ ok: true, result: [] }) }; sent.push({ method, ...body }); return { json: async () => ({ ok: true, result: {} }) }; },
   });
   t.after(() => tg.stop());
-  const st = await tg.rpc("setToken", { token: "123456789:AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA" });
+  const st = await tg.rpc("setToken", { token: fakeBot.token });
   await tg.handle({ update_id: 1, message: { chat: { id: 7, type: "private" }, from: { username: "owner" }, text: "/start " + st.pairing.code } });
   await tg.rpc("setApprovalReview", { enabled: true });
   pending = { id: "44444444-4444-4444-8444-444444444444", serverId: "builtin:browser", serverName: "Browser", tool: "click", agentId: "agent-8", agentName: "Orbit", conversationId: "prime-chat", created: new Date().toISOString(), args: { page: "https://example.test/release", button: "Cancel", agentId: "agent-8" } };
@@ -150,7 +151,7 @@ test("remote approval rejects connector payloads, forms, and unsafe browser URLs
     fetchImpl: async (url, opts) => { const method = url.split("/").pop(); const body = JSON.parse(opts.body); if (method === "getMe") return { json: async () => ({ ok: true, result: { username: "review_bot" } }) }; if (method === "getUpdates") return { json: async () => ({ ok: true, result: [] }) }; sent.push({ method, ...body }); return { json: async () => ({ ok: true, result: {} }) }; },
   });
   t.after(() => tg.stop());
-  const st = await tg.rpc("setToken", { token: "123456789:AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA" });
+  const st = await tg.rpc("setToken", { token: fakeBot.token });
   await tg.handle({ update_id: 1, message: { chat: { id: 7, type: "private" }, from: { username: "owner" }, text: "/start " + st.pairing.code } });
   await tg.rpc("setApprovalReview", { enabled: true });
   pending = [
@@ -204,7 +205,7 @@ test("re-pairing rotates the approval window and does not expose prior requests"
   });
   t.after(() => tg.stop());
   let st = await tg.rpc("setToken", {
-    token: "123456789:AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA",
+    token: fakeBot.token,
   });
   const msg = (chatId, text) => ({
     update_id: Math.random(),

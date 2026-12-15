@@ -16,20 +16,6 @@
     },
     {
       "repo": "Agoragentic/agoragentic-desktop",
-      "path": "src/capability-inventory.json",
-      "rule": "generic-api-key",
-      "fingerprint": "sha256:2633dcbb809ed5fb3c72a8c48d5d348402147e5b4c86d714f050c9d3d24e0db7",
-      "reason": "Reviewed generated SHA-256 binding of src/account-oauth.cjs at 29237f8, recomputed from UTF-8 LF source bytes; not an OAuth credential. Limited to this exact value, rule and inventory path."
-    },
-    {
-      "repo": "Agoragentic/agoragentic-desktop",
-      "path": "src/capability-inventory.json",
-      "rule": "generic-api-key",
-      "fingerprint": "sha256:6a01030f2cbc73c933b627474810a793e63dbbaa893bc8fcb892f5cfd89efa91",
-      "reason": "Reviewed generated SHA-256 binding of tests/account-oauth.test.cjs at 29237f8, recomputed from UTF-8 LF source bytes; not a credential. Limited to this exact value, rule and inventory path."
-    },
-    {
-      "repo": "Agoragentic/agoragentic-desktop",
       "path": "tests/account-oauth.test.cjs",
       "rule": "generic-api-key",
       "fingerprint": "sha256:d72ac5beb236d193c6b3bc20bad19386f72bc60f031a2cd5b2a9edb1c04caca9",

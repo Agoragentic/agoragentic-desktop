@@ -421,7 +421,7 @@ test("Google uses a real ephemeral loopback callback with PKCE/state and stores 
 });
 
 test("Google loopback failures expose a fixed token stage and numeric status without provider details", async t => {
-  const secret = "PRIVATE_PROVIDER_BODY_TOKEN_9f2a";
+  const secret = "example-PRIVATE_PROVIDER_BODY_TOKEN_9f2a";
   const f = googleFixture(t, (url) => url === ENDPOINTS.google.token
     ? Response.json({ error: "invalid_client", error_description: secret }, { status: 404 })
     : { sub: "unused" });
@@ -430,6 +430,7 @@ test("Google loopback failures expose a fixed token stage and numeric status wit
   const status = await f.oauth.rpc("status", { provider: "google" });
   assert.match(status.error, /^Google token exchange failed \(HTTP 404\)\.$/);
   assert.doesNotMatch(status.error, /PRIVATE_PROVIDER_BODY_TOKEN/);
+  assert.ok(!status.error.includes(secret));
   assert.equal(f.getState().accounts.google?.token, undefined);
 });
 
