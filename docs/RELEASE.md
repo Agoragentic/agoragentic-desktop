@@ -1,14 +1,12 @@
-# Agoragentic Desktop 0.19.24
+# Agoragentic Desktop 0.19.25
 
-## Keep the active agent moving
+## Clearer project checks
 
-When memory is low or Game Mode is on, the agent in your open chat keeps moving at up to 8 frames per second. In a room, the animation follows the agent shown in the activity summary as work changes hands. Other portraits stay still. The same limit applies when Smart power saving is active on battery or data saving is on.
+Open **Agoragentic tools → Check a project folder → Check release readiness** to review a project on your computer. Each stage shows whether it passed, needs review, failed or was skipped. Desktop calls out warnings even when the local checks pass. You can save the report as Markdown.
 
-## Recover from playback interruptions
+## Fewer false alarms
 
-Desktop pauses portrait playback when memory becomes critical, the window is minimized or hidden, or the screen is locked. Playback resumes when those conditions clear. If a video decoder stops mid-loop, Desktop tries once to restart that portrait.
-
-Desktop still respects your system’s reduced motion preference. For still portraits at all times, choose **Settings → Desktop → Agent portrait motion → Off**.
+Golden Loop 0.1.8 recognizes more JavaScript and TypeScript references, generated values and examples. Desktop also stops suggesting that you create documents already in the project. The check leaves your selected folder unchanged and does not run its test scripts.
 
 ## Updating
 

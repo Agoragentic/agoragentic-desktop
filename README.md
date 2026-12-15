@@ -37,6 +37,8 @@ For a larger local model, let setup inspect the GPU, RAM and storage, choose the
 
 [Open models, Codex and Claude](#bring-an-open-weight-model-codex-claude-or-your-own-api) · [Agents and rooms](#give-a-room-a-goal) · [Sources](#follow-work-across-apps) · [Memory](#see-what-your-agent-remembers) · [Code edits](#review-code-before-it-runs) · [Skills](#turn-a-good-run-into-a-skill) · [Local models](#choose-where-inference-runs)
 
+**Try a premortem.** [Review a workshop plan or check a project folder](docs/AGORAGENTIC_WORKFLOWS.md). From a source checkout with dependencies installed, run `npm run proof:local` to reproduce both workflows with a synthetic example. No account, wallet or model is needed for this check. See the [agent descriptor](agent.json), [pilot goals](docs/AGORAGENTIC_GOALS.md) and [data boundaries](docs/AGORAGENTIC_SAFETY_BOUNDARIES.md).
+
 ## First run
 
 | Download | What to expect when installing |

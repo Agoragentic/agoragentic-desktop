@@ -23,6 +23,8 @@ jobs:
       - uses: actions/setup-node@v4
         with: { node-version: 24, cache: npm }
       - run: npm ci --ignore-scripts
+      - name: Verify offline premortem and folder receipts
+        run: node --test tests/local-proof.test.cjs tests/premortem.test.cjs tests/release-audit.test.cjs
       - name: Test Game Mode and local turn admission
         run: node --test tests/game-mode.test.cjs tests/local-execution.test.cjs tests/engine-idle.test.cjs
       - name: Test privacy, recovery and approval boundaries

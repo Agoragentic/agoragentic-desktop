@@ -6,15 +6,17 @@ const crypto = require("node:crypto"),
 const { execFile, spawn } = require("node:child_process"),
   { promisify } = require("node:util"),
   { setTimeout: wait } = require("node:timers/promises");
+const GITHUB_TOKEN_URL = "https://github.com/login/oauth/access_token";
+const GOOGLE_TOKEN_URL = "https://oauth2.googleapis.com/token";
 const ENDPOINTS = {
   github: {
     device: "https://github.com/login/device/code",
-    token: "https://github.com/login/oauth/access_token",
+    token: GITHUB_TOKEN_URL,
     user: "https://api.github.com/user",
   },
   google: {
     authorize: "https://accounts.google.com/o/oauth2/v2/auth",
-    token: "https://oauth2.googleapis.com/token",
+    token: GOOGLE_TOKEN_URL,
     revoke: "https://oauth2.googleapis.com/revoke",
     user: "https://www.googleapis.com/oauth2/v3/userinfo",
   },

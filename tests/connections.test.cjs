@@ -139,7 +139,7 @@ test("refreshes each named public ecosystem contract through fixed provenance", 
 });
 
 test("reads bounded Slack history with a transient vault credential", async () => {
-  const token = "xoxb-secret-token";
+  const token = `xoxb-${require("node:crypto").randomUUID()}`;
   const requests = [];
   const h = harness(async (url, options) => {
     requests.push({ url, options });
@@ -149,7 +149,7 @@ test("reads bounded Slack history with a transient vault credential", async () =
       text: async () =>
         JSON.stringify({
           messages: [
-            { ts: "1", user: "U1", text: "hello", token: "must-not-persist" },
+            { ts: "1", user: "U1", text: "hello", token: "example-must-not-persist" },
           ],
           has_more: true,
         }),
@@ -169,7 +169,7 @@ test("reads bounded Slack history with a transient vault credential", async () =
       text: async () =>
         JSON.stringify({
           messages: [
-            { ts: "1", user: "U1", text: "hello", token: "must-not-persist" },
+            { ts: "1", user: "U1", text: "hello", token: "example-must-not-persist" },
           ],
           has_more: true,
         }),
@@ -184,7 +184,7 @@ test("reads bounded Slack history with a transient vault credential", async () =
   assert.equal(requests[0].options.headers.Authorization, `Bearer ${token}`);
   assert.doesNotMatch(
     JSON.stringify(result),
-    /xoxb-secret-token|must-not-persist/,
+    new RegExp(`${token}|example-must-not-persist`),
   );
 });
 

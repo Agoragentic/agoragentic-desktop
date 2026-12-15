@@ -82,7 +82,8 @@ test("runs an offline preview and retains hashes, proof, and receipt", async () 
 
 test("blocks secret-like local evidence and never stores its value", async () => {
   const root = fixture();
-  fs.writeFileSync(path.join(root, "notes.md"), "api_key: do-not-retain\n");
+  const marker = "do-not-retain";
+  fs.writeFileSync(path.join(root, "notes.md"), `api_key: ${marker}\n`);
   const { api } = harness(root);
   const run = await api("runRiskReport");
   assert.equal(run.assessment.status, "blocked");

@@ -2,9 +2,11 @@
 const { CHAINS, addressOK } = require("./wallet-connect.cjs");
 const { randomUUID } = require("node:crypto");
 // Fixed read-only endpoints: no signer, transfer, approval or custody capability here.
+const BASE_USDC_ADDRESS = "0x833589fcd6edb6e08f4c7c32d4f71b54bda02913";
+const BASE_SEPOLIA_USDC_ADDRESS = "0x036cbd53842c5426634e7929541ec2318f3dcf7e";
 const NETWORKS = Object.freeze({
-  "eip155:8453": { rpc: "https://mainnet.base.org", token: "0x833589fcd6edb6e08f4c7c32d4f71b54bda02913" },
-  "eip155:84532": { rpc: "https://sepolia.base.org", token: "0x036cbd53842c5426634e7929541ec2318f3dcf7e" },
+  "eip155:8453": { rpc: "https://mainnet.base.org", token: BASE_USDC_ADDRESS },
+  "eip155:84532": { rpc: "https://sepolia.base.org", token: BASE_SEPOLIA_USDC_ADDRESS },
 });
 function decimalUnits(value, max = 1000) {
   const text = String(value ?? "");

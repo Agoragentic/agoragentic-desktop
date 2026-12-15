@@ -3,7 +3,7 @@ const test = require("node:test"), assert = require("node:assert/strict");
 const fs = require("node:fs"), path = require("node:path"), os = require("node:os");
 const { safeError, createEvidenceDirectory } = require("../scripts/smoke-wallet-relay.cjs");
 test("relay diagnostics redact actual pairing secrets and bound error output", () => {
-  const secret = "0123456789abcdef0123456789abcdef";
+  const secret = require("node:crypto").randomBytes(16).toString("hex");
   const result = safeError(new Error(`wc:abc@2?relay-protocol=irn&symKey=${secret} topic=${secret} ${"x".repeat(1000)}`));
   assert.match(result.message, /redacted/);
   assert.ok(!result.message.includes(secret));

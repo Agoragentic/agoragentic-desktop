@@ -8,6 +8,12 @@ Use Node.js 24 or later, npm and Rust. Run `npm ci` and `node --test tests/*.tes
 
 Push a feature branch matching `codex/desktop-distribution-*`, push to `main`, or dispatch **Desktop release** to run both native builds. A branch build saves the verified files as workflow artifacts. It does not publish them to the update feed.
 
+## Local evidence before a release
+
+1. Run the [synthetic proof and checkout audit](AGORAGENTIC_WORKFLOWS.md) on the release revision. Record tool version, source revision, test counts, skipped stages and one reviewed change. Resolve blockers before promotion.
+2. The prepare job retains the synthetic proof as a workflow artifact. Confirm the version matches the tag. Only the fixture summary belongs there. Keep raw reports, user transcripts and absolute paths private.
+3. Check the Windows and Mac jobs separately. A passing fixture cannot attest an installer, an update or a connected account. If results disagree, hold promotion and preserve the last verified version.
+
 ## Publish a stable version
 
 1. Update the version in `package.json` and its lockfile. Commit and merge the tested source into the public repository's `main`.

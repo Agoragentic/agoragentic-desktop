@@ -25,7 +25,7 @@ function fixture(alter = () => {}) {
     env: {},
     fetchImpl: async (url, options) => {
       assert.equal(new URL(url).origin, "https://backend.composio.dev");
-      assert.equal(options.headers["x-api-key"], "synthetic-project-secret");
+      assert.equal(options.headers["x-api-key"], "example-synthetic-project-secret");
       const p = new URL(url).pathname.replace("/api/v3.1", "");
       const b = options.body && JSON.parse(options.body);
       requests.push([options.method, p, b]);
@@ -80,7 +80,7 @@ test("managed workspace connects, receives real loopback, verifies identity, rea
   const f = fixture(),
     m = createManagedAccounts(f.io);
   t.after(() => m.close());
-  await m.rpc("configure", { apiKey: "synthetic-project-secret" });
+  await m.rpc("configure", { apiKey: "example-synthetic-project-secret" });
   await m.rpc("connect", { provider: "github" });
   assert.match(f.opened(), /^https:\/\/connect.composio.dev/);
   const url = f.link().callback_url;
@@ -102,7 +102,7 @@ test("managed workspace connects, receives real loopback, verifies identity, rea
   assert.ok(!JSON.stringify(f.state().connections.records).includes("exclude"));
   assert.doesNotMatch(
     JSON.stringify(await m.snapshot()),
-    /ca_fixture|ac_fixture|synthetic-project-secret/,
+    /ca_fixture|ac_fixture|example-synthetic-project-secret/,
   );
   assert.equal(
     f.requests.find(([_, p]) => p.endsWith("/link"))[2].auth_config_id,
@@ -121,7 +121,7 @@ test("wrong upstream owner prevents activation and reading, cancellation retires
     }),
     m = createManagedAccounts(f.io);
   t.after(() => m.close());
-  await m.rpc("configure", { apiKey: "synthetic-project-secret" });
+  await m.rpc("configure", { apiKey: "example-synthetic-project-secret" });
   await m.rpc("connect", { provider: "github" });
   await m.rpc("status", { provider: "github" });
   const row = (await m.snapshot()).providers.find((p) => p.id === "github");
@@ -147,7 +147,7 @@ test("rejects malicious redirects, expired link or missing real account identifi
         if (p.endsWith("/link")) change(d);
       }),
       api = createComposio(f.io);
-    await api("configure", { apiKey: "synthetic-project-secret" });
+    await api("configure", { apiKey: "example-synthetic-project-secret" });
     await assert.rejects(
       () =>
         api("connect", {

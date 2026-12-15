@@ -1,0 +1,10 @@
+{
+  "plan": "Run a weekly Saturday repair workshop for first-time cyclists in the neighborhood.",
+  "audience": "New cyclists who need to fix a flat tire without buying special tools.",
+  "success": "Eight of ten participants can replace an inner tube without help by the end of the workshop.",
+  "review": {
+    "lens": "The people it's for",
+    "warning": "Registrations fill up but only experienced riders sign up.",
+    "change": "Reserve six places for first-time riders and ask each registrant which repairs they have tried."
+  }
+}

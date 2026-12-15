@@ -11,7 +11,7 @@
     {
       "location": ".",
       "name": "agoragentic-desktop",
-      "version": "0.19.24",
+      "version": "0.19.25",
       "integrity": null,
       "license": "Apache-2.0",
       "optional": false,
@@ -1907,8 +1907,8 @@
     {
       "location": "node_modules/agoragentic-premortem-golden-loop",
       "name": "agoragentic-premortem-golden-loop",
-      "version": "0.1.7",
-      "integrity": "sha512-qyplFldvL84GiiqASAgB5Gvu7927I0vNqQIjdkFh1ggdjSLJm3ON+IB+aaAbKkqmtWn6lTyEzU62EY7LhVFFKA==",
+      "version": "0.1.8",
+      "integrity": "sha512-aubmPl5PbvsLZCNaNpPlUPk2a+q3LIQLJZqjLDVZAL1ZeQSaRM8wyM7xupkTMCIH33Ulhcdj3peVpo5zmLk0CQ==",
       "license": "MIT",
       "optional": false,
       "bundled": false,
@@ -4948,9 +4948,9 @@
     },
     {
       "name": "agoragentic-premortem-golden-loop",
-      "requested": "^0.1.7",
-      "version": "0.1.7",
-      "integrity": "sha512-qyplFldvL84GiiqASAgB5Gvu7927I0vNqQIjdkFh1ggdjSLJm3ON+IB+aaAbKkqmtWn6lTyEzU62EY7LhVFFKA==",
+      "requested": "^0.1.8",
+      "version": "0.1.8",
+      "integrity": "sha512-aubmPl5PbvsLZCNaNpPlUPk2a+q3LIQLJZqjLDVZAL1ZeQSaRM8wyM7xupkTMCIH33Ulhcdj3peVpo5zmLk0CQ==",
       "license": "MIT"
     },
     {

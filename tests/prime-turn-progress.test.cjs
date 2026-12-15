@@ -269,7 +269,7 @@ test("room Prime persists host-observed activity with agent identity and safe so
   store.updateState(state=>{state.conversations=[{id:"room",roomId:"r",messages:[]}];});
   const seen=[];
   const run=async ({activityRunId,onToolActivity})=>{
-    await onToolActivity({id:"search-1",runId:activityRunId,name:"web.search",status:"started",source:{query:"latest news",secret:"do-not-store"},arguments:{token:"no"}});
+    await onToolActivity({id:"search-1",runId:activityRunId,name:"web.search",status:"started",source:{query:"latest news",secret:"example-do-not-store"},arguments:{token:"no"}});
     await onToolActivity({id:"search-1",runId:activityRunId,name:"web.search",status:"completed",source:{query:"latest news"},output:"private result"});
     return {text:"Room answer",progress:{status:"completed",receipts:[]},receipts:[]};
   };
