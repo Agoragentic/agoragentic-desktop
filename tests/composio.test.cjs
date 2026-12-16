@@ -149,6 +149,29 @@ test("a read on an older connection cannot validate a replacement account", asyn
   assert.equal(current.evidence.previousReadAt, null);
   assert.doesNotMatch(JSON.stringify(snapshot), /ca_old|ca_fixture/);
 });
+test("a revoked read can reconnect without restart and an in-progress login is preserved", async t => {
+  let revoked = false;
+  const f = fixture((path, row, request) => {
+    if (revoked && request.method === "GET" && path === "/connected_accounts/ca_fixture") row.status = "REVOKED";
+  });
+  const m = createManagedAccounts(f.io);
+  t.after(() => m.close());
+  await m.rpc("configure", { apiKey: "example-synthetic-project-secret" });
+  const connect = () => m.rpc("connect", { provider: "github" });
+  await connect();
+  await m.rpc("status", { provider: "github" });
+  revoked = true;
+  await assert.rejects(m.read("github", true));
+  assert.equal((await m.snapshot()).providers.find(p => p.id === "github").evidence.connection, "revoked");
+  revoked = false;
+  await connect();
+  await connect();
+  assert.equal(f.requests.filter(([method]) => method === "DELETE").length, 1);
+  assert.equal(f.requests.filter(([, path]) => path.endsWith("/link")).length, 2);
+  const status = await m.rpc("status", { provider: "github" });
+  assert.equal(status.providers.find(p => p.id === "github").connected, true);
+});
+
 test("disconnected history stays bound to this Desktop managed user", async t => {
   const f = fixture();
   const m = createManagedAccounts(f.io);

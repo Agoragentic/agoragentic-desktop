@@ -3,6 +3,7 @@ const http = require("node:http"),
   crypto = require("node:crypto");
 const { createComposio, CATALOG } = require("./composio.cjs");
 const { GOOGLE_PILOT_MESSAGE } = require("./connections.cjs");
+const terminalLink = status => ["EXPIRED", "REVOKED", "FAILED", "INACTIVE", "DISABLED"].includes(status);
 const GOOGLE_MANAGED_PROVIDERS = new Set(["gmail", "googledrive", "googlecalendar", "googlemeet"]);
 const labels = {
   gmail: "Gmail",
@@ -142,7 +143,7 @@ function createManagedAccounts(io) {
           );
         const observed = saved ? history.byId[id + "/" + saved.id] : null;
         const previous = saved ? null : history.byOwner[id];
-        const ended = ["EXPIRED", "REVOKED", "FAILED", "INACTIVE", "DISABLED"].includes(pending?.status);
+        const ended = terminalLink(pending?.status);
         return {
           id,
           label: labels[id] || id,
@@ -164,7 +165,7 @@ function createManagedAccounts(io) {
     };
   }
   async function poll(id) {
-    if (heldForPilot(id)) return;
+    if (heldForPilot(id) || locks.has(id)) return;
     if (polls.has(id)) return polls.get(id);
     const work = (async () => {
       const raw = await api("snapshot"),
@@ -177,9 +178,7 @@ function createManagedAccounts(io) {
         errors.delete(id);
         if (result.status === "ACTIVE") { closeCallback(id); io.onConnected?.(id); }
         else if (
-          ["FAILED", "REVOKED", "EXPIRED", "INACTIVE", "DISABLED"].includes(
-            result.status,
-          ) ||
+          terminalLink(result.status) ||
           Date.now() >
             Date.parse(row.expiresAt || row.createdAt) +
               (!row.expiresAt ? 600000 : 0)
@@ -282,7 +281,18 @@ function createManagedAccounts(io) {
             c.userId === account && c.provider === id && c.status === "ACTIVE",
         );
       if (action === "connect") {
-        if (pending || active) return snapshot();
+        if (active || (pending && !terminalLink(pending.status))) return snapshot();
+        if (pending) {
+          // Recheck after any in-flight status change. Never cancel a new
+          // login or an account that became active while we were waiting.
+          await polls.get(id);
+          const latest = await api("snapshot");
+          const owned = row => row.userId === account && row.provider === id;
+          const old = latest.pending.find(owned);
+          if (latest.connections.some(owned) || (old && (old.id !== pending.id || !terminalLink(old.status)))) return snapshot();
+          if (old) await api("cancel", { id: old.id });
+          closeCallback(id);
+        }
         errors.delete(id);
         try {
           await api("connect", {

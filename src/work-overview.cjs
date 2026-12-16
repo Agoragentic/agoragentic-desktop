@@ -182,7 +182,7 @@ function projectWorkOverview(state, { scanRuntime, now = Date.now() } = {}) {
 
   for (const run of state.roomSkillRuns || []) {
     const child = roomGoals.get(run.roomGoalId);
-    const status = child?.status === "running" && child.resourceWait ? "memory" : goals[run.status];
+    const status = run.status === "running" && child?.status === "running" && child.resourceWait ? "memory" : goals[run.status];
     if (!status) continue;
     const skill = skills.get(run.skillId);
     const model = child?.model || lastRecorded(child?.contributions, "model")?.model;
@@ -190,7 +190,7 @@ function projectWorkOverview(state, { scanRuntime, now = Date.now() } = {}) {
     add("Room skill run", run.id, status, {
       title: run.skillName || skill?.name || run.objective,
       owner: chatOwner(run.conversationId, room?.ownerAgentId), model, conversationId: run.conversationId,
-      waitReason: child?.resourceWait?.reason || run.resourceWait?.reason,
+      waitReason: status === "memory" ? child?.resourceWait?.reason || run.resourceWait?.reason : null,
       lastActivity: activity("Run ended", run.finishedAt) || activity(resourceWaitLabel(child?.resourceWait?.reason || run.resourceWait?.reason), child?.resourceWait?.at || run.resourceWait?.at) ||
         activity("Contribution recorded", child?.contributions?.at(-1)?.created) ||
         activity("Run started", run.startedAt) || activity("Run queued", run.createdAt),

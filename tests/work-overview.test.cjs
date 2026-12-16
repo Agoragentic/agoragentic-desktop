@@ -83,6 +83,21 @@ test("Work joins saved job identities, receipt activity, and real destination li
   assert.doesNotMatch(JSON.stringify(result), /SECRET|Wrong Model|Unrelated current default/);
 });
 
+test("finished skill runs retain their outcome even with a saved resource wait", () => {
+  for (const [status, label] of [["failed", "Failed"], ["interrupted", "Interrupted"]]) {
+    for (const childStatus of [status, "running"]) {
+      const resourceWait = { at: at(-3), reason: "Game Mode reserves VRAM" };
+      const view = projectWorkOverview({
+        roomSkillRuns: [{ id: "r1", roomGoalId: "child", status, resourceWait, finishedAt: at(-1) }],
+        roomGoals: [{ id: "child", status: childStatus, resourceWait }],
+      }, { now: base });
+      const row = job(view, "Room skill run/r1");
+      assert.equal(row.status, label);
+      assert.equal(row.lastActivity.at, at(-1));
+    }
+  }
+});
+
 test("each Work group stays bounded independently and reports omitted rows", () => {
   const rows = (kind, fn) => Array.from({ length: 28 }, (_, i) => fn(kind + "-" + i, i));
   const state = {

@@ -97,13 +97,16 @@ test("a heartbeat keeps the newest activity accepted by the thread refresh", asy
   const end = source.indexOf("\n      };", start) + "\n      };".length;
   assert.ok(start >= 0 && end > start);
   const chat = { messages: [], activityTrail: [{ name: "old" }] };
-  const updated = { messages: [], activityTrail: [{ name: "new tool receipt", status: "completed" }] };
+  const watch = { id: "repo-watch", lastSuccessAt: "2026-12-15T12:00:00Z" };
+  const watches = [];
+  const updated = { messages: [], githubRepo: { watch }, activityTrail: [{ name: "new tool receipt", status: "completed" }] };
   const thread = { isConnected: true, scrollHeight: 0, scrollTop: 0, clientHeight: 0, querySelector: () => null };
   const drawn = [];
   const context = {
     chat, thread, id: "current", activeId: "current", page: "chat", historyWindows: new Map(), sending: new Map(), pending: null,
     api: { chat: async () => updated, scans: async () => ({ heartbeats: [] }) },
     drawActivity: trail => drawn.push(trail), renderedMessages: [],
+    updateGithubWatch: value => watches.push(value),
     timelineDelta: () => ({ trim: 0, appendFrom: 0 }), timelineKey: () => "",
     refreshDelegatedSteps() {}, refreshRoomPlans() {}, refreshProjectNotes() {}, refreshCodeEdits() {},
     app: {}, root: { querySelector: () => null },
@@ -115,6 +118,7 @@ test("a heartbeat keeps the newest activity accepted by the thread refresh", asy
     list: async () => ({ heartbeats: [] }), draw: () => drawn.push(chat.activityTrail),
     schedule: callback => { tick = callback; return 1; }, cancel() {} });
   tick(); await new Promise(resolve => setImmediate(resolve)); stop();
+  assert.deepEqual(watches, [watch], "thread refresh forwards the latest watch exactly once");
   assert.equal(drawn.length, 2);
   assert.deepEqual(drawn[0], updated.activityTrail);
   assert.deepEqual(drawn[1], updated.activityTrail, "idle heartbeat must not restore the old tool trail");
