@@ -5,7 +5,13 @@ const fs = require("node:fs");
 const os = require("node:os");
 const path = require("node:path");
 const { spawnSync } = require("node:child_process");
-const { runProof } = require("../scripts/prove-local.cjs");
+const { runProof, checkGoldenLoopVersion } = require("../scripts/prove-local.cjs");
+
+test("the local proof refuses a stale or unresolved Golden Loop dependency", () => {
+  assert.throws(() => checkGoldenLoopVersion("0.1.7", "0.1.8"), /resolved 0.1.7.*requires 0.1.8/);
+  assert.throws(() => checkGoldenLoopVersion(undefined, undefined), /version mismatch/);
+  assert.equal(checkGoldenLoopVersion("0.1.8", "0.1.8"), "0.1.8");
+});
 
 test("the discovery contract points to the shipped Desktop code and documented workflows", () => {
   const descriptor = require("../agent.json");
@@ -28,6 +34,7 @@ test("the local proof exercises both Desktop tools without a fetch or a real acc
   const receipt = await runProof();
   assert.equal(fetch.mock.callCount(), 0);
   assert.equal(receipt.version, require("../package.json").version);
+  assert.equal(receipt.goldenLoopVersion, require("../package-lock.json").packages["node_modules/agoragentic-premortem-golden-loop"].version);
   assert.equal(receipt.schema, "desktop.local-proof.v1");
   assert.equal(receipt.plan.missingContext, "needs_context");
   assert.equal(receipt.plan.status, "complete");

@@ -66,6 +66,21 @@ async function unseal(bytes,passphrase){
   const result=JSON.parse(plain.toString("utf8"));if(result.format!==1)throw Error("format");validate(result.workspace);validateProvenance(result);return result;
  }catch{throw Error("Backup could not be verified. Check the passphrase and file; no workspace data was changed.");}finally{key?.fill(0);plain?.fill(0);}
 }
+// The encrypted archive captures workspace state. Only inert history is imported.
+function restoreScope(workspace,counts){
+ const count=key=>Array.isArray(workspace[key])?workspace[key].length:0;
+ return {
+  included:{...counts},
+  skipped:{
+   chatSchedules:count("chatSchedules"),
+   sourceScans:count("agentScans"),
+   roomGoals:count("roomGoals"),
+  },
+  externalFiles:["attached files","models","browser profiles"],
+  historyOnly:true,
+  compatibility:"Use a current Desktop build. Older JSON-only versions cannot read newer SQLite workspaces.",
+ };
+}
 function createWorkspaceBackups({store,directory,now=Date.now}){
  const folder=path.join(directory,"backups");let pending=null,busy=null,dirty=true,lastError=null,lastBackup=null;
  let previewRevision=0,closed=false;
@@ -105,7 +120,7 @@ function createWorkspaceBackups({store,directory,now=Date.now}){
    const receipt={id:crypto.randomUUID(),outcome:"previewed",at:new Date(at).toISOString(),created:archive.created,provenance,...counts};
    store.updateState(state=>appendReceipt(state,receipt));
    pending={archive,token,expires:at+PREVIEW_LIFETIME_MS,receipt};
-   return {token,created:archive.created,provenance,receipt,...counts,
+   return {token,created:archive.created,provenance,receipt,...counts,restoreScope:restoreScope(archive.workspace,counts),
     explanation:"Restores chat history and receipts as read-only records. Existing work stays intact. Connections, wallets, approvals, schedules and running jobs are not activated. Reconnect accounts on a different computer. Models and attached files are not in this backup."};
   },
   restore(token){

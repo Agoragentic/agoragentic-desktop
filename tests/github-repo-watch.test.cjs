@@ -100,3 +100,98 @@ test("account switch in a pending watch cannot add new repository evidence",asyn
   assert.equal(h.row().githubRepo.rows.length,0);assert.ok(h.row().githubRepo.watch.lastError);
   assert.equal(h.row().messages.filter(m=>m.kind==="github-watch-update").length,0);
 });
+
+test("Work follows one persisted GitHub watch through sleep, restart, access loss, recovery and stop",async()=>{
+  const {projectWorkOverview}=require("../src/work-overview.cjs");
+  const h=harness();
+  const rows=()=>projectWorkOverview(h.state).groups.flatMap(g=>g.rows);
+  await assert.rejects(h.app.handleMessage("private","watch this"),/Choose a GitHub repository/);
+  assert.deepEqual(rows(),[]);
+  await h.setup();
+  assert.deepEqual(rows(),[]);
+  await h.app.handleMessage("private","watch this");
+  const original=h.row().githubRepo.watch;
+  assert.equal(rows().length,1);
+  assert.equal(rows()[0].id,"GitHub watch/"+original.id);
+  assert.equal(rows()[0].conversationId,"private");
+  assert.equal(rows()[0].title,"studio/desk");
+  assert.equal(rows()[0].status,"Scheduled");
+  assert.equal(rows()[0].lastActivity.at,original.lastCheckedAt);
+  assert.equal(rows()[0].nextCheckAt,new Date(original.nextCheckAt).toISOString());
+  assert.doesNotMatch(JSON.stringify(rows()),/login|account|signature|findings/);
+  for(let i=0;i<9;i++) h.advance();
+  assert.equal(h.reads,1);
+  h.setBlocked(true);h.restart();await h.app.tick(true);
+  await h.app.tick();await h.app.tick();
+  assert.equal(h.reads,2);
+  const delta=h.row().messages.filter(m=>m.kind==="github-watch-update");
+  assert.equal(delta.length,1);
+  assert.equal(delta[0].githubSources[0].url,"https://github.com/studio/desk/issues/7");
+  const lastGood=rows()[0].lastActivity.at;
+  h.account=null;h.advance();await h.app.tick();
+  assert.equal(rows()[0].status,"Check repository access");
+  assert.equal(rows()[0].lastActivity.at,lastGood);
+  assert.equal(rows()[0].id,"GitHub watch/"+original.id);
+  const count=h.row().messages.length;
+  h.restart();await h.app.tick(true);assert.equal(h.row().messages.length,count);
+  h.account={id:17,login:"dev"};h.advance();await h.app.tick();
+  assert.equal(rows()[0].status,"Scheduled");
+  assert.equal(h.row().messages.filter(m=>m.kind==="github-watch-update").length,1);
+  const after=h.row().messages.length;
+  h.advance();await h.app.tick();assert.equal(h.row().messages.length,after);
+  await h.app.handleMessage("private","stop watching");
+  assert.deepEqual(rows(),[]);
+});
+
+test("GitHub watch text shows saved local dates, retry and incomplete states without a phantom check",async()=>{
+  const {watchDescription}=await import("../ui/github-flow.js");
+  const t=Date.parse("2026-12-15T15:30:00Z"), next=t+INTERVAL;
+  const saved={id:"w",enabled:true,lastCheckedAt:new Date(t).toISOString(),nextCheckAt:next};
+  const message=watchDescription(saved);
+  for(const moment of [t,next]) assert.ok(message.includes(new Date(moment).toLocaleString()));
+  assert.match(message,/every 15 minutes/i);
+  assert.match(message,/awake/i);
+  assert.match(watchDescription({...saved,lastError:"Failed"}),/retry/i);
+  assert.equal(watchDescription({enabled:false}),"Watch stopped");
+  for(const partial of [{enabled:true},{...saved,nextCheckAt:null},{...saved,nextCheckAt:"invalid"},{...saved,id:null}]){
+    assert.match(watchDescription(partial),/incomplete/i);
+    assert.doesNotMatch(watchDescription(partial),/Invalid Date|1970/i);
+  }
+  assert.match(watchDescription({...saved,lastCheckedAt:null}),/No successful check/i);
+});
+
+test("manual retry is scoped to the failing GitHub watch and cannot change the fallback schedule on another failure", async () => {
+  const h=harness();
+  let extraReads=0;
+  h.deps.checkSources=async()=>{extraReads++;};
+  h.restart();
+  await h.setup();await h.app.handleMessage("private","watch this");
+  const watch=()=>h.row().githubRepo.watch;
+  const request={conversationId:"private",watchId:watch().id};
+  await assert.rejects(h.app.rpc("retry",request),/no longer needs a retry/);
+  h.fail=true;h.advance();await h.app.tick();
+  const saved=structuredClone(watch());
+  await assert.rejects(h.app.rpc("retry",{...request,watchId:"old"}),/no longer needs a retry/);
+  assert.equal(h.reads,2);
+  await assert.rejects(h.app.rpc("retry",request),/Could not verify/);
+  assert.deepEqual(watch(),saved);
+  h.fail=false;h.setBlocked(true);
+  let release;h.wait=new Promise(resolve=>{release=resolve;});
+  const once=h.app.rpc("retry",request);
+  while(h.reads<4)await new Promise(resolve=>setImmediate(resolve));
+  await assert.rejects(h.app.rpc("retry",request),/already in progress/);
+  release();await once;
+  assert.equal(watch().lastError,null);
+  assert.equal(h.row().messages.filter(m=>m.kind==="github-watch-update").length,1);
+  assert.equal(extraReads,0);
+  await assert.rejects(h.app.rpc("retry",request),/no longer needs a retry/);
+  h.fail=true;h.advance();await h.app.tick();
+  h.fail=false;h.wait=new Promise(resolve=>{release=resolve;});
+  const interrupted=h.app.rpc("retry",request);
+  while(h.reads<6)await new Promise(resolve=>setImmediate(resolve));
+  await h.app.handleMessage("private","stop watching");release();await interrupted;
+  assert.equal(watch().enabled,false);
+  assert.equal(h.row().messages.at(-1).kind,"github-watch-status");
+  assert.equal(h.row().messages.filter(m=>m.kind==="github-watch-update").length,1);
+  assert.equal(extraReads,0);
+});

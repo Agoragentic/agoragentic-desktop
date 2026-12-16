@@ -35,9 +35,69 @@ export function appendGithubSources(parent, sources, app, conversationId) {
   }
   parent.append(list);
 }
-export async function mountGithubFlow(root, app, { conversationId = null, onSelected } = {}) {
+function localTime(value) {
+  if (typeof value !== "string" && typeof value !== "number") return null;
+  const date = new Date(value);
+  return date.getTime() > 0 ? date.toLocaleString() : null;
+}
+export function watchDescription(watch) {
+  if (watch?.enabled === false) return "Watch stopped";
+  const next = localTime(watch?.nextCheckAt);
+  if (watch?.enabled !== true || !watch.id || !next) return "Watch setup incomplete. Select the repository and start the watch again.";
+  const last = localTime(watch.lastCheckedAt);
+  const result = last ? "Last successful check " + last : "No successful check recorded";
+  const nextStep = watch.lastError ? "Check repository access · Retry due " : "Next check due ";
+  return result + " · " + nextStep + next + " · Every 15 minutes while Desktop is running and the computer is awake.";
+}
+
+export function mountWatchStatus(root, watch, { retry, stop, onError }) {
+  const info = make("small", "muted github-watch-info");
+  const controls = make("div", "row");
+  const retryButton = button("Retry now", "btn github-watch", async () => {
+    retryButton.disabled = true;
+    try { await retry(watch.id); }
+    catch (error) { onError(error.message); }
+    finally { retryButton.disabled = false; }
+  });
+  const stopButton = button("Stop watching", "btn github-watch", async () => {
+    stopButton.disabled = true;
+    try { await stop(); }
+    catch (error) { onError(error.message); }
+    finally { stopButton.disabled = false; }
+  });
+  controls.append(retryButton, stopButton);
+  root.append(info, controls);
+  function update(current) {
+    root.hidden = !current;
+    if (!current) return;
+    watch = current;
+    info.textContent = watchDescription(watch);
+    controls.hidden = !watch.enabled;
+    retryButton.hidden = !watch.enabled || !watch.lastError || !watch.id;
+  }
+  update(watch);
+  return update;
+}
+
+// This sample is independent of sign-in, model calls, and the watch scheduler.
+function weeklyExample() {
+  const sample = make("details", "weekly-example");
+  const summary = make("summary", "", "Weekly project check");
+  summary.append(make("span", "muted", "Fictional example"));
+  const rows = make("dl");
+  for (const [date, status] of [["8 Dec", "Under review"], ["15 Dec", "Checks failed"]]) {
+    rows.append(make("dt", "muted", date), make("dd", "", status));
+  }
+  sample.append(summary, make("strong", "", "Cedar · #42 Checkout receipts"), rows,
+    make("p", "", "Review the failing check before merging. #60 Email search is still a draft."),
+    make("small", "muted", "Source · Two Cedar snapshots from December 2026. Suggested review on 22 Dec. Nothing scheduled."));
+  return sample;
+}
+export async function mountGithubFlow(root, app, { conversationId = null, onSelected, showExample = false } = {}) {
   if (typeof app.githubRepo !== "function") return null;
   const panel = make("section", "panel github-flow");
+  const sample = showExample ? weeklyExample() : null;
+  if (sample) panel.append(sample);
   panel.append(make("h2", "section-title", "Start with GitHub"));
   panel.append(make("p", "muted", "Sign in, choose a repository, and I’ll explain what is blocked in this conversation with links to the evidence."));
   const status = make("p", "status"); status.setAttribute("role", "status");
@@ -85,12 +145,12 @@ export async function mountGithubFlow(root, app, { conversationId = null, onSele
   }
   async function refresh() {
     const state = await app.githubRepo("status", {conversationId});
+    if (sample) sample.hidden = Boolean(state.account || state.authPending);
     account.textContent = state.account ? "Signed in as " + state.account.login : "";
     signIn.hidden = Boolean(state.account) || state.authPending; cancel.hidden = !state.authPending;
     status.textContent = state.authMessage || "";
     if (state.authPending && state.userCode) status.textContent = "Enter code " + state.userCode + " in the GitHub window.";
-    if (state.watch?.enabled) status.textContent += (state.watch.lastError ? " Last check failed: " + state.watch.lastError : " Watching · last check " + (state.watch.lastCheckedAt || "pending"));
-    else if (state.watch && !state.watch.enabled) status.textContent += " Watching stopped.";
+    if (state.watch) status.textContent += (status.textContent ? " " : "") + watchDescription(state.watch);
     picker.hidden = !state.account;
     signIn.disabled = Boolean(state.authPending);
     if (state.account && !picker.dataset.page) {

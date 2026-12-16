@@ -837,6 +837,21 @@ input[type="radio"] {
 .github-login-choice { display:flex; align-items:center; gap:8px; font-size:13px; color:var(--muted); }
 .github-login-choice input { width:auto; }
 .github-flow { margin-top:12px; text-align:left; }
+.weekly-example {
+  margin-bottom: 14px;
+  padding-bottom: 12px;
+  border-bottom: 1px solid var(--line);
+  overflow-wrap: anywhere;
+}
+.weekly-example summary { cursor: pointer; font-weight: 600; }
+.weekly-example summary span { display: inline-block; margin-left: 10px; font-size: 12px; font-weight: 400; }
+.weekly-example strong { display: block; margin-top: 14px; }
+.weekly-example dl { display: grid; grid-template-columns: max-content 1fr; gap: 4px 18px; margin: 8px 0; }
+.weekly-example dd { margin: 0; font-weight: 500; }
+.weekly-example p { margin: 8px 0; }
+.weekly-example small { display: block; line-height: 1.5; }
+.github-watch-status [hidden], .github-watch-status[hidden] { display: none; }
+.github-watch-info { display: block; overflow-wrap: anywhere; margin-bottom: 8px; }
 .github-flow .status:empty { display:none; }
 .github-flow h2 { margin-top: 0; }
 .github-repo-picker { display: grid; gap: 8px; margin-top: 12px; max-height: 300px; overflow: auto; }

@@ -3,7 +3,7 @@ import {createReplyStream} from "./reply-stream.js";
 import {openBrief} from "./daily-brief.js";
 import {mountChatWork} from "./chat-work.js";
 import {mountScanDraft} from "./scan-draft.js";
-import {showRunDetails} from "./run-details.js";
+import {showRunDetails,resourceWaitLabel} from "./run-details.js";
 import {starterChoices} from "./chat-starters.js";
 import {mountWorkOverview} from "./work-overview.js";
 import {codeEditPrompt,codeEditCard,refreshCodeEdits} from "./code-edit.js";
@@ -55,7 +55,7 @@ import {mountAssistantTools} from "./assistant-tools.js";
 import {mountRoomLibrary} from "./room-library.js";
 import {mountPrimeGoals} from "./prime-goals.js";
 import {mountRuntimes} from "./desktop-runtimes.js";
-import {mountGithubFlow, appendGithubSources} from "./github-flow.js";
+import {mountGithubFlow, appendGithubSources, mountWatchStatus} from "./github-flow.js";
 import {mountWorkSources, appendWorkSources} from "./work-sources.js";
 import {appendGoalCard} from "./goal-card.js";
 import {appendProfileSetupCard} from "./profile-setup.js";
@@ -262,7 +262,7 @@ function mountWorkingLine(article,id,taskId){
     if(!first&&(!line.isConnected||!sending.has(id))){clearInterval(timer);if(!sending.has(id))sendStartedAt.delete(id);return;}
     const secs=Math.floor((Date.now()-started)/1000);
     if (!reading) { reading = true; void api.chat("get", {id,tail:1}).then(c => { resourceWait = c?.inFlight?.resourceWait || null; }).catch(() => {}).finally(() => { reading = false; }); }
-    const text=resourceWait ? "Waiting for memory · other apps have priority" : phase(secs);
+    const text=resourceWait ? resourceWaitLabel(resourceWait.reason) + " · other apps have priority" : phase(secs);
     line.dataset.waiting = String(!!resourceWait);
     line.title = resourceWait?.reason || "";
     if(text!==shown){
@@ -594,6 +594,7 @@ function renderChat(root, chat, settings, { historyScroll } = {}) {
     openrouter: "OpenRouter",
   };
   if (settings.provider === "subscription") providerNames.subscription = settings.runtime === "claude" ? "Claude Code (your Claude plan)" : "Codex (your ChatGPT plan)";
+  let updateGithubWatch;
   if (!chat?.messages.length && !pending) {
     const empty = el("div", "empty " + (chat?.roomId ? "empty--room" : "empty--direct"));
     const hero = el("div","workroom-cover");
@@ -637,7 +638,7 @@ function renderChat(root, chat, settings, { historyScroll } = {}) {
 
       const github=el("div","github-welcome");
       shortcuts.append(github);
-      mountGithubFlow(github,app,{conversationId:id,onSelected:result=>{
+      mountGithubFlow(github,app,{conversationId:id,showExample:true,onSelected:result=>{
         if (!root.isConnected || id !== activeId || page !== "chat") return;
         if(result?.conversationId) activeId=result.conversationId;
         navigate("chat");
@@ -1283,8 +1284,7 @@ function renderChat(root, chat, settings, { historyScroll } = {}) {
         refreshProjectNotes(thread,updated.messages,app);
         refreshCodeEdits(thread,updated.messages,app);
         if(wasAtEnd) thread.scrollTop=thread.scrollHeight;
-        const info=root.querySelector(".github-watch-info");
-        if(info && updated.githubRepo?.watch) info.textContent=watchDescription(updated.githubRepo.watch);
+        updateGithubWatch?.(updated.githubRepo?.watch);
       };
     }
     // Store state events refresh ordinary chats immediately. Scan heartbeats are an
@@ -1597,14 +1597,20 @@ function renderChat(root, chat, settings, { historyScroll } = {}) {
     if(chat.githubRepo)actions.append(sourcesButton);
     const watchState = chat.githubRepo?.watch;
     if (watchState) {
-      const info = el("small","muted github-watch-info",watchDescription(watchState));
-      compose.insertBefore(info, box);
+      const status = el("div","github-watch-status");
+      updateGithubWatch = mountWatchStatus(status, watchState, {
+        onError: notify,
+        async retry(watchId) {
+          await app.githubRepo("retry", {conversationId:id, watchId});
+          if (status.isConnected && activeId === id) await refreshRepoThread?.();
+        },
+        async stop() {
+          await app.githubRepo("unwatch", {conversationId:id});
+          if (status.isConnected && activeId === id) await navigate("chat");
+        },
+      });
+      compose.insertBefore(status, box);
       if(watchState.enabled) {
-        const stop = button("Stop watching", "btn github-watch", async () => {
-          try { await app.githubRepo("unwatch", {conversationId:id}); if(root.isConnected) await navigate("chat"); }
-          catch(error){notify(error.message);}
-        });
-        compose.insertBefore(stop,box);
         app.autopilot("snapshot").then(state=>{
           if(!state.canStartAtLogin || !compose.isConnected)return;
           const label=el("label","github-login-choice");
@@ -1680,9 +1686,6 @@ function renderChat(root, chat, settings, { historyScroll } = {}) {
       else await refreshHistory();
     }
   });
-}
-function watchDescription(watch) {
-  return watch.lastError || (watch.enabled ? "Watching this repository · Last checked " + new Date(watch.lastCheckedAt).toLocaleString() : "Watch stopped");
 }
 async function renderSettings(root, settings, targetPage, { section, embedded } = {}) {
   if (targetPage === "settings") return mountSettingsPage(root, settings, { app, navigate, notify, section,

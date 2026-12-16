@@ -45,7 +45,7 @@ function setup(t, options = {}) {
   const app = {
     onWallet(fn) { listeners.add(fn); return () => listeners.delete(fn); },
     async walletFunding(action) { assert.equal(action, "snapshot"); snapshotCount++; if (firstSnapshot) { firstSnapshot = false; if (options.initialError) throw Error(options.initialError); return structuredClone(funding); } return reads.length ? await reads.shift()() : structuredClone(funding); },
-    async payments(action) { assert.equal(action, "payments"); return { payments: [], reservations: [], spentThisMonth: 0, limits: { perPaymentUsd: 0, monthlyUsd: 0 } }; },
+    async payments(action) { assert.equal(action, "payments"); return options.payments || { payments: [], reservations: [], spentThisMonth: 0, limits: { perPaymentUsd: 0, monthlyUsd: 0 } }; },
     wallet: async () => ({ }),
     onWalletListeners: listeners,
   };
@@ -58,6 +58,14 @@ function setup(t, options = {}) {
   return { root, app, funding: value => { funding = value; }, emit: () => { for (const fn of [...listeners]) fn(); }, mutate: () => { for (const observer of [...observers]) observer.callback([]); }, mounted, get snapshotCount() { return snapshotCount; }, listeners };
 }
 
+test("budget display keeps wallet connection, limits, held receipts and platform status separate",async t=>{
+  const wallet=walletStatus(true);
+  const h=setup(t,{initial:{wallet, agents:[{id:"a",name:"Demo",canPay:true,budget:{chain:wallet.chain,address:wallet.address,perPaymentUsd:1,monthlyUsd:5}}]},
+    payments:{payments:[],reservations:[{id:"pending",status:"unknown",at:new Date().toISOString(),amountUsd:2,url:"https://example.org"}],
+    agentRemaining:{a:3},spentThisMonth:2,limits:{perPaymentUsd:1,monthlyUsd:10}}});
+  await h.mounted;
+  for(const label of [/Availability not verified/, /3.000000 USDC remaining/, /Outcome unconfirmed/, /wallet approval required/])assert.match(h.root.textContent,label);
+});
 test("mounted wallet panel refreshes after a successful browser connection event", async t => {
   const h = setup(t); const mounted = await h.mounted;
   assert.match(h.root.textContent, /Other wallets/);
@@ -67,6 +75,17 @@ test("mounted wallet panel refreshes after a successful browser connection event
   mounted.close(); assert.equal(h.listeners.size, 0);
 });
 
+test("remaining budgets include uncertain holds, UTC boundaries and the shared cap", async () => {
+  const {createX402}=require("../src/x402-pay.cjs");
+  const state={wallet:{limits:{monthlyUsd:6,perPaymentUsd:1},agentBudgets:{a:{monthlyUsd:4},b:{monthlyUsd:6}},
+    payments:[{agentId:"a",at:"2026-12-01",status:"paid",amountMicros:"1500000"},{agentId:"b",at:"2026-11-30",status:"paid",amountMicros:"6000000"}],
+    paymentReservations:[{agentId:"a",at:"2026-12-02",status:"unknown",amountMicros:"1250000"}]}};
+  const service=createX402({getState:()=>state,updateState:fn=>fn(state),now:()=>Date.parse("2026-12-10"),
+    fetchImpl:()=>assert.fail("no request"),wallet:{}});
+  const result=await service.rpc("payments");
+  assert.deepEqual(result.agentRemaining,{a:1.25,b:3.25});
+  assert.equal(result.remainingThisMonth,3.25);
+});
 test("a burst of wallet events coalesces while a snapshot is pending", async t => {
   const gate = deferred(), h = setup(t, { reads: [() => gate.promise, () => ({ wallet: walletStatus(true), agents: [] })] }); await h.mounted;
   h.emit(); h.emit(); h.emit(); await tick();

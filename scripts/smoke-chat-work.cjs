@@ -40,9 +40,14 @@ async function send(text){
 }
 const shot = name=>page.screenshot({animations:"disabled",path:path.join(dir,name+".png")});
 async function launch(){
-  desktop=await _electron.launch({executablePath:require("electron"),args:[root],timeout:60000,
+  desktop=await _electron.launch({executablePath:require("electron"),args:[
+    // Keep Chromium painting the disposable profile while a Windows CI
+    // desktop is occluded. Still exercise real input, resize and screenshots.
+    ...(process.platform==="win32" ? ["--disable-backgrounding-occluded-windows","--disable-features=CalculateNativeWinOcclusion"] : []),
+    root
+  ],timeout:90000,
     env:{...process.env,AGORAGENTIC_DESKTOP_DATA:profile,AGORAGENTIC_DESKTOP_TEST:"1",ELECTRON_RUN_AS_NODE:undefined}});
-  page=await desktop.firstWindow();page.setDefaultTimeout(10000);
+  page=await desktop.firstWindow({timeout:90000});page.setDefaultTimeout(30000);
   page.on("pageerror",e=>errors.push(e.message));
   // DOM readiness can precede the first visible native frame on a runner
   // launching several Electron profiles. Real clicks need a visible window.
@@ -51,7 +56,11 @@ async function launch(){
   await page.bringToFront();
   await page.waitForFunction(()=>!document.hidden && !!window.workspace,null,{polling:100});
   await page.locator('nav button[data-page="chat"]').waitFor();
-  await page.getByRole("button",{name:/^Prime/}).first().click();
+  // A visible DOM can precede the first compositor frame on a cold
+  // Windows runner. Wait for painted, actionable UI before using real input.
+  await page.waitForFunction(() => !document.hidden && !!document.querySelector(".quick-row"),
+    null, { polling:"raf", timeout:30000 });
+  await page.getByRole("button",{name:/^Prime/}).first().click({timeout:30000});
   await composer().waitFor();
 }
 (async()=>{
@@ -161,6 +170,9 @@ async function launch(){
   console.log("PASS queued edit, local status, unsent draft, save note, stop and restart, schedule stop + history in Work, Today preview, preferences after relaunch, model calls="+calls.length);
 })().catch(async e=>{
   console.error(e.message,errors,"calls",calls.length);
-  if(page&&!page.isClosed()){await shot("failure");console.error((await page.locator("body").innerText()).slice(-700));}
+  if(page&&!page.isClosed()){
+    await shot("failure").catch(error=>console.error("Screenshot unavailable",error.message));
+    console.error((await page.locator("body").innerText().catch(()=>"")).slice(-700));
+  }
   process.exitCode=1;
 }).finally(async()=>{ for(const gate of gates)gate(); if(desktop)await desktop.close();server.closeAllConnections();server.close();});

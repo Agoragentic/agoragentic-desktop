@@ -33,7 +33,9 @@ On the welcome screen, choose **Set up a local model**. Quick Setup prefers **Li
 
 For a larger local model, let setup inspect the GPU, RAM and storage, choose the model drive and test the recommendation with a real response. Your machine runs the agent and the model. You can also choose a hosted provider for a conversation, connect an external account or delegate to a paired computer. Each of those sends the relevant request to that destination. The included Qwen2.5 0.5B starter is a small first model. For more demanding work you can download larger weights or select a different provider. [Local model options](#choose-where-inference-runs)
 
-**Try this with GitHub.** Pick a GitHub repository and ask **what’s blocked?** Open a source link, then say **watch this**. When the findings change, the update comes back to that conversation. Add a Notion page and ask for a follow-up. Read it, change the wording and choose whether to apply it.
+**Try a weekly project check.** In an empty personal chat, expand **Weekly project check** before signing in. Compare two fictional Cedar snapshots and see what needs attention. Nothing runs in the background for this sample.
+
+**Try this with GitHub.** Pick a GitHub repository and ask **what’s blocked?** Open a source link, then say **watch this**. An active repository watch checks every 15 minutes while Desktop is running and the computer is awake. Open **Work** to find its next check, or **Open chat** to see the evidence and stop watching. If a check fails, restore access and choose **Retry now** in the conversation. This rechecks only the repository. When the findings change, the update comes back to that conversation. Add a Notion page and ask for a follow-up. Read it, change the wording and choose whether to apply it.
 
 [Open models, Codex and Claude](#bring-an-open-weight-model-codex-claude-or-your-own-api) · [Agents and rooms](#give-a-room-a-goal) · [Sources](#follow-work-across-apps) · [Memory](#see-what-your-agent-remembers) · [Code edits](#review-code-before-it-runs) · [Skills](#turn-a-good-run-into-a-skill) · [Local models](#choose-where-inference-runs)
 
@@ -76,6 +78,8 @@ Examples from this version’s bundled model recommender, with 16 GiB of RAM ava
 ### Keep working while you play
 
 Under **Settings → Desktop → Game Mode**, Automatic keeps one active portrait moving at up to 8 fps and shifts new built-in replies to two lower-priority CPU threads during fullscreen activity or sustained CPU or GPU load. Active replies can finish. Choose **On** before launching a demanding app or **Off** to disable the monitor.
+
+[Compare foreground performance](docs/FOREGROUND-IMPACT.md) using paired measurements with animation on and off.
 
 On Mac, Desktop checks the foreground window's bounds and any GPU utilization reported by the driver. It skips aggregate GPU readings during its own active Metal turns while Desktop has focus. If the GPU counter is unavailable, fullscreen and CPU detection still work. Window titles and pixels aren't used. All measurements stay on the computer.
 

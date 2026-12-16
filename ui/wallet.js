@@ -31,7 +31,8 @@ export async function mountWallet(host, app) {
     else if (w.error && !w.pairing && pairingPhase === "idle") { pairingVisible = false; pairingLink = null; pairingMessage = null; }
     const pairing = w.pairing || pairingVisible;
     host.replaceChildren(el("h2", "", "Wallet & agent funding"));
-    host.append(el("p", "muted", "Connect your wallet, add USDC, then set a budget for each agent. Funds stay in your wallet. Connecting and setting a budget do not let an agent spend: its payment tool must be enabled, and each payment still needs authorization in your wallet."));
+    host.append(el("p", "muted", "Funds stay in your wallet. A budget limits spending. Each payment still needs your wallet authorization."));
+    host.append(el("p", "muted", "Marketplace paid execution · Availability not verified here. Connecting a wallet does not establish service availability."));
     if (w.error && pairingPhase === "idle") host.append(el("p", "status", w.error));
 
     // 1. Connect
@@ -159,6 +160,11 @@ export async function mountWallet(host, app) {
         const card = el("div", "wallet-agent-budget");
         const matches = agent.budget?.chain === w.chain && agent.budget?.address?.toLowerCase() === w.address.toLowerCase();
         card.append(el("strong", "", agent.name), el("p", "muted", agent.canPay ? "Payment tool enabled · wallet approval required" : "Payment tool off · enable it in this agent’s settings when ready"));
+        if (matches && Number.isFinite(pay.agentRemaining?.[agent.id])) {
+          const remaining = pay.agentRemaining[agent.id];
+          card.append(el("p", "muted", remaining.toFixed(6) + " USDC remaining this UTC month after shared limits and holds" +
+            (remaining === 0 || !agent.budget.perPaymentUsd || !pay.limits.perPaymentUsd ? " · Spending paused" : "")));
+        }
         if (agent.budget && !matches) card.append(el("p", "status", "Budget belongs to a different wallet or network. Review and save a new one."));
         const per = el("input"), month = el("input");
         for (const input of [per, month]) { input.type = "text"; input.inputMode = "decimal"; }
@@ -219,6 +225,8 @@ export async function mountWallet(host, app) {
       row.append(el("strong", "", usd(p.amountUsd)), el("span", "", host_), el("span", "muted", (p.agentName || "You") + " · " + new Date(p.at).toLocaleString(undefined, { dateStyle: "medium", timeStyle: "short" }) + " · " + p.status));
       const detail = el("details"); detail.append(el("summary", "", "Receipt " + p.id));
       for (const text of ["Network: " + p.network, "From: " + (p.address || "not recorded"), "To: " + p.payTo, p.tx && "Provider-reported transaction: " + p.tx, p.resourceOutcome && "Resource request: " + p.resourceOutcome, p.error]) if (text) detail.append(el("p", "wallet-address", text));
+      if (p.status === "unknown" || p.status === "submitted")
+        row.append(el("p", "status", "Outcome unconfirmed. Review this receipt and your wallet activity before any retry."));
       row.append(detail);
       list.append(row);
     }

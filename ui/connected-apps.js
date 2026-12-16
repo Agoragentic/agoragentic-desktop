@@ -215,6 +215,19 @@ export async function mountConnectedApps(root, app, { continueToLocal, picker = 
       ),
     );
     info.append(top, make("p", "muted app-desc", description));
+    if (connected && current.evidence) {
+      const { source, scope, lastReadAt } = current.evidence;
+      const proof = lastReadAt ? "Last successful read " + new Date(lastReadAt).toLocaleString() : "No successful read recorded";
+      info.append(make("p", "muted", [source, scope, current.canRead && proof].filter(Boolean).join(" · ")));
+    } else if (connected && current.direct) {
+      info.append(make("p", "muted", "Direct sign-in · Access depends on the permissions you granted for this service."));
+    } else if (current.evidence?.previousReadAt) {
+      info.append(make("p", "muted", "Previous connection · Last successful read " + new Date(current.evidence.previousReadAt).toLocaleString() + ". Reconnect to use this service."));
+    }
+    if (!connected && ["expired", "revoked", "failed", "inactive", "disabled"].includes(current.evidence?.connection)) {
+      info.append(make("p", "status", "Connection " + current.evidence.connection + ". Reconnect to use this account."));
+    }
+    if (id === "slack" || id === "discordbot") info.append(make("p", "muted", "Bot replies in channels are configured separately."));
     const missingGoogle = DIRECT[id] === "google" && direct.google?.configured === false && !connected && !state.configured;
     if (missingGoogle) info.append(make("p","app-signin is-advanced","Google sign-in is unavailable in this build because publisher setup is not configured. You can use Advanced account setup with your own Google Desktop OAuth client."));
     if (current.direct && !connected) info.append(make("p", "app-signin", "Sign in with " + SIGN_IN[current.direct] + " in your browser"));

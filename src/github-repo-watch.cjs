@@ -103,7 +103,7 @@ function createGithubRepoWatch({getState,updateState,source,openExternal,notify=
       return chat;
     });
   }
-  async function check(id,{background=false,text=null,combined=false,signal:callerSignal}={}) {
+  async function check(id,{background=false,text=null,combined=false,signal:callerSignal,manualRetry=false}={}) {
     const current=getChat(getState(),id).githubRepo;
     if(!current || (background && !current.watch?.enabled))return;
     const valid=(next)=>next?.selectionId===current.selectionId && (!background || (next.watch?.enabled && next.watch.id===current.watch.id));
@@ -112,6 +112,8 @@ function createGithubRepoWatch({getState,updateState,source,openExternal,notify=
       try { result=await inspect(current.account,current.repo,signal); }
       catch(err) {
         if(!background || signal.aborted)throw err;
+        // Manual attempts must not extend the scheduled backoff or post another failure.
+        if(manualRetry)throw Error("Could not verify this repository. Check your GitHub connection and repository access.");
         const changed=updateState(s=>{
           const chat=getChat(s,id), next=chat.githubRepo;
           if(!valid(next))return false;
@@ -151,7 +153,7 @@ function createGithubRepoWatch({getState,updateState,source,openExternal,notify=
       });
       if(background && checked){
         notify(id);
-        if(checkSources)await checkSources(id,{watchId:current.watch.id,signal});
+        if(checkSources && !manualRetry)await checkSources(id,{watchId:current.watch.id,signal});
       }
       return combined?repoDelta:chat;
     },callerSignal);
@@ -204,6 +206,13 @@ function createGithubRepoWatch({getState,updateState,source,openExternal,notify=
     }
     if(action==="select")return select(p);
     if(action==="watch" || action==="unwatch"){setWatch(p.conversationId,action==="watch");return {conversationId:p.conversationId};}
+    if(action==="retry"){
+      const watch=getChat(getState(),p.conversationId).githubRepo?.watch;
+      if(!watch?.enabled || !watch.lastError || !watch.id || watch.id!==p.watchId)
+        throw Error("This watch no longer needs a retry. Refresh the conversation.");
+      await check(p.conversationId,{background:true,manualRetry:true});
+      return {conversationId:p.conversationId};
+    }
     if(action==="openSource"){
       const chat=getChat(getState(),p.conversationId);
       if(!chat.messages.some(m=>m.githubRepoName && repoLink(p.url,m.githubRepoName) && m.githubSources?.some(link=>link.url===p.url)))
