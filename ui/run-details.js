@@ -6,6 +6,14 @@ const item = (tag, text, cls="") => {
 const when = at => at && Number.isFinite(+new Date(at)) ? new Date(at).toLocaleString([], {
   month:"short",day:"numeric",hour:"numeric",minute:"2-digit",timeZoneName:"short",
 }) : "not recorded";
+export function resourceWaitLabel(reason) {
+  const why = typeof reason === "string" ? reason : "";
+  if (/game mode|foreground/i.test(why)) return "Waiting for Game Mode headroom";
+  if (/stale|telemetry|sample/i.test(why)) return "Waiting for a fresh resource check";
+  if (/gpu|vram|graphics/i.test(why)) return "Waiting for graphics memory";
+  if (/engine|busy/i.test(why)) return "Waiting for the local engine";
+  return "Waiting for memory";
+}
 
 export function activeRun(job, scan) {
   return scan ? job.heartbeat?.activeRunId : job.lastRun?.result==="running" ? job.lastRun.runId : null;
@@ -16,6 +24,15 @@ export function receiptLines(job,scan) {
     (job.ended ? (job.endReason==="time-limit"?"Time limit reached":"Ended after first verified change") : job.enabled ? "Next "+when(job.nextAt) : "Paused")+" · Last success "+when(job.lastSuccessAt),
     "Destination · This conversation"+(scan?" · Web sources":job.model?" · "+job.model:" · Model not recorded"),
   ];
+  if (scan) {
+    const sources = job.sources || [];
+    lines.push("Desktop must be open and awake. Missed checks may be delayed.");
+    if (!sources.length || !Number(job.intervalMinutes)) lines.push("Setup incomplete. Choose sources and how often to check.");
+    else lines.push("Every " + job.intervalMinutes + " minutes · " + sources.map(s => s.url || s.query).filter(Boolean).join(" · "));
+  }
+  if (job.lastRun?.result === "waiting-memory") {
+    lines.push(resourceWaitLabel(job.lastRun.resourceWait?.reason) + " · Desktop will recheck before local inference.");
+  }
   if(job.pauseReason)lines.push(job.pauseReason);
   if(job.cost?.perRun>0)lines.push("Estimated $"+job.cost.perRun.toFixed(4)+" per run");
   if(activeRun(job,scan)) lines.push("Run in progress");

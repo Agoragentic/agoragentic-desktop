@@ -9,6 +9,15 @@ export function mountWorkspaceBackups(host, { app }) {
   const title = el("h3", "Backups & recovery");
   const note = el("p", "Desktop keeps three recent local snapshots. An export is a full encrypted workspace snapshot and may include sensitive connection and wallet records. Models, attached files and browser profiles are separate.");
   note.className = "muted";
+  const guide = el("details");
+  const checklist = el("ol");
+  for (const step of [
+    "Keep a separate copy of attached files and models. Store your passphrase separately.",
+    "Export the encrypted backup before changing computers or installing an older build.",
+    "Use a current Desktop build to preview the backup. Compare the source, date and history counts.",
+    "Restore once, open the imported conversations and check receipts before reconnecting accounts.",
+  ]) checklist.append(el("li", step));
+  guide.append(el("summary", "How to recover your history"), checklist);
   const label = el("label", "Backup passphrase");
   const pass = el("input");
   pass.type = "password";
@@ -92,7 +101,13 @@ export function mountWorkspaceBackups(host, { app }) {
     try {
       const result = await app.settings("previewBackup", { passphrase: pass.value });
       if (!result) return;
-      preview.append(provenanceDetails(result), el("p", result.explanation), action("Restore history as new conversations", async () => {
+      preview.append(provenanceDetails(result), el("p", result.explanation));
+      if (result.restoreScope) {
+        const { skipped, compatibility } = result.restoreScope;
+        preview.append(el("p", "Left inactive · " + skipped.chatSchedules + " chat schedules · " +
+          skipped.sourceScans + " source scans · " + skipped.roomGoals + " room goals"), el("p", compatibility));
+      }
+      preview.append(action("Restore history as new conversations", async () => {
         const restored = await app.settings("restoreBackupHistory", { token: result.token });
         preview.replaceChildren();
         status.textContent = "Restored " + restored.restored + " conversations. Existing work was preserved. No past action was replayed.";
@@ -102,7 +117,7 @@ export function mountWorkspaceBackups(host, { app }) {
     } finally { pass.value = ""; }
   }));
 
-  card.append(title, note, label, row, preview, status, snapshot, history);
+  card.append(title, note, guide, label, row, preview, status, snapshot, history);
   host.append(card);
   void refreshReceipts();
 }

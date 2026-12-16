@@ -26,7 +26,7 @@ test("Work joins saved job identities, receipt activity, and real destination li
       { id: "scheduled", conversationId: "chat", enabled: true, prompt: "Morning brief",
         next: base + 60000, lastRun: { runId: "run", at: at(-7), result: "responded" } },
       { id: "active", conversationId: "chat", enabled: true, prompt: "Review inbox",
-        next: base, lastRun: { runId: "waiting", at: at(-8), result: "waiting-memory", resourceWait: { at: at(-4) } } },
+        next: base, lastRun: { runId: "waiting", at: at(-8), result: "waiting-memory", resourceWait: { at: at(-4), reason: "Game Mode reserves VRAM, private details" } } },
       { id: "paused", conversationId: "chat", enabled: false, prompt: "Quiet paused schedule" },
     ],
     agentScans: [
@@ -39,7 +39,7 @@ test("Work joins saved job identities, receipt activity, and real destination li
     ],
     roomSkills: [{ id: "skill", name: "Meeting digest", roomId: "room", conversationId: "room-chat", enabled: true, schedule: true, nextRunAt: base + 300000 }],
     roomSkillRuns: [{ id: "r1", skillId: "skill", roomGoalId: "child", conversationId: "room-chat", status: "running", startedAt: at(-12) }],
-    roomGoals: [{ id: "child", status: "running", contributions: [{ model: "Observed Room Model", created: at(-2), content: "SECRET ROOM OUTPUT" }] }],
+    roomGoals: [{ id: "child", status: "running", resourceWait: { at: at(-3), reason: "Game Mode reserves VRAM, private details" }, contributions: [{ model: "Observed Room Model", created: at(-2), content: "SECRET ROOM OUTPUT" }] }],
     mcpConnectors: { pending: [
       { id: "waiting", serverName: "Mail connector", tool: "draft", status: "waiting", agentName: "Nova", conversationId: "chat", created: at(-2), args: { body: "SECRET CONNECTOR ARGUMENTS" } },
       { id: "unknown", serverName: "Wallet", tool: "pay", status: "unknown", conversationId: "missing", created: at(-5), decidedAt: at(-1), error: "SECRET ERROR" },
@@ -61,6 +61,8 @@ test("Work joins saved job identities, receipt activity, and real destination li
     nextCheckAt: at(1), conversationId: "chat", goalId: null,
   });
   assert.equal(job(result, "Chat schedule/active").status, "Waiting for memory");
+  assert.equal(job(result, "Chat schedule/active").lastActivity.label, "Waiting for Game Mode headroom");
+  assert.ok(!JSON.stringify(result).includes("private details"));
   assert.equal(job(result, "Chat schedule/active").nextCheckAt, null);
   assert.equal(job(result, "Chat schedule/active").model, null);
   assert.equal(job(result, "Chat schedule/paused"), undefined);
@@ -72,6 +74,7 @@ test("Work joins saved job identities, receipt activity, and real destination li
   assert.equal(job(result, "Prime goal/p2").goalId, "p2");
   assert.equal(job(result, "Room skill run/r1").owner, "Room lead");
   assert.equal(job(result, "Room skill run/r1").model, "Observed Room Model");
+  assert.equal(job(result, "Room skill run/r1").status, "Waiting for Game Mode headroom");
   assert.equal(job(result, "Room skill schedule/skill").nextCheckAt, at(5));
   assert.equal(job(result, "Connector approval/waiting").status, "Needs your approval");
   assert.equal(job(result, "Connector approval/external").status, "Waiting for external approval");

@@ -3,6 +3,7 @@
 const MAX_ROWS_PER_GROUP = 20;
 const MESSAGE_LOOKBACK = 128;
 const { approvalExpired } = require("./mcp-connectors.cjs");
+const { resourceWaitLabel } = require("./resource-wait-label.cjs");
 
 const STATUS = Object.freeze({
   unknown: ["attention", "Outcome unknown"],
@@ -10,6 +11,7 @@ const STATUS = Object.freeze({
   externalApproval: ["attention", "Waiting for external approval"],
   expired: ["attention", "Approval expired"],
   failed: ["attention", "Failed"],
+  repoAccess: ["attention", "Check repository access"],
   partial: ["attention", "Partial check"],
   interrupted: ["attention", "Interrupted"],
   unverified: ["attention", "Result unverified"],
@@ -74,9 +76,10 @@ function projectWorkOverview(state, { scanRuntime, now = Date.now() } = {}) {
 
   const sections = { attention: [], active: [], scheduled: [] };
   const totals = { attention: 0, active: 0, scheduled: 0 };
-  function add(type, id, stateKey, { title, owner, model, lastActivity, nextCheckAt, conversationId, goalId }) {
+  function add(type, id, stateKey, { title, owner, model, lastActivity, nextCheckAt, conversationId, goalId, waitReason }) {
     if (typeof id !== "string" || !id.trim() || id.length > 200 || !Object.hasOwn(STATUS, stateKey)) return;
-    const [group, status] = STATUS[stateKey];
+    const [group, defaultStatus] = STATUS[stateKey];
+    const status = waitReason ? resourceWaitLabel(waitReason) : defaultStatus;
     const chat = chats.get(conversationId);
     const row = {
       id: type + "/" + id,
@@ -107,6 +110,20 @@ function projectWorkOverview(state, { scanRuntime, now = Date.now() } = {}) {
     return goal?.conversationId || goalChats.get(goal?.id) || goalChats.get(goal?.resumedFrom);
   }
 
+  for (const chat of chats.values()) {
+    const source = chat.githubRepo;
+    const watch = source?.watch;
+    if (watch?.enabled !== true || chat.roomId || chat.agentInbox) continue;
+    const valid = text(watch.id, 201) && watch.id.length <= 200 && text(source.repo?.fullName) && date(watch.nextCheckAt);
+    const status = !valid ? "unsupported" : watch.lastError ? "repoAccess" : "scheduled";
+    add("GitHub watch", valid ? watch.id : chat.id, status, {
+      title: source.repo?.fullName || "Choose a repository",
+      owner: chatOwner(chat.id) || "Desktop", conversationId: chat.id,
+      lastActivity: activity("Last successful check", watch.lastCheckedAt),
+      nextCheckAt: valid ? watch.nextCheckAt : null,
+    });
+  }
+
   for (const schedule of state.chatSchedules || []) {
     const latest = schedule.lastRun;
     const status = Object.hasOwn(schedules, latest?.result) ? schedules[latest.result] : schedule.enabled ? "scheduled" : null;
@@ -118,7 +135,7 @@ function projectWorkOverview(state, { scanRuntime, now = Date.now() } = {}) {
     add("Chat schedule", schedule.id, status, {
       title: schedule.prompt, owner: reply?.agentName || chatOwner(schedule.conversationId),
       model: reply?.model, conversationId: schedule.conversationId,
-      lastActivity: activity("Run receipt recorded", reply?.created) || activity("Waiting for memory", latest?.resourceWait?.at) ||
+      lastActivity: activity("Run receipt recorded", reply?.created) || activity(resourceWaitLabel(latest?.resourceWait?.reason), latest?.resourceWait?.at || (status === "memory" && latest?.at)) ||
         activity("Run attempt started", priorAttempt?.at),
       nextCheckAt: schedule.enabled && status !== "running" && status !== "memory" ? schedule.next : null,
     });
@@ -173,7 +190,8 @@ function projectWorkOverview(state, { scanRuntime, now = Date.now() } = {}) {
     add("Room skill run", run.id, status, {
       title: run.skillName || skill?.name || run.objective,
       owner: chatOwner(run.conversationId, room?.ownerAgentId), model, conversationId: run.conversationId,
-      lastActivity: activity("Run ended", run.finishedAt) || activity("Waiting for memory", child?.resourceWait?.at) ||
+      waitReason: child?.resourceWait?.reason || run.resourceWait?.reason,
+      lastActivity: activity("Run ended", run.finishedAt) || activity(resourceWaitLabel(child?.resourceWait?.reason || run.resourceWait?.reason), child?.resourceWait?.at || run.resourceWait?.at) ||
         activity("Contribution recorded", child?.contributions?.at(-1)?.created) ||
         activity("Run started", run.startedAt) || activity("Run queued", run.createdAt),
     });

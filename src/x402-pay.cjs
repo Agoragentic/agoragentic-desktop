@@ -40,8 +40,9 @@ function createX402({ wallet, getState, updateState, trustCheck = async () => nu
   const month = () => monthKey(new Date(now()).toISOString());
   const activeRecords = (m = month()) => [...(read().payments || []), ...(read().paymentReservations || [])]
     .filter((p) => monthKey(p.at || p.createdAt || "") === m && ["reserved", "unknown", "submitted", "paid"].includes(p.status));
+  const recordMicros = p => BigInt(p.amountMicros || Math.round(Number(p.amountUsd || 0) * 1e6));
   const spentMicros = (m = month(), agentId = null, excludeId = null) => activeRecords(m).filter((p) => (!agentId || p.agentId === agentId) && p.id !== excludeId)
-    .reduce((total, p) => total + BigInt(p.amountMicros || Math.round(Number(p.amountUsd || 0) * 1e6)), 0n);
+    .reduce((total, p) => total + recordMicros(p), 0n);
   const limitMicros = (value, label, max, allowZero = false) => {
     const text = String(value ?? "").trim();
     if (allowZero && text === "0") return 0n;
@@ -293,7 +294,30 @@ function createX402({ wallet, getState, updateState, trustCheck = async () => nu
     if (action === "setLimits") { const per = limitMicros(p.perPaymentUsd, "per-payment limit", 100, true); const monthly = limitMicros(p.monthlyUsd, "monthly limit", 1000, true); if (per > monthly) throw Error("The per-payment limit cannot exceed the monthly limit."); persist((w) => { w.limits = { perPaymentUsd: usdFromMicros(per), monthlyUsd: usdFromMicros(monthly) }; }); return limits(); }
     if (action === "quote") return pay({ url: p.url, quoteOnly: true });
     if (action === "payNow") return pay({ url: p.url, approved: { payTo: p.payTo, network: p.network, amountUsd: p.amountUsd, address: p.address }, who: { agentName: "You", address: p.address } });
-    if (action === "payments") return { payments: [...(read().payments || [])], reservations: [...(read().paymentReservations || [])], spentThisMonth: usdFromMicros(spentMicros()), limits: limits() };
+    if (action === "payments") {
+      const window = month();
+      const state = read(), caps = { ...DEFAULT_LIMITS, ...(state.limits || {}) };
+      const held = new Map();
+      let total = 0n;
+      for (const p of activeRecords(window)) {
+        const amount = recordMicros(p);
+        total += amount;
+        if (p.agentId) held.set(p.agentId, (held.get(p.agentId) || 0n) + amount);
+      }
+      const remaining = (limit, used) => {
+        if (!Number.isFinite(Number(limit)) || Number(limit) < 0 || Number(limit) > 1000) return 0;
+        const micros = BigInt(Math.round(Number(limit) * 1e6));
+        return usdFromMicros(micros > used ? micros - used : 0n);
+      };
+      const globalRemaining = remaining(caps.monthlyUsd, total);
+      return {
+        payments: [...(state.payments || [])], reservations: [...(state.paymentReservations || [])],
+        spentThisMonth: usdFromMicros(total), limits: caps, month: window,
+        remainingThisMonth: globalRemaining,
+        agentRemaining: Object.fromEntries(Object.entries(state.agentBudgets || {}).map(([id, b]) =>
+          [id, Math.min(globalRemaining, remaining(b?.monthlyUsd, held.get(id) || 0n))])),
+      };
+    }
     throw Error("Unknown payments action.");
   }
   return { pay, tools, runApproved, rpc, choose };

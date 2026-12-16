@@ -77,8 +77,14 @@ function fixture(alter = () => {}) {
   };
 }
 test("managed workspace connects, receives real loopback, verifies identity, reads typed GitHub data and revokes", async (t) => {
-  const f = fixture(),
-    m = createManagedAccounts(f.io);
+  // A slow local machine can run the polling interval before the callback.
+  // Keep the fake provider pending until the real browser-return handler runs.
+  let returned = false;
+  const f = fixture((p, data) => {
+    if (!returned && data.status === "ACTIVE") data.status = "PENDING";
+  });
+  f.io.onReturn = () => { returned = true; };
+  const m = createManagedAccounts(f.io);
   t.after(() => m.close());
   await m.rpc("configure", { apiKey: "example-synthetic-project-secret" });
   await m.rpc("connect", { provider: "github" });
@@ -93,7 +99,11 @@ test("managed workspace connects, receives real loopback, verifies identity, rea
   );
   await assert.rejects(m.read("github", true, () => false), /cancelled/);
   assert.equal(f.state().connections?.records?.length || 0, 0);
+  const evidence = async () => (await m.snapshot()).providers.find(p => p.id === "github").evidence;
+  assert.equal((await evidence()).lastReadAt, null);
   const record = await m.read("github", true);
+  assert.deepEqual(await evidence(), { connection: "connected", source: "Composio",
+    previousReadAt: null, scope: "Account read", lastReadAt: record.observedAt });
   assert.ok(record.id);
   assert.equal(
     f.state().connections.records[0].data.repositories[0].full_name,
@@ -109,11 +119,58 @@ test("managed workspace connects, receives real loopback, verifies identity, rea
     "ac_fixture",
   );
   await m.rpc("disconnect", { provider: "github" });
+  const historical = await evidence();
+  assert.equal(historical.lastReadAt, null);
+  assert.equal(historical.previousReadAt, record.observedAt);
+  assert.doesNotMatch(JSON.stringify(await m.snapshot()), /ca_fixture/);
   assert.equal(
     (await m.snapshot()).providers.find((p) => p.id === "github").connected,
     false,
   );
   assert.ok(f.requests.some(([_, p]) => p.endsWith("/revoke")));
+});
+test("a read on an older connection cannot validate a replacement account", async t => {
+  const f = fixture();
+  const m = createManagedAccounts(f.io);
+  t.after(() => m.close());
+  await m.rpc("configure", { apiKey: "example-synthetic-project-secret" });
+  await m.rpc("connect", { provider: "github" });
+  await m.rpc("status", { provider: "github" });
+  const when = "2025-10-09T11:00:00.000Z";
+  f.io.updateState(state => {
+    state.connections ??= {};
+    state.connections.records = [{kind:"account-read",observedAt:when,
+      provenance:{type:"managed-account",provider:"github",accountId:"ca_old"}}];
+  });
+  const snapshot = await m.snapshot();
+  const current = snapshot.providers.find(p => p.id === "github");
+  assert.equal(current.connected, true);
+  assert.equal(current.evidence.lastReadAt, null);
+  assert.equal(current.evidence.previousReadAt, null);
+  assert.doesNotMatch(JSON.stringify(snapshot), /ca_old|ca_fixture/);
+});
+test("disconnected history stays bound to this Desktop managed user", async t => {
+  const f = fixture();
+  const m = createManagedAccounts(f.io);
+  t.after(() => m.close());
+  await m.rpc("configure", { apiKey: "example-synthetic-project-secret" });
+  await m.rpc("connect", { provider: "github" });
+  await m.rpc("status", { provider: "github" });
+  const record = await m.read("github", true);
+  f.io.updateState(state => {
+    state.connections.records.push({ kind: "account-read", observedAt: new Date(Date.parse(record.observedAt) - 60000).toISOString(),
+      provenance: { type: "managed-account", provider: "github", accountId: "ca_other", managedUserId: "desktop-other" } });
+  });
+  await m.rpc("disconnect", { provider: "github" });
+  const evidence = (await m.snapshot()).providers.find(p => p.id === "github").evidence;
+  assert.equal(evidence.lastReadAt, null);
+  assert.equal(evidence.previousReadAt, record.observedAt);
+  f.io.updateState(state => {
+    state.connections.records = state.connections.records.filter(r => r.provenance?.managedUserId === "desktop-other");
+    assert.equal(state.connections.records.length, 1);
+  });
+  const other = (await m.snapshot()).providers.find(p => p.id === "github");
+  assert.equal(other.evidence.previousReadAt, null);
 });
 test("wrong upstream owner prevents activation and reading, cancellation retires upstream link", async (t) => {
   const f = fixture((p, data) => {

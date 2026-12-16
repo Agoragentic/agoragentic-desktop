@@ -102,6 +102,32 @@ function createManagedAccounts(io) {
   }
   async function snapshot() {
     const raw = await api("snapshot");
+    // Reuse committed observations. Cancelled attempts, another account's rows
+    // and a successful sign-in alone cannot serve as evidence of a read.
+    const latest = state => {
+      const byId = new Map();
+      const byOwner = new Map();
+      for (const r of state.connections?.records || []) {
+        const p = r.provenance;
+        if (r.kind !== "account-read" || p?.type !== "managed-account" || !p.accountId) continue;
+        const at = Date.parse(r.observedAt);
+        if (!Number.isFinite(at) || at > Date.now()) continue;
+        const key = p.provider + "/" + p.accountId;
+        if (!byId.has(key) || at > byId.get(key)) byId.set(key, at);
+        // A disconnected account can retain history, but only when the record
+        // carries this Desktop profile's stable managed-user binding. Never
+        // surface another Desktop account's provider-wide observation.
+        if (p.managedUserId === account) {
+          const ownerKey = p.provider;
+          const prior = byOwner.get(ownerKey);
+          if (prior == null || at > prior) byOwner.set(ownerKey, at);
+        }
+      }
+      return { byId: Object.fromEntries(byId), byOwner: Object.fromEntries(byOwner) };
+    };
+    // Historical reads remain visible after credentials are revoked or disconnected,
+    // but are never treated as an active connection or current-account evidence.
+    const history = io.readState ? io.readState(latest) : latest(io.getState());
     return {
       configured: raw.configured || !!(io.env || process.env).COMPOSIO_API_KEY,
       providers: Object.entries(CATALOG).map(([id, item]) => {
@@ -114,14 +140,24 @@ function createManagedAccounts(io) {
           pending = raw.pending.find(
             (c) => c.userId === account && c.provider === id,
           );
+        const observed = saved ? history.byId[id + "/" + saved.id] : null;
+        const previous = saved ? null : history.byOwner[id];
+        const ended = ["EXPIRED", "REVOKED", "FAILED", "INACTIVE", "DISABLED"].includes(pending?.status);
         return {
           id,
           label: labels[id] || id,
+          evidence: {
+            connection: heldForPilot(id) ? "unavailable" : saved ? "connected" : ended ? pending.status.toLowerCase() : pending ? "pending" : "unlinked",
+            source: "Composio",
+            lastReadAt: observed == null ? null : new Date(observed).toISOString(),
+            previousReadAt: previous == null ? null : new Date(previous).toISOString(),
+            scope: canRead(id) ? "Account read" : "Authorization only",
+          },
           description: item.summary,
           canRead: canRead(id),
           connected: !!saved,
           sharingRef: saved ? require("./delegation-policy.cjs").accountKey(saved.id) : null,
-          status: pending ? "pending" : saved ? "connected" : "available",
+          status: saved ? "connected" : ended ? "expired" : pending ? "pending" : "available",
           error: heldForPilot(id) ? GOOGLE_PILOT_MESSAGE : errors.get(id) || null,
         };
       }),
@@ -150,7 +186,7 @@ function createManagedAccounts(io) {
         ) {
           await api("cancel", { id: row.id });
           closeCallback(id);
-          errors.set(id, "Sign-in ended. Connect again.");
+          errors.set(id, "Sign-in " + (["REVOKED", "EXPIRED"].includes(result.status) ? result.status.toLowerCase() : "ended") + ". Connect again.");
         }
       } catch (e) {
         errors.set(id, e.message);
@@ -195,6 +231,7 @@ function createManagedAccounts(io) {
         type: "managed-account",
         provider: id,
         accountId: result.accountId,
+        managedUserId: account,
         scope: "Composio authorized read",
         urls: ["https://composio.dev/toolkits/" + id],
       },

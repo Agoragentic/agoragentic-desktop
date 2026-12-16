@@ -39,6 +39,9 @@ test("verified backup provenance identifies exact encrypted bytes and the origin
  source.store.updateState(state=>{
   state.conversations.push({id:"source",messages:[{role:"user",content:"synthetic source history"}],actionReceipts:[{status:"unknown"}]});
   state.wallet={session:{kind:"synthetic"}};
+  state.chatSchedules=[{id:"dummy",enabled:true}];
+  state.agentScans=[{id:"test1"},{id:"test2"}];
+  state.roomGoals=[{id:"offline"}];
  });
  await source.manager.exportTo(file,passphrase);
  const bytes=fs.readFileSync(file),archive=await unseal(bytes,passphrase);
@@ -50,6 +53,11 @@ test("verified backup provenance identifies exact encrypted bytes and the origin
  assert.equal(proof.sourceProfile,"Workspace "+archive.provenance.sourceProfile);
  assert.equal(proof.sha256,digest(bytes));
  assert.deepEqual([preview.conversations,preview.messages,preview.actionReceipts],[1,1,1]);
+ assert.deepEqual(preview.restoreScope.included,{conversations:1,messages:1,actionReceipts:1});
+ assert.deepEqual(preview.restoreScope.skipped,{chatSchedules:1,sourceScans:2,roomGoals:1});
+ assert.ok(preview.restoreScope.externalFiles.includes("attached files"));
+ assert.match(preview.restoreScope.compatibility,/JSON-only.*SQLite/);
+ assert.equal(preview.restoreScope.historyOnly,true);
  assert.ok(!JSON.stringify(preview).includes(sourceId));
  assert.ok(!JSON.stringify(preview).includes(source.directory));
  assert.ok(!bytes.includes(Buffer.from(archive.provenance.sourceProfile)));

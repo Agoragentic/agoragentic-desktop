@@ -333,6 +333,14 @@ test("a repeated in-flight check stays single and the visible stop targets the a
   assert.match(receiptLines(ended,true).join(" "),/cancelled/);
 });
 
+test("run details separate setup, evidence and resource waits", async()=>{
+  const {receiptLines}=await import("../ui/run-details.js");
+  assert.match(receiptLines({enabled:false},true).join(" "),/Setup incomplete.*sources/);
+  const scan={enabled:true,sources:[{url:"https://example.org/feed"}],intervalMinutes:60};
+  assert.match(receiptLines(scan,true).join(" "),/open and awake.*Every 60 minutes.*example.org.*No completed check/);
+ assert.match(receiptLines({lastRun:{result:"waiting-memory",resourceWait:{reason:"GPU pressure"}}},false).join(" "),/Waiting for graphics memory.*recheck/);
+});
+
 test("wake coalesces missed checks and explains one partial result without losing sources",async()=>{
   const {receiptLines}=await import("../ui/run-details.js");
   const h=harness({open:async({url})=>{if(url.includes("/miss")) throw Error("fixture timeout");return {url,title:"ok",text:"ok"};}});

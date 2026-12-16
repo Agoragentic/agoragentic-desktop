@@ -1,7 +1,7 @@
 {
   "name": "agoragentic-desktop",
   "productName": "Agoragentic Desktop",
-  "version": "0.19.25",
+  "version": "0.19.26",
   "private": true,
   "license": "Apache-2.0",
   "description": "A local workspace for conversations, Marketplace capabilities, and agent handoffs.",
@@ -221,7 +221,7 @@
     "agoragentic-ecf-core": "1.5.1",
     "agoragentic-harness-core": "0.4.2",
     "agoragentic-micro-ecf": "0.1.5",
-    "agoragentic-premortem-golden-loop": "^0.1.8",
+    "agoragentic-premortem-golden-loop": "0.1.9",
     "qrcode": "^1.5.4",
     "sherpa-onnx-node": "2.0.3",
     "viem": "^2.58.8",

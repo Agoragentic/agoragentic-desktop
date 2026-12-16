@@ -6,6 +6,7 @@ const workStates = {
   sending:"Sending", cancelling:"Stopping", stopping:"Stopping", interrupted:"Interrupted",
   stale:"Source changed", skipped:"Skipped", unconfirmed:"Delivery unconfirmed", completed:"Completed", declined:"Declined", cancelled:"Cancelled", failed:"Failed", stopped:"Stopped",
 };
+const { resourceWaitLabel } = require("./resource-wait-label.cjs");
 const closed = new Set(["completed","failed","stopped","cancelled","declined","interrupted","stale","skipped","unconfirmed"]);
 function roomActivity(state, conversationId, liveFor = () => []) {
   const chat = state.conversations.find(c => c.id === conversationId && c.roomId);
@@ -26,7 +27,7 @@ function roomActivity(state, conversationId, liveFor = () => []) {
   for (const conversation of conversations) {
     const live=liveFor(conversation.id);
     for (const turn of live.filter(x=>x.kind==="chat")) {
-      add("turn-"+conversation.id,turn.agentId,turn.agentName,turn.task || turn.title || "Replying to the conversation",turn.waitingMemory ? "Waiting for memory" : "running","Message");
+      add("turn-"+conversation.id,turn.agentId,turn.agentName,turn.task || turn.title || "Replying to the conversation",turn.waitingMemory ? resourceWaitLabel(turn.resourceWait?.reason) : "running","Message");
     }
     let lastRequest="";
     for (const m of conversation.messages) {
@@ -64,7 +65,7 @@ function roomActivity(state, conversationId, liveFor = () => []) {
       const current=live.find(x=>x.goalId===goal.id);
       const next=goal.memberAgentIds?.[goal.nextMemberIndex||0];
       const owner=current?.agentId || (!closed.has(goal.status) && next) || room.ownerAgentId;
-      add(goal.id,owner,current?.agentName,goal.objective,goal.resourceWait ? "Waiting for memory" : goal.status,goal.skillId?"Skill":"Room goal",goal.updatedAt || goal.createdAt);
+      add(goal.id,owner,current?.agentName,goal.objective,goal.resourceWait && !closed.has(goal.status) ? resourceWaitLabel(goal.resourceWait.reason) : goal.status,goal.skillId?"Skill":"Room goal",goal.updatedAt || goal.createdAt);
     }
   }
   const chatIds=new Set(conversations.map(c=>c.id));

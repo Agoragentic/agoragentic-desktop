@@ -10,7 +10,22 @@ const { createPremortem } = require("../src/premortem.cjs");
 const { createEcosystem } = require("../src/ecosystem.cjs");
 const fixture = require("../tests/fixtures/local-premortem.json");
 
+function checkGoldenLoopVersion(installed, locked) {
+  if (!installed || !locked || installed !== locked)
+    throw Error(`Golden Loop version mismatch. Desktop resolved ${installed || "unknown"} and the lockfile requires ${locked || "a missing entry"}. Restore the locked dependencies before running the proof.`);
+  return installed;
+}
+
+function resolvedGoldenLoop() {
+  const name = "agoragentic-premortem-golden-loop";
+  const entry = require.resolve(name + "/src/core.mjs", { paths: [path.dirname(require.resolve("../src/premortem.cjs"))] });
+  const manifest = JSON.parse(fs.readFileSync(path.join(path.dirname(entry), "../package.json"), "utf8"));
+  assert.equal(manifest.name, name);
+  return checkGoldenLoopVersion(manifest.version, require("../package-lock.json").packages["node_modules/" + name]?.version);
+}
+
 async function runProof() {
+  const goldenLoopVersion = resolvedGoldenLoop();
   const root = fs.mkdtempSync(path.join(os.tmpdir(), "desktop-proof-"));
   try {
     const { review, ...input } = fixture;
@@ -56,6 +71,7 @@ async function runProof() {
     return {
       schema: "desktop.local-proof.v1",
       version: require("../package.json").version,
+      goldenLoopVersion,
       fixture_sha256: createHash("sha256").update(JSON.stringify(fixture)).digest("hex"),
       plan: { status: plan.status, missingContext: incomplete.status, lenses: plan.lenses.map(l => l.category) },
       exampleReview: review,
@@ -80,4 +96,4 @@ if (require.main === module) {
     process.exitCode = 1;
   });
 }
-module.exports = { runProof };
+module.exports = { runProof, checkGoldenLoopVersion };

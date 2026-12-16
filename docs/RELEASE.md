@@ -1,12 +1,20 @@
-# Agoragentic Desktop 0.19.25
+# Agoragentic Desktop 0.19.26
 
-## Clearer project checks
+## See when an agent last checked
 
-Open **Agoragentic tools → Check a project folder → Check release readiness** to review a project on your computer. Each stage shows whether it passed, needs review, failed or was skipped. Desktop calls out warnings even when the local checks pass. You can save the report as Markdown.
+Open **Work** to find saved GitHub watches and jump back to their chats. In chat, check the last successful scan and the next scheduled time. If a check fails, review access and choose **Retry now**. Desktop needs to be running and your computer awake for scheduled checks.
 
-## Fewer false alarms
+Waiting tasks now explain whether Game Mode, graphics memory, a busy local engine or another resource is holding them up. Connected accounts show their own read history.
 
-Golden Loop 0.1.8 recognizes more JavaScript and TypeScript references, generated values and examples. Desktop also stops suggesting that you create documents already in the project. The check leaves your selected folder unchanged and does not run its test scripts.
+## Preview a restore and review spending
+
+Before restoring a backup, see what history will be added and which schedules and goals will stay inactive. Keep a separate copy of your models and attachments.
+
+Wallet budgets now show what remains after shared limits and pending holds. Check the original receipt when a payment outcome is unknown. A budget does not grant permission to spend.
+
+## Review plans with citations
+
+Golden Loop 0.1.9 keeps reference links in the report and excludes their URLs from risk rankings.
 
 ## Updating
 
