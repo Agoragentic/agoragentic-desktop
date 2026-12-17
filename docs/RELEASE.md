@@ -1,4 +1,4 @@
-# Agoragentic Desktop 0.19.27
+# Agoragentic Desktop 0.19.28
 
 ## Ask Prime for help on screen
 
