@@ -48,6 +48,7 @@ const { createEcosystem } = require("./ecosystem.cjs");
 const { createKnowledge } = require("./knowledge.cjs");
 const { createAutopilot } = require("./autopilot.cjs");
 const {checkWorkspaceRequest}=require("./workspace-ipc.cjs");
+const { createPtcV2 } = require("./ptc-v2.cjs");
 const { createAgentWorkflows } = require("./agent-workflows.cjs");
 const { createAgentMemory } = require("./agent-memory.cjs");
 const { createPlatforms } = require("./platforms.cjs");
@@ -1579,6 +1580,7 @@ async function start() {
       return {status:receipt.status,receipt:receipt.id,goal:receipt.goal,report:note?.body,note:note?.id,error:receipt.error};
     },
   });
+  const ptcV2 = createPtcV2();
   if (store.getState().setupComplete) autopilot.enableAfterSetup();
   const loginOptions = { path: process.execPath, args: ["--agent-background"] };
   async function agentControl(action, p) {
@@ -2154,6 +2156,7 @@ async function start() {
       return delegationPolicy.setConnectionSharing(account.id,p.enabled);
     }throw Error("Unknown delegation policy action.");},
     assistantTools:(a,p)=>{if(a==="catalog")return assistantTools.catalog();if(a==="execute")return assistantTools.execute(p.name,p.input||p,{conversationId:p.conversationId||"desktop-owner",runId:p.runId});throw Error("Unknown assistant tools action.");},
+    ptcV2:(a,p)=>{if(a==="status")return ptcV2.configuration();if(a==="tools")return ptcV2.tools(p);if(a==="search")return ptcV2.search(p);if(a==="statusRun")return ptcV2.runStatus(p);throw Error("Unknown PTC v2 action.");},
     riskFork:(a,p)=>{if(a==="status")return riskFork.status();if(a==="setPolicy")return riskFork.setPolicy(p||{});throw Error("Unknown Risk Fork action.");},
     autopilot: agentControl,
     accounts: accounts.rpc,

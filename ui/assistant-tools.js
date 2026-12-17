@@ -16,6 +16,80 @@ const TITLES = {
 export async function mountAssistantTools(root, app) {
   root.replaceChildren(el("h1", "", "Assistant tools"));
   root.append(el("p", "muted", "The tools your agents use, one at a time. Try one here to see exactly what it returns. They only read, except where a card says otherwise."));
+  const pilot = el("article", "card");
+  pilot.append(el("strong", "assistant-tool-head", "External supply search · PTC V2"));
+  pilot.append(el("p", "muted", "Search bundled public metadata and inspect the first match. Leave the field blank to list sources. Read-only, with payments disabled."));
+  const query = el("input", "field");
+  query.placeholder = "Try mcp or x402";
+  query.setAttribute("aria-label", "External supply search");
+  query.maxLength = 160;
+  const run = el("button", "btn", "Search");
+  const tools = el("button", "btn ghost", "Available tools");
+  const refresh = el("button", "btn ghost", "Refresh receipt");
+  refresh.hidden = true;
+  const controls = el("div", "assistant-tool-run");
+  const summary = el("p", "muted");
+  summary.setAttribute("role", "status");
+  const details = el("details", "");
+  details.hidden = true;
+  const data = el("pre", "assistant-tools-output");
+  details.append(el("summary", "", "Result and audit details"), data);
+  controls.append(query, run, tools, refresh);
+  pilot.append(controls, summary, details);
+  root.append(pilot);
+
+  let enabled = false;
+  let busy = false;
+  let runId;
+  function setBusy(value) {
+    busy = value;
+    for (const control of [query, run, tools, refresh]) control.disabled = busy || !enabled;
+  }
+  setBusy(true);
+  try {
+    enabled = (await app.ptcV2("status")).enabled === true;
+    if (!enabled) summary.textContent = "To enable the local companion, start Desktop with AGORAGENTIC_PTC_V2_TOKEN configured.";
+  } catch {
+    summary.textContent = "The local companion is unavailable.";
+  }
+  setBusy(false);
+
+  async function request(action, payload) {
+    if (!enabled || busy) return;
+    setBusy(true);
+    details.hidden = true;
+    data.textContent = "";
+    summary.textContent = "Reading local data…";
+    if (action === "search") {
+      refresh.hidden = true;
+      runId = undefined;
+    }
+    try {
+      const reply = await app.ptcV2(action, payload);
+      if (reply.receipt?.run_id) {
+        runId = reply.receipt.run_id;
+        refresh.hidden = false;
+      }
+      const sources = reply.result?.sources;
+      summary.textContent = reply.message || reply.result?.summary
+        || (sources && sources.map(source => source.source_name).join(", "))
+        || (reply.tools && reply.tools.map(tool => tool.name).join(", "))
+        || (reply.receipt && "Run " + reply.receipt.status + " · " + reply.receipt.executor)
+        || "No matching tools or sources.";
+      data.textContent = JSON.stringify(reply, null, 2);
+      details.hidden = false;
+    } catch (error) {
+      summary.textContent = error.message;
+    } finally {
+      setBusy(false);
+    }
+  }
+  const search = () => request("search", { request_id: crypto.randomUUID(), query: query.value, limit: 3 });
+  query.addEventListener("keydown", event => { if (event.key === "Enter") void search(); });
+  run.addEventListener("click", search);
+  tools.addEventListener("click", () => request("tools", {}));
+  refresh.addEventListener("click", () => request("statusRun", { run_id: runId }));
+
   const list = el("div", "assistant-tools-list");
   const output = el("pre", "assistant-tools-output");
   root.append(list, output);
