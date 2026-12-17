@@ -39,6 +39,7 @@ export async function mountCustomConnectors(root, app) {
     if (adding) section.append(form());
     const gh = snap.servers.find((x) => x.github);
     section.append(githubCard(gh));
+    if (!snap.servers.some(s => s.freefall)) section.append(freefallCard());
 
     for (const s of snap.servers) {
       const card = el("article", "mcp-card");
@@ -51,6 +52,10 @@ export async function mountCustomConnectors(root, app) {
       top.append(name, badge);
       card.append(top);
       if (s.error) card.append(el("p", "mcp-error", s.error));
+      if (s.freefall) {
+        card.className += " mcp-freefall";
+        card.append(el("p", "muted", "Start a task, check its status, list tasks or stop the current task. Desktop asks each time. Press Esc twice in Freefall to stop."));
+      }
       if (s.envNames?.length) card.append(el("p", "muted", "Environment: " + s.envNames.join(", ") + " (stored encrypted)"));
       if (s.hasToken) card.append(el("p", "muted", "Access token stored encrypted."));
       const list = el("ul", "mcp-tools");
@@ -60,7 +65,10 @@ export async function mountCustomConnectors(root, app) {
         label.append(el("code", "", tool.name), tool.readOnly ? el("span", "mcp-ro", "read-only") : "", el("span", "muted", tool.description || ""));
         const sel = el("select");
         sel.setAttribute("aria-label", "Policy for " + tool.name);
-        for (const [v, l] of Object.entries(POLICY)) { const o = el("option", "", l); o.value = v; sel.append(o); }
+        for (const [v, l] of Object.entries(POLICY)) {
+          if (s.freefall && v === "allow") continue;
+          const o = el("option", "", l); o.value = v; sel.append(o);
+        }
         sel.value = tool.policy;
         sel.onchange = () => run(() => app.mcpConnectors("setPolicy", { id: s.id, tool: tool.name, policy: sel.value }), tool.name + ": " + POLICY[sel.value] + ".");
         li.append(label, sel);
@@ -69,7 +77,7 @@ export async function mountCustomConnectors(root, app) {
       card.append(list);
       const actions = el("div", "agent-card-actions");
       actions.append(button("Refresh", async () => { await run(() => app.mcpConnectors("refresh", { id: s.id }), "Refreshed."); await render(); }),
-        button("Remove", async () => { if (!confirm("Remove " + s.name + "? Agents lose access to its tools.")) return; await run(() => app.mcpConnectors("remove", { id: s.id }), "Removed."); await render(); }, "btn ghost"));
+        button("Remove", async () => { if (!confirm("Remove " + s.name + "? Agents lose access to its tools." + (s.freefall ? " Stop active work in Freefall first. Removing the connector may leave app tasks running." : ""))) return; await run(() => app.mcpConnectors("remove", { id: s.id }), "Removed."); await render(); }, "btn ghost"));
       card.append(actions);
       section.append(card);
     }
@@ -110,6 +118,50 @@ export async function mountCustomConnectors(root, app) {
     s2.append(el("span", "", "Copy the token and paste it here. It's stored encrypted on this PC."), token, connect);
     steps.append(s1, s2);
     card.append(steps);
+    return card;
+  }
+
+  function freefallCard() {
+    const card = el("details", "mcp-card mcp-freefall");
+    const summary = el("summary");
+    summary.append(el("strong", "", "Freefall"), el("span", "muted", "Screen assistance · Opt-in"));
+    const body = el("div", "mcp-freefall-setup");
+    body.append(
+      el("p", "", "Ask Prime to preview a task, guide you on screen or work in a background app. Each request needs your approval."),
+      el("p", "muted", "Install the Freefall CLI and configure its model first. Use one connected Freefall app for Background mode. Requires macOS 14+ on Apple silicon. Windows and Linux are in preview.")
+    );
+    const guide = button("Open Freefall setup guide", () => run(() => app.mcpConnectors("openFreefallGuide")), "btn ghost");
+    const field = el("label", "agent-field");
+    const executable = Object.assign(el("input"), {
+      type: "text", placeholder: "Use freefall from PATH", autocomplete: "off", spellcheck: false,
+    });
+    field.append(el("span", "", "Freefall CLI path (optional)"), executable,
+      el("small", "muted", "Choose a trusted executable. Desktop starts it locally with the mcp argument and checks its tools."));
+    const consent = Object.assign(el("input"), { type: "checkbox" });
+    const disclosure = el("label", "agents-inline");
+    disclosure.append(consent, el("span", "", "I understand Freefall can send my screen to its model even in a dry run. Without the app connected, it may capture the whole display. Background tasks can change data."));
+    const actions = el("div", "agent-card-actions");
+    const connect = button("Connect Freefall to Prime", async () => {
+      if (!consent.checked || connect.disabled) return;
+      connect.disabled = consent.disabled = executable.disabled = true;
+      connect.textContent = "Checking Freefall…";
+      const out = await run(() => {
+        status.textContent = "Starting the local Freefall CLI can take up to two minutes.";
+        return app.mcpConnectors("addFreefall", { executable: executable.value.trim(), consent: true });
+      });
+      if (out) {
+        await render();
+        status.textContent = "Prime can request Freefall tasks. Try “Use Freefall to preview how to find the Print menu.”";
+      } else {
+        connect.disabled = consent.disabled = executable.disabled = false;
+        connect.textContent = "Connect Freefall to Prime";
+      }
+    }, "btn primary");
+    connect.disabled = true;
+    consent.onchange = () => { connect.disabled = !consent.checked; };
+    actions.append(connect, guide);
+    body.append(field, disclosure, actions);
+    card.append(summary, body);
     return card;
   }
 
@@ -173,7 +225,22 @@ export async function appendMcpApprovals(container, app, conversationId, onDone)
     card.append(el("strong", "", title));
     if (p.quoteId) card.append(el("p", "muted", "Marketplace quote " + p.quoteId));
     // A marketplace purchase reads as a sentence: what, from whom, for how much (who gets paid is fixed on approval).
-    if (p.serverId === "builtin:market" && p.args?.provider_name) {
+    if (p.freefall) {
+      if (p.tool === "freefall_run_task") {
+        const mode = {
+          "dry-run": "Dry-run previews the task without clicking or typing.",
+          guide: "Guide shows the steps on screen without clicking or typing.",
+          background: "Background can take multiple actions and change data. Choose Decline and request a dry-run if you only want a preview.",
+        }[p.args.mode];
+        card.append(el("p", "mcp-buy", mode), el("pre", "mcp-args", p.args.text),
+          el("p", "muted", "Freefall may send your screen to its model. A standalone dry run can capture the whole display. This mode stays set in the shared session. Press Esc twice in the Freefall app to stop."));
+      } else {
+        const detail = p.tool === "freefall_stop" ? "Stop the current Freefall task, including work started outside Desktop."
+          : p.tool === "freefall_tasks" ? "Share all task titles and statuses from the Freefall session with this chat."
+            : "Share the status and notes for Freefall task " + p.args.id + " with this chat.";
+        card.append(el("p", "mcp-buy", detail));
+      }
+    } else if (p.serverId === "builtin:market" && p.args?.provider_name) {
       const usd = (v) => "$" + Number(v || 0).toFixed(Number(v) < 1 ? 3 : 2);
       card.append(el("p", "mcp-buy", "Buy “" + p.args.task + "” from " + p.args.provider_name + (p.args.seller ? " (" + p.args.seller + ")" : "") + " for " + usd(p.args.price_usdc) + ", at most " + usd(p.args.max_cost_usd) + ". Only this provider can be paid."));
       const details = el("details", "mcp-args-details"); details.append(el("summary", "", "Inputs sent"), el("pre", "mcp-args", JSON.stringify(p.args.input || {}, null, 2)));
@@ -236,7 +303,7 @@ export async function appendMcpApprovals(container, app, conversationId, onDone)
       continue;
     }
     actions.append(button(isPostRequest ? "Send POST once" : isPostCharge ? "Approve charge and resend" : "Approve once", decide("approve"), "btn primary"));
-    if (!String(p.serverId).startsWith("builtin:")) {
+    if (!p.freefall && !String(p.serverId).startsWith("builtin:")) {
       const always = button("Always allow " + p.tool, decide("approve", { always: true }), "btn ghost");
       always.title = "Runs this now, and from now on " + p.serverName + " · " + p.tool + " runs without asking, for every agent. Change it in Connections.";
       actions.append(always);

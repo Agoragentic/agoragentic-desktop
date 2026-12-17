@@ -1,0 +1,50 @@
+name: Native Freefall
+on: workflow_call
+
+# Run third-party software in a separate job without signing secrets.
+permissions:
+  contents: read
+jobs:
+  fixture:
+    name: Freefall (${{ matrix.os }})
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [windows-2022, macos-15]
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 12
+    steps:
+      - uses: actions/checkout@v4
+        with: { persist-credentials: false }
+      - uses: actions/setup-node@v4
+        with: { node-version: 24 }
+      - run: npm ci
+      - uses: actions/setup-python@ece7cb06caefa5fff74198d8649806c4678c61a1 # v6
+        with: { python-version: '3.14' }
+      - name: Exercise Freefall in Electron with a synthetic companion
+        shell: bash
+        run: |
+          set -euo pipefail
+          python -m venv "$RUNNER_TEMP/ff-cli"
+          if [[ "$RUNNER_OS" == Windows ]]; then
+            bin="$RUNNER_TEMP/ff-cli/Scripts"
+            python="$bin/python.exe"
+            cli="$bin/freefall.exe"
+          else
+            test "$(uname -m)" = arm64
+            bin="$RUNNER_TEMP/ff-cli/bin"
+            python="$bin/python"
+            cli="$bin/freefall"
+          fi
+          # Freefall v0.3.0 source archive, pinned independently of the release tag.
+          "$python" -m pip install --disable-pip-version-check --only-binary=:all: --no-binary=freefall \
+            'freefall @ https://codeload.github.com/walidboulanouar/freefall/zip/8fc22dd0255aebf05d1aa777dd2920ebdcdd472a#sha256=f220c9666b80a1b72122e6518a3d40467832d58e5d87fe28ee729ba8b968b888'
+          "$python" -m pip check
+          "$cli" --version | tr -d '\r' | grep -F -x "freefall 0.3.0"
+          node scripts/smoke-freefall.cjs "$cli" | tee freefall-result.json
+      - uses: actions/upload-artifact@v4
+        with:
+          name: freefall-${{ matrix.os }}
+          path: freefall-result.json
+          if-no-files-found: error
+          retention-days: 7

@@ -1,20 +1,12 @@
-# Agoragentic Desktop 0.19.26
+# Agoragentic Desktop 0.19.27
 
-## See when an agent last checked
+## Ask Prime for help on screen
 
-Open **Work** to find saved GitHub watches and jump back to their chats. In chat, check the last successful scan and the next scheduled time. If a check fails, review access and choose **Retry now**. Desktop needs to be running and your computer awake for scheduled checks.
+Connect the optional [Freefall CLI](https://github.com/walidboulanouar/freefall#use-it-from-other-agents-mcp) under **Connections → Custom connectors → Freefall**. It installs separately. Freefall supports Apple silicon Macs running macOS 14 or later. Its Windows version is in preview.
 
-Waiting tasks now explain whether Game Mode, graphics memory, a busy local engine or another resource is holding them up. Connected accounts show their own read history.
+Try “Use Freefall to preview how to find the Print menu.” Desktop defaults to a dry run. You can also ask for on-screen guidance or approve background work in a connected app. Each call requires your approval. A task ID confirms submission. Ask Prime to check that ID for the outcome, list tasks or stop the current task.
 
-## Preview a restore and review spending
-
-Before restoring a backup, see what history will be added and which schedules and goals will stay inactive. Keep a separate copy of your models and attachments.
-
-Wallet budgets now show what remains after shared limits and pending holds. Check the original receipt when a payment outcome is unknown. A budget does not grant permission to spend.
-
-## Review plans with citations
-
-Golden Loop 0.1.9 keeps reference links in the report and excludes their URLs from risk rankings.
+Freefall can send screen content to its model even during a dry run. Without the companion app it can capture the whole display. Background work may change data, and the mode stays set in the shared session. Press Esc twice in the Freefall app to stop.
 
 ## Updating
 

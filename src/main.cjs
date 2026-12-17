@@ -2143,7 +2143,11 @@ async function start() {
     modelLanes:(a,p)=>lanes.rpc(a,p),
     localSpeech:(a,p)=>a==="openLicense"?shell.openExternal(require("./local-speech.cjs").CATALOG.find(m=>m.id===p?.id)?.licenseUrl||"https://huggingface.co/").then(()=>true):localSpeech.rpc(a,p),
     webSearch:(a,p)=>a==="openKeyPage"?shell.openExternal(require("./web-search.cjs").BACKENDS[p?.backend]?.keyUrl||"https://duckduckgo.com").then(()=>true):webSearch.rpc(a,p),
-    mcpConnectors:(a,p)=>a==="openGithubTokenPage"?shell.openExternal(require("./mcp-connectors.cjs").githubTokenUrl(p||{})).then(()=>true):mcpConnectors.rpc(a,p),
+    mcpConnectors:(a,p)=>{
+      if(a==="openGithubTokenPage")return shell.openExternal(require("./mcp-connectors.cjs").githubTokenUrl(p||{})).then(()=>true);
+      if(a==="openFreefallGuide")return shell.openExternal("https://github.com/walidboulanouar/freefall#use-it-from-other-agents-mcp").then(()=>true);
+      return mcpConnectors.rpc(a,p);
+    },
     delegationPolicy:(a,p)=>{if(a==="snapshot")return delegationPolicy.snapshot();if(a==="setConnectionSharing"){
       const account=store.getState().composio?.connections?.find(c=>c.status==="ACTIVE"&&require("./delegation-policy.cjs").accountKey(c.id)===p.sharingRef);
       if(!account)throw Error("Reconnect this account before sharing.");
