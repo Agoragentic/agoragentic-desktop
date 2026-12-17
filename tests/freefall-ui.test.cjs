@@ -51,7 +51,14 @@ test("Freefall setup is opt-in and connects the local MCP server to Prime", asyn
         throw new Error("Unexpected MCP action: " + action);
       },
     };
-    await mountCustomConnectors(root, app);
+    const mac = node("main");
+    await mountCustomConnectors(mac, { ...app, platform: "darwin" });
+    assert.match(text(mac), /macOS 14 or later on Apple silicon/);
+    assert.doesNotMatch(text(mac), /Windows|Linux|in preview/);
+    calls.length = 0;
+    await mountCustomConnectors(root, { ...app, platform: "win32" });
+    assert.match(text(root), /support on this platform is in preview/);
+    assert.doesNotMatch(text(root), /macOS/);
     assert.match(text(root), /Freefall/);
     assert.match(text(root), /opt-in/i);
     const consent = root.querySelectorAll("input").find(input => input.type === "checkbox");

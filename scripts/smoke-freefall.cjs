@@ -77,10 +77,12 @@ async function exercise(executable) {
       if (action === "approve") transcript.push(result);
       return result;
     });
-    await page.evaluate(async () => {
-      window.api = { mcpConnectors: window.connector };
+    await page.evaluate(async platform => {
+      window.api = { mcpConnectors: window.connector, platform };
       await window.cards.mountCustomConnectors(document.querySelector("main"), window.api);
-    });
+    }, process.platform);
+    const setup = await page.locator(".mcp-freefall").textContent();
+    assert.match(setup, process.platform === "darwin" ? /macOS 14 or later on Apple silicon/ : /support on this platform is in preview/);
     await page.locator(".mcp-freefall summary").press("Enter");
     await page.locator('.mcp-freefall input[type=text]').fill(executable);
     await page.locator('.mcp-freefall input[type=checkbox]').press("Space");
