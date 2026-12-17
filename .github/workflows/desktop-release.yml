@@ -270,6 +270,7 @@ jobs:
           tests/scheduled-specialist-reliability.test.cjs tests/github-repo-watch.test.cjs tests/conversation-work-sources.test.cjs tests/trust-check.test.cjs tests/prime-turn-progress.test.cjs tests/scheduled-chat.test.cjs tests/chat-reliability.test.cjs tests/personal-agents.test.cjs tests/inference-stream.test.cjs
           tests/workspace-transactions.test.cjs tests/workspace-backups.test.cjs tests/workspace-recovery.test.cjs
           tests/profile-local.test.cjs tests/release-oauth.test.cjs tests/work-overview.test.cjs
+          tests/freefall.test.cjs tests/freefall-ui.test.cjs
           tests/updater.test.cjs tests/updates-from-releases.test.cjs tests/usage-reporting.test.cjs
           tests/wallet-connect.test.cjs tests/wallet-funding.test.cjs tests/wallet-ui.test.cjs tests/x402-pay.test.cjs tests/x402-budget.test.cjs
           tests/ecosystem.test.cjs tests/ecosystem-mutation.test.cjs tests/component-manifest.test.cjs
@@ -399,8 +400,12 @@ jobs:
           if-no-files-found: error
           retention-days: 7
 
+  freefall:
+    needs: prepare
+    uses: ./.github/workflows/freefall-native.yml
+
   candidate:
-    needs: [prepare, windows, macos]
+    needs: [prepare, windows, macos, freefall]
     if: needs.prepare.outputs.publish == 'true'
     outputs:
       candidate_feed: ${{ steps.publish.outputs.candidate_feed }}

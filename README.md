@@ -241,12 +241,23 @@ A reply can also contain an interactive table, comparison chart or calculator. I
 | **Agoragentic tools** | Check a local project with Micro ECF and Harness Core, collect an evidence packet, or classify a proposed operation with Risk Fork. |
 | **Agent platforms** | Register an HTTP MCP server, discover its tools and grant access to specific text resources. Discover an A2A agent card or retrieve an existing task. |
 | **Marketplace** | Browse published capabilities. Where execution is available, review the quoted cost and provider input before confirming a run. |
+| **Connections → Freefall** | Preview an on-screen task, get guidance or approve background work through an optional local [Freefall](#freefall-screen-assistance) connector. |
 | **Connections → Tailscale** | Pair a specific room with a worker and choose whether scheduled skills may request that peer. Jobs and results can survive a restart. |
 
 <picture>
   <source media="(max-width: 600px)" srcset="assets/readme/studio/checks-mobile.webp">
   <img src="assets/readme/studio/checks.webp" width="960" alt="Four local project checks cover Micro ECF, Harness evidence, Risk Fork and a release-readiness premortem.">
 </picture>
+
+## Freefall screen assistance
+
+1. Install [Freefall and its MCP command](https://github.com/walidboulanouar/freefall#use-it-from-other-agents-mcp) separately. The preset targets the 0.3.0 tool contract. Freefall supports macOS 14+ on Apple silicon. Windows and Linux are in preview. Configure the model in Freefall and keep one companion app connected for live work.
+2. In **Connections → Custom connectors → Freefall**, review the screen-sharing notice and choose **Connect Freefall to Prime**. If Desktop cannot find the CLI on your PATH, enter the full path to `freefall` or `freefall.exe` without arguments. Desktop starts `freefall mcp` over standard input and output. Setup checks the tools without requesting a screen capture. You can change agent access under **Agents**.
+3. Ask Prime “Use Freefall in dry-run mode to find the Print menu.” Review the task and mode before approving. A task ID means Freefall accepted the request. Ask Prime to check that ID for results or questions. You can also ask for the shared task list or to stop the current task. Each call needs a separate approval. Set any tool to **Off** in Connections to disable it.
+
+**Screen sharing and control.** Dry-run is the default and previews actions. Guide shows the steps. Background can change data in another app. Freefall keeps the selected session mode until it changes again. This preset omits raw screenshots, individual input commands, Drive mode, provider overrides and direct mode switching. Freefall handles voice and OS permissions separately. A hosted Freefall model may receive screen content and incur costs even in dry-run. Without the companion, the CLI can capture the whole screen for a dry run. Task details you approve will appear in chat.
+
+**Stopping and recovery.** In the Freefall app, press Esc twice to stop. Stopping affects the current shared session, including work started outside Desktop. Removing the connector revokes agent access but may leave an app task running. A standalone CLI session can end after three minutes without a connector call. If a task ID becomes unknown after a disconnect, check the actual outcome before trying again.
 
 ## Updates and troubleshooting
 

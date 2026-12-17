@@ -3,6 +3,7 @@
 // Each tool has a policy: allow (runs when an agent calls it), ask (posts an approval card first) or off.
 // Tools the server marks read-only default to allow; everything else defaults to ask.
 const crypto = require("node:crypto");
+const freefall = require("./freefall.cjs");
 
 const MAX_SERVERS = 24, MAX_TOOLS = 60, MAX_LOG = 80, MAX_RESULT = 12000, IDLE_MS = 3 * 60e3;
 const MAX_ACTIVE_APPROVALS = 40, MAX_APPROVAL_HISTORY = 80, EXPIRES_MS = 24 * 3600000;
@@ -22,7 +23,7 @@ const digest = (value) => crypto.createHash("sha256").update(JSON.stringify(valu
     ? Object.fromEntries(Object.keys(v).sort().map(k => [k, v[k]])) : v)).digest("hex");
 const operationKey = ({ serverId, tool, args }) => digest([serverId, tool, args]);
 const definitionKey = (server, { name, title, description, schema, readOnly }) =>
-  digest([server.id, server.transport, server.url, server.command, server.args, server.cwd, name, title, description, schema, readOnly]);
+  digest([server.id, ...(server.freefall ? ["freefall"] : []), server.transport, server.url, server.command, server.args, server.cwd, name, title, description, schema, readOnly]);
 const POLICIES = ["allow", "ask", "off"];
 const clean = (v, n) => String(v ?? "").replace(/\s+/g, " ").trim().slice(0, n);
 const wireName = (server, tool) => ("mcp_" + server.id.slice(0, 6) + "_" + tool.name.replace(/[^A-Za-z0-9_]/g, "_")).slice(0, 64);
@@ -92,7 +93,15 @@ async function sdkOpen(server, secrets, signal) {
     transport = new StdioClientTransport({ command: server.command, args: server.args, cwd: server.cwd || undefined,
       env: { ...getDefaultEnvironment(), ...secrets.env }, stderr: "ignore" });
   }
-  try { await client.connect(transport, { timeout: 30000, signal }); }
+  // Freefall imports its Python stack before answering initialize. Allow a
+  // cold disk start without retrying a task or changing other connectors.
+  try {
+    await client.connect(transport, { timeout: server.freefall ? 120000 : 30000, signal });
+    // FastMCP reports its SDK version, not Freefall's release. Check the
+    // server name here and the supported tool contract during discovery.
+    if (server.freefall && client.getServerVersion()?.name !== "freefall")
+      throw Error("The selected CLI did not identify itself as Freefall.");
+  }
   catch (error) { await client.close().catch(() => {}); throw error; }
   return client;
 }
@@ -161,8 +170,10 @@ function createMcpConnectors({ getState, updateState, encrypt = async (v) => v, 
   }
 
   async function discover(server) {
-    const listed = await withClient(server, (c) => c.listTools());
+    const listed = await withClient(server, (c) => server.freefall
+      ? c.listTools(undefined, { timeout: 15000 }) : c.listTools());
     const prior = new Map((server.tools || []).map((t) => [t.name, t]));
+    if (server.freefall) return freefall.discover(listed.tools || [], prior);
     return (listed.tools || []).slice(0, MAX_TOOLS).map((t) => {
       const readOnly = t.annotations?.readOnlyHint === true;
       const old = prior.get(t.name);
@@ -190,17 +201,45 @@ function createMcpConnectors({ getState, updateState, encrypt = async (v) => v, 
       server.envNames = Object.keys(env);
       if (server.envNames.length) server.env = await encrypt(JSON.stringify(env));
     }
+    return register(server);
+  }
+
+  async function addFreefall({ consent, executable }) {
+    if (consent !== true) throw Error("Review Freefall screen sharing before connecting.");
+    if ((read().servers || []).some(s => s.freefall)) throw Error("Freefall is already connected.");
+    if ((read().servers || []).length >= MAX_SERVERS) throw Error("Remove a connector before adding another.");
+    return register({ id: crypto.randomUUID(), name: "Freefall", freefall: true,
+      transport: "command", command: freefall.command(executable), args: ["mcp"], created: new Date(now()).toISOString() });
+  }
+
+  async function register(server) {
     try { server.tools = await discover(server); server.status = "connected"; server.error = null; }
-    catch (e) { drop(server.id); throw Error("Couldn't connect: " + clean(e.message, 240)); }
+    catch (e) {
+      drop(server.id);
+      if (server.freefall && e.code === "ENOENT")
+        throw Error("Freefall CLI not found. Install it and enter the full executable path.");
+      throw Error("Couldn't connect: " + clean(e.message, 240));
+    }
     server.lastSeen = new Date(now()).toISOString();
-    write((m) => { m.servers = [...(m.servers || []), server]; });
+    try {
+      write((m, st) => {
+        if (server.freefall) {
+          if (m.servers?.some(s => s.freefall)) throw Error("Freefall is already connected.");
+          const prime = st.personalAgents?.agents?.find(a => a.primary);
+          if (!prime) throw Error("Open Prime to finish setting up your primary agent, then try again.");
+          if ((prime.connectors || []).length >= 8) throw Error("Remove a connector from Prime before adding Freefall.");
+          prime.connectors = [...(prime.connectors || []), server.id];
+        }
+        m.servers = [...(m.servers || []), server];
+      });
+    } catch (e) { drop(server.id); throw e; }
     return visible(server);
   }
   async function refresh(id) {
     const server = find(id);
     drop(id);
     let tools, error = null;
-    try { tools = await discover(server); } catch (e) { error = clean(e.message, 240); }
+    try { tools = await discover(server); } catch (e) { if (server.freefall) drop(id); error = clean(e.message, 240); }
     write((m) => { const s = (m.servers || []).find((x) => x.id === id); if (!s) return;
       if (tools) { s.tools = tools; s.lastSeen = new Date(now()).toISOString(); }
       s.status = error ? "error" : "connected"; s.error = error; });
@@ -222,6 +261,7 @@ function createMcpConnectors({ getState, updateState, encrypt = async (v) => v, 
   }
   function setPolicy(id, tool, policy) {
     if (!POLICIES.includes(policy)) throw Error("Choose Allow, Ask first or Off.");
+    if (policy === "allow" && find(id).freefall) throw Error("Freefall requires approval for each call.");
     write((m) => { const t = (m.servers || []).find((x) => x.id === id)?.tools?.find((x) => x.name === tool); if (!t) throw Error("That tool is gone. Refresh the connector."); t.policy = policy; });
     return visible(find(id));
   }
@@ -257,6 +297,7 @@ function createMcpConnectors({ getState, updateState, encrypt = async (v) => v, 
     }, signal);
     const text = resultText(result);
     if (result?.isError) throw Error(clean(text, 400));
+    if (server.freefall) return freefall.format(tool.name, args, result, MAX_RESULT);
     return text;
   }
 
@@ -265,7 +306,7 @@ function createMcpConnectors({ getState, updateState, encrypt = async (v) => v, 
     const ids = new Set(serverIds || []);
     const out = [];
     for (const s of read().servers || []) {
-      if (!ids.has(s.id)) continue;
+      if (!ids.has(s.id) || (s.freefall && s.status !== "connected")) continue;
       for (const t of s.tools || []) if (t.policy !== "off") out.push({ wire: wireName(s, t), serverId: s.id, serverName: s.name, tool: t.name, policy: t.policy,
         description: (s.name + ": " + (t.description || t.title || t.name)).slice(0, 400) + (t.policy === "ask" ? " (The user must approve each call.)" : ""), parameters: t.schema });
     }
@@ -275,6 +316,13 @@ function createMcpConnectors({ getState, updateState, encrypt = async (v) => v, 
   function assertAgentConnector(agentId, serverId) {
     if (agentId && !getState().personalAgents?.agents?.find(a => a.id === agentId)?.connectors?.includes(serverId))
       throw Error("This agent is no longer allowed to use that connector.");
+  }
+
+  function assertFreefallRequest(server, tool, agentId, conversationId) {
+    if (server.status !== "connected" || tool.policy !== "ask")
+      throw Error("Refresh Freefall and use Ask first for each call.");
+    if (!agentId || !conversationId || !getState().conversations?.some(c => c.id === conversationId && c.agentId === agentId))
+      throw Error("Request Freefall from the assigned agent’s chat so you can review it.");
   }
 
   function heldApproval(request, exceptId) {
@@ -290,7 +338,9 @@ function createMcpConnectors({ getState, updateState, encrypt = async (v) => v, 
     const server = find(serverId);
     const t = (server.tools || []).find((x) => x.name === tool);
     if (!t || t.policy === "off") throw Error("That tool is turned off.");
-    const safeArgs = args && typeof args === "object" && !Array.isArray(args) ? structuredClone(args) : {};
+    if (server.freefall) assertFreefallRequest(server, t, agentId, conversationId);
+    const safeArgs = server.freefall ? freefall.prepare(tool, args === undefined ? {} : args)
+      : args && typeof args === "object" && !Array.isArray(args) ? structuredClone(args) : {};
     if (JSON.stringify(safeArgs).length > 16000) throw Error("The tool input is too large.");
     const operation = { serverId, tool, args: safeArgs };
     const blocking = (exceptId) => heldApproval(operation, exceptId);
@@ -317,7 +367,7 @@ function createMcpConnectors({ getState, updateState, encrypt = async (v) => v, 
           markDispatched();
         }, signal, { agentId, conversationId, approvalId }));
     let trust = null;
-    if (t.policy === "ask" && trustCheck && conversationId) {
+    if (!server.freefall && t.policy === "ask" && trustCheck && conversationId) {
       // Nod's trust check: run it now only if your own recent words in this conversation ask for exactly this.
       trust = await trustCheck({ conversationId, agentId, agentName, app: server.name, tool, description: t.description || t.title || "", args: safeArgs, signal }).catch(() => null);
       signal?.throwIfAborted();
@@ -518,6 +568,12 @@ function createMcpConnectors({ getState, updateState, encrypt = async (v) => v, 
           const server = find(p.serverId);
           const tool = server.tools?.find(x => x.name === p.tool);
           if (!tool || tool.policy === "off") throw Error("That tool is turned off.");
+          if (server.freefall) {
+            if (always) throw Error("Freefall requires approval for each call.");
+            assertFreefallRequest(server, tool, p.agentId, p.conversationId);
+            if (digest(freefall.prepare(p.tool, p.args)) !== digest(p.args))
+              throw Error("Request a new Freefall approval with an explicit mode.");
+          }
           if (!p.toolDefinition || definitionKey(server, tool) !== p.toolDefinition)
             throw Error("The connector tool definition changed. Request a fresh approval.");
           if ((read().pending || []).some(row => row.id !== p.id && heldEffect(row) &&
@@ -597,6 +653,7 @@ function createMcpConnectors({ getState, updateState, encrypt = async (v) => v, 
             const { paymentRequired, requestApprovalId, ...display } = args;
             return { ...row, args: display };
           }
+          if (m.servers?.some(s => s.id === row.serverId && s.freefall)) return { ...row, args, freefall: true };
           return { ...row, args };
         });
       return { servers: (m.servers || []).map(visible), log: (m.log || []).slice(0, 30),
@@ -605,6 +662,7 @@ function createMcpConnectors({ getState, updateState, encrypt = async (v) => v, 
     }
     if (action === "add") return add(p);
     if (action === "addGithub") return addGithub(p);
+    if (action === "addFreefall") return addFreefall(p);
     if (action === "githubTokenUrl") return githubTokenUrl(p);
     if (action === "refresh") return refresh(String(p.id || ""));
     if (action === "remove") return remove(String(p.id || ""));

@@ -35,7 +35,11 @@
 .agent-memory-list { list-style:none; margin:0; padding:0; display:grid; gap:4px; }
 .agent-memory-list li { display:flex; align-items:center; justify-content:space-between; gap:10px; padding:6px 8px; border-radius:8px; background:#0f1828; font-size:13px; }
 .custom-connectors-host { margin-top:18px; }
-.mcp-connectors { display:grid; gap:12px; }
+.mcp-connectors { display:grid; grid-template-columns:minmax(0,1fr); gap:12px; min-width:0; }
+.mcp-connectors .agents-status { overflow-wrap:anywhere; }
+.mcp-connectors .mcp-head { flex-wrap:wrap; }
+.mcp-connectors .mcp-head > div { flex:1 1 260px; }
+.mcp-connectors .mcp-head button { flex:none; }
 .mcp-head h2 { margin:0 0 4px; font:600 18px "Space Grotesk",Inter,sans-serif; }
 .mcp-card-top { display:flex; justify-content:space-between; align-items:flex-start; gap:12px; }
 .mcp-card-top > div { display:grid; min-width:0; }
@@ -44,6 +48,20 @@
 .mcp-state.is-error { background:#3a1a1a; color:#f5a3a3; }
 .mcp-error { margin:0; font-size:12px; color:#f5a3a3; }
 .mcp-card p { margin:0; font-size:12px; }
+.mcp-freefall, .mcp-freefall-setup, .mcp-freefall .agent-field { min-width:0; }
+details.mcp-freefall { display:block; }
+.mcp-freefall summary { cursor:pointer; }
+.mcp-freefall summary span { margin-inline-start:10px; font-size:13px; }
+.mcp-freefall-setup { display:grid; gap:12px; margin-top:14px; }
+.mcp-freefall-setup p, .mcp-freefall-setup label { font-size:13px; line-height:1.5; }
+.mcp-freefall-setup .agents-inline { align-items:flex-start; gap:8px; }
+.mcp-freefall-setup input[type="checkbox"] { flex:none; margin-top:3px; }
+.mcp-freefall-setup input[type="text"] { min-width:0; width:100%; box-sizing:border-box; }
+.mcp-freefall .mcp-tools code { overflow-wrap:anywhere; }
+.mcp-freefall .mcp-tools select { flex:none; width:auto; }
+@media (max-width:540px) {
+  .mcp-freefall .mcp-tools li { align-items:flex-start; flex-direction:column; gap:6px; }
+}
 .mcp-tools { list-style:none; margin:0; padding:0; display:grid; gap:4px; max-height:320px; overflow:auto; }
 .mcp-tools li { display:flex; align-items:center; justify-content:space-between; gap:12px; padding:6px 8px; border-radius:8px; background:#0f1828; }
 .mcp-tools li > div { display:flex; flex-wrap:wrap; align-items:baseline; gap:6px; min-width:0; font-size:12px; }
