@@ -2035,7 +2035,7 @@
     "tests/ecosystem-mutation.test.cjs": "33148d4e28c61185b0af032c19d142b006aa88eda1a2c38169891e1330a1b146",
     "tests/ecosystem.test.cjs": "588e7539096d1795d06b2a163a7242af56f86ecec3d0ee1b49c4e8e0aecc00df",
     "tests/follow-up-providers.test.cjs": "e9fbfb9a095064eb2c49ff33b7b8b054ee6f4425324ab9a52fe05d8b9a49db73",
-    "tests/freefall-ui.test.cjs": "3a9ecdbb3edf8c5811af698a14099207fa539aeb308e77e6f86656cc3d1a8bb3",
+    "tests/freefall-ui.test.cjs": "4dec15c78aeff0883d835b5af35094d07981e66982c6034fc9a51a804a78a7f9",
     "tests/freefall.test.cjs": "f82a332fb43cd380f1335ee320615ecef7b99e99d6711e84e80dc9c08da38a1d",
     "tests/github-repo-watch.test.cjs": "fa5e66894d55daa8123ea0d62503d834a685b32242c03347b435ad0d9c57b65b",
     "tests/google-workspace-isolation.test.cjs": "af31ea61c1860ddbc716e4225e647f59a61bbbf3f7259bbf50842148924df0f8",

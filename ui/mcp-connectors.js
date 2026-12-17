@@ -128,7 +128,8 @@ export async function mountCustomConnectors(root, app) {
     const body = el("div", "mcp-freefall-setup");
     body.append(
       el("p", "", "Ask Prime to preview a task, guide you on screen or work in a background app. Each request needs your approval."),
-      el("p", "muted", "Install the Freefall CLI and configure its model first. Use one connected Freefall app for Background mode. Requires macOS 14+ on Apple silicon. Windows and Linux are in preview.")
+      el("p", "muted", "Install the Freefall CLI and configure its model first. Use one connected Freefall app for Background mode. " +
+        (app.platform === "darwin" ? "Requires macOS 14 or later on Apple silicon." : "Freefall support on this platform is in preview."))
     );
     const guide = button("Open Freefall setup guide", () => run(() => app.mcpConnectors("openFreefallGuide")), "btn ghost");
     const field = el("label", "agent-field");
