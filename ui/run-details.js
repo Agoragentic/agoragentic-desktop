@@ -6,14 +6,8 @@ const item = (tag, text, cls="") => {
 const when = at => at && Number.isFinite(+new Date(at)) ? new Date(at).toLocaleString([], {
   month:"short",day:"numeric",hour:"numeric",minute:"2-digit",timeZoneName:"short",
 }) : "not recorded";
-export function resourceWaitLabel(reason) {
-  const why = typeof reason === "string" ? reason : "";
-  if (/game mode|foreground/i.test(why)) return "Waiting for Game Mode headroom";
-  if (/stale|telemetry|sample/i.test(why)) return "Waiting for a fresh resource check";
-  if (/gpu|vram|graphics/i.test(why)) return "Waiting for graphics memory";
-  if (/engine|busy/i.test(why)) return "Waiting for the local engine";
-  return "Waiting for memory";
-}
+import { resourceWaitLabel } from "./resource-wait-label.mjs";
+export { resourceWaitLabel };
 
 export function activeRun(job, scan) {
   return scan ? job.heartbeat?.activeRunId : job.lastRun?.result==="running" ? job.lastRun.runId : null;
@@ -31,7 +25,7 @@ export function receiptLines(job,scan) {
     else lines.push("Every " + job.intervalMinutes + " minutes · " + sources.map(s => s.url || s.query).filter(Boolean).join(" · "));
   }
   if (job.lastRun?.result === "waiting-memory") {
-    lines.push(resourceWaitLabel(job.lastRun.resourceWait?.reason) + " · Desktop will recheck before local inference.");
+    lines.push(resourceWaitLabel(job.lastRun.resourceWait?.reason, job.lastRun.resourceWait?.code) + " · Desktop will recheck before local inference.");
   }
   if(job.pauseReason)lines.push(job.pauseReason);
   if(job.cost?.perRun>0)lines.push("Estimated $"+job.cost.perRun.toFixed(4)+" per run");

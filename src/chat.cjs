@@ -1,4 +1,5 @@
 "use strict";
+const { queueFields } = require("./resource-wait-label.cjs");
 const { askedWhatYouDid } = require("./usage.cjs");
 const {answerFormatGuidance,answerPreview,generateAnswerSurface,estimateInputs}=require("./answer-format.cjs");
 const { randomUUID } = require("node:crypto");
@@ -222,6 +223,7 @@ function createChat({
       const scheduledWait = waiting && {
         scheduleId: waiting.id, runId: waiting.lastRun.runId, at: waiting.lastRun.at,
         reason: waiting.lastRun.resourceWait.reason || "Waiting for local memory",
+        ...queueFields(waiting.lastRun.resourceWait),
       };
       const view = scheduledWait ? { ...conversation, scheduledWait } : conversation;
       if (input.tail === undefined) return view;
@@ -503,18 +505,19 @@ function createChat({
           const reason = waiting ? meta.reason || "Waiting for local memory" : null;
           if (waitReason === reason || (waitReason === undefined && !waiting)) return;
           waitReason = reason;
+          const queue = queueFields(meta);
           if (scheduledRun && !inFlightSaved &&
               (!waiting || scheduledRun.lastRun.result === "waiting-memory" && scheduledRun.lastRun.resourceWait?.reason === reason)) return;
           updateState(next => {
             const c = next.conversations?.find(x => x.id === input.id);
             if (c?.inFlight) {
-              if (waiting) c.inFlight.resourceWait = { phase: "before-inference", reason, at: c.inFlight.resourceWait?.at || new Date().toISOString() };
+              if (waiting) c.inFlight.resourceWait = { phase: "before-inference", reason, ...queue, at: c.inFlight.resourceWait?.at || new Date().toISOString() };
               else delete c.inFlight.resourceWait;
             }
             const schedule = input.scheduled && next.chatSchedules?.find(x => x.id === input.scheduled);
             if (schedule?.lastRun && (!scheduledRun || schedule.lastRun.runId === scheduleReceipt.scheduleRunId)) {
               schedule.lastRun.result = waiting ? "waiting-memory" : "running";
-              if (waiting) schedule.lastRun.resourceWait = { phase: "before-inference", reason };
+              if (waiting) schedule.lastRun.resourceWait = { phase: "before-inference", reason, ...queue };
               else delete schedule.lastRun.resourceWait;
             }
           });

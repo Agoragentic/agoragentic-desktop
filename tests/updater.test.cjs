@@ -37,6 +37,110 @@ function feed(files) {
   };
 }
 
+function throttledHarness({responses, changeSettings, abort} = {}) {
+  const m = manifest();
+  const normal = feed({ "https://feed.test/manifest.json":m, "https://feed.test/manifest.json.sig":sign(m), "https://feed.test/Setup.exe":installer });
+  let clock = Date.parse("2026-12-17T12:00:00Z");
+  let auto = true;
+  const requests = [], waits = [];
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), "desktop-backoff-"));
+  const u = createUpdater({
+    version: "0.18.1", platform:"win32", arch:"x64", installKind:"nsis",
+    getSettings: () => ({feedUrl:"https://feed.test", auto}), now: () => clock,
+    publicKeyPem:pub, downloadDirectory:dir,
+    waitForRetry: async (ms, signal) => {
+      signal.throwIfAborted();
+      waits.push(ms);
+      clock += ms;
+      if (changeSettings) auto = false;
+      if (abort) throw new DOMException("Cancelled", "AbortError");
+    },
+    fetchImpl: async (url, {signal}) => {
+      signal.throwIfAborted();
+      requests.push(url.split("/").pop());
+      return responses.shift() || normal(url);
+    },
+  });
+  return {u, dir, requests, waits, now:()=>clock, advance:ms=>clock+=ms};
+}
+test("website checks pace real button targets and only follow the published release contract", async () => {
+  const { checkLinks } = require("../scripts/check-site-downloads.cjs");
+  const links = {
+    windows:"https://agoragentic.com/desktop/downloads/1.0.0/Agoragentic-Desktop-1.0.0-Windows-Setup.exe",
+    macos:"https://agoragentic.com/desktop/downloads/1.0.0/Agoragentic-Desktop-1.0.0-macos-arm64.dmg",
+  };
+  const calls = [], delays = [];
+  const sleep = async ms => delays.push(ms);
+  const request = async (url, options) => {
+    assert.equal(options.method, "HEAD");
+    assert.equal(options.redirect, "manual");
+    calls.push(url);
+    if (calls.length === 1) return limited("120");
+    return Response.redirect("https://github.com/Agoragentic/agoragentic-desktop/releases/download/desktop-v1.0.0/" + url.split("/").pop());
+  };
+  assert.equal((await checkLinks("1.0.0", links, {sleep,request})).length, 2);
+  assert.deepEqual(calls, [links.windows, links.windows, links.macos]);
+  assert.deepEqual(delays, [20000,120000,20000]);
+  await assert.rejects(checkLinks("1.0.1", links, {sleep,request}), /Unexpected windows/);
+  await assert.rejects(checkLinks("1.0.0", links, {sleep,request:async()=>limited("900")}), /900 seconds/);
+  await assert.rejects(checkLinks("1.0.0", links, {sleep,request:async()=>Response.redirect("https://example.org/")}));
+});
+
+const limited = value => new Response("slow down", {status:429, headers:{"Retry-After":value}});
+
+test("updater honors HTTP dates and seconds on the feed, signature and installer without duplicating checks", async () => {
+  const h = throttledHarness({ responses:[limited("2"),null,limited("Thu, 17 Dec 2026 12:00:05 GMT"),null,limited("1")] });
+  const [first, second] = await Promise.all([h.u.check(),h.u.check({manual:true})]);
+  assert.equal(first.kind,"ready");
+  assert.equal(second.kind,"ready");
+  assert.deepEqual(h.waits,[2000,3000,1000]);
+  assert.deepEqual(h.requests,["manifest.json","manifest.json","manifest.json.sig","manifest.json.sig","Setup.exe","Setup.exe"]);
+  assert.deepEqual(fs.readFileSync(path.join(h.dir,"0.19.0","Setup.exe")),installer);
+});
+
+test("a long 429 blocks manual and automatic traffic until the deadline and then recovers", async () => {
+  const h = throttledHarness({responses:[null,null,limited("180")]});
+  const state = await h.u.check();
+  assert.equal(state.kind,"failed");
+  assert.match(state.error,/429/);
+  assert.equal(state.retryAt,h.now()+180000);
+  assert.deepEqual(h.waits,[]);
+  h.advance(179999);
+  await h.u.check({manual:true});
+  await h.u.check();
+  assert.equal(h.requests.length,3);
+  h.advance(1);
+  assert.equal((await h.u.check()).kind,"ready");
+});
+
+test("retry attempts are bounded and malformed retry intervals back off", async () => {
+  const h = throttledHarness({responses:[limited("0"),limited("0"),limited("0")]});
+  const failed = await h.u.check();
+  assert.equal(failed.retryAt,h.now()+300000);
+  assert.deepEqual(h.waits,[1000,2000]);
+  assert.equal(h.requests.length,3);
+  const bad = throttledHarness({responses:[limited("nonsense")]});
+  const result = await bad.u.check();
+  assert.ok(result.retryAt >= bad.now()+60000 && result.retryAt < bad.now()+90000);
+  assert.equal(bad.requests.length,1);
+});
+
+test("a stopped wait, disabled automatic checks or other errors do not reissue the request", async () => {
+  for (const options of [{abort:true},{changeSettings:true},{responses:[new Response("", {status:403})]}]) {
+    const h = throttledHarness({responses:[limited("1")],...options});
+    assert.equal((await h.u.check()).kind,"failed");
+    assert.equal(h.requests.length,1);
+  }
+});
+
+test("a retried signature and a retried download must still match", async () => {
+  for (const responses of [[null,limited("1"),new Response("wrong")],[null,null,limited("1"),new Response("wrong")]]) {
+    const h = throttledHarness({responses});
+    assert.equal((await h.u.check()).kind,"failed");
+    assert.equal(fs.existsSync(path.join(h.dir,"0.19.0","Setup.exe")),false);
+  }
+});
+
 test("versions compare numerically and releases outrank prereleases", () => {
   assert.ok(compareVersions("0.19.0", "0.18.1") > 0);
   assert.ok(compareVersions("0.10.0", "0.9.9") > 0);

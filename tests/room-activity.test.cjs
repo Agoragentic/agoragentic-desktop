@@ -32,4 +32,9 @@ test("room activity names a bounded resource wait",()=>{
     conversations:[{id:"c",roomId:"r",messages:[]}],roomGoals:[{id:"g",roomId:"r",conversationId:"c",status:"running",objective:"Render preview",resourceWait:{reason:"GPU telemetry is stale"}}],roomSkillRuns:[]};
   const view=roomActivity(state,"c");
   assert.equal(view.tasks[0].status,"Waiting for a fresh resource check");
+  state.roomGoals[0].resourceWait = {code:"foreground-priority",reason:"internal details"};
+  state.conversations[0].inFlight = {resourceWait:{code:"server-busy",reason:"internal details"}};
+  const active = roomActivity(state,"c",()=>[{kind:"chat",waitingMemory:true,task:"Other job"}]);
+  assert.deepEqual(active.tasks.map(row=>row.status).sort(),["Waiting for a local server slot","Waiting for foreground work to finish"]);
+  assert.ok(!JSON.stringify(active).includes("internal details"));
 });

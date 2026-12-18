@@ -1,4 +1,5 @@
 "use strict";
+const { queueFields } = require("./resource-wait-label.cjs");
 const {answerFormatGuidance,generateAnswerSurface}=require("./answer-format.cjs");
 const {buildWorkerBrief,attachWorkerBrief}=require("./worker-brief.cjs");
 
@@ -158,7 +159,7 @@ function createRoomTurns({getState,updateState,runner,resolveAttachments,resolve
       const goalKey="room-goal:"+goalId;
       const setResourceWait=(meta={})=>{
         const reason=String(meta.reason||"Waiting for local memory").slice(0,240), at=new Date().toISOString();
-        saveGoal(goalId,g=>{if(g.status==="running"){g.resourceWait={phase:"before-inference",reason,at};g.updatedAt=at;}});
+        saveGoal(goalId,g=>{if(g.status==="running"){g.resourceWait={phase:"before-inference",reason,...queueFields(meta),at};g.updatedAt=at;}});
         const active=working.get(goalKey);if(active?.stamp)active.stamp={...active.stamp,phase:"waiting-memory"};
         notify(view.chat.id);
       };
@@ -505,7 +506,7 @@ const goal=updateState(state=>{const goals=roomGoalState(state), row={id:"roomgo
     signal.throwIfAborted();
     const sendResourceWait=meta=>updateState(state=>{
       const chat=state.conversations.find(item=>item.id===id);if(!chat)return;
-      const at=new Date().toISOString();chat.inFlight={...(chat.inFlight||{}),text:String(message).slice(0,6000),at,resourceWait:{phase:"before-inference",reason:String(meta?.reason||"Waiting for local memory").slice(0,240),at:chat.inFlight?.resourceWait?.at||at}};
+      const at=new Date().toISOString();chat.inFlight={...(chat.inFlight||{}),text:String(message).slice(0,6000),at,resourceWait:{phase:"before-inference",...queueFields(meta),reason:String(meta?.reason||"Waiting for local memory").slice(0,240),at:chat.inFlight?.resourceWait?.at||at}};
       const active=working.get(id);if(active?.stamp)active.stamp={...active.stamp,phase:"waiting-memory"};
       notify(id);
     });

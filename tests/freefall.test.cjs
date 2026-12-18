@@ -7,6 +7,18 @@ const { format } = require("../src/freefall.cjs");
 
 const chat = { agentId: "prime", agentName: "Prime", conversationId: "chat" };
 const run = "freefall_run_task";
+
+test("native Freefall receipts must be one complete result for this runner", () => {
+  const { checkFreefallResult } = require("../scripts/check-freefall-result.cjs");
+  const data = { freefall:"0.3.0", os:process.platform, arch:process.arch, provider:"fake:fixture",
+    syntheticDisplay:true, approved:5, declined:1, task:"completed", removed:true };
+  const json = JSON.stringify(data);
+  checkFreefallResult(json + "\n");
+  assert.throws(() => checkFreefallResult("Downloading Electron binary...\n" + json));
+  for (const delta of [{approved:4}, {removed:false}, {provider:"unknown"}, {os:"other"}, {extra:true}]) {
+    assert.throws(() => checkFreefallResult(JSON.stringify({...data, ...delta})));
+  }
+});
 const status = "freefall_task_status";
 const task = { task_id: 2435556123456, state: "active", notes: [], title: "Find Print" };
 const catalog = { [run]: ["text", "mode", "provider", "decider"], [status]: ["id"], freefall_tasks: [], freefall_stop: [],

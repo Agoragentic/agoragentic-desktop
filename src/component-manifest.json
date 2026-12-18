@@ -11,7 +11,7 @@
     {
       "location": ".",
       "name": "agoragentic-desktop",
-      "version": "0.19.28",
+      "version": "0.19.29",
       "integrity": null,
       "license": "Apache-2.0",
       "optional": false,
@@ -1859,8 +1859,8 @@
     {
       "location": "node_modules/agoragentic",
       "name": "agoragentic",
-      "version": "1.7.1",
-      "integrity": "sha512-kOeUCmuI3jmsLes/+9Vl1ISCUq/Ib/DwNEb+rYWOC26KiVVchDOOy9s9KGzuvYi0G3X9JqUv2BQl7UHmkWw5ZQ==",
+      "version": "1.7.3",
+      "integrity": "sha512-SjXoYBStMQUEV1st9NZ2KCxW0fDfgPwOPdeIGBkbu9Tw39s0rTfg9nys5vOn+rTe2rEBSsVKtcw0nAiltYMG2g==",
       "license": "MIT",
       "optional": false,
       "bundled": false,
@@ -1871,8 +1871,8 @@
     {
       "location": "node_modules/agoragentic-ecf-core",
       "name": "agoragentic-ecf-core",
-      "version": "1.5.1",
-      "integrity": "sha512-fbTUYalKglqDP10FHiDAwZGDQMCpG5dVXmtdPOevJyDA+iPzCIYZFhKmW5ctN0uNx1PXF3MN0vwGVw1iCUboCw==",
+      "version": "1.5.2",
+      "integrity": "sha512-Ke7d09Bv24wphPmJpNYgYeTCWEvbSCvzVAgC2XOIxaI7rck6mKBedkD6i7g1cRlXdmMpXGk/KR3rtSg00cBV6Q==",
       "license": "Apache-2.0",
       "optional": false,
       "bundled": false,
@@ -1883,8 +1883,8 @@
     {
       "location": "node_modules/agoragentic-harness-core",
       "name": "agoragentic-harness-core",
-      "version": "0.4.2",
-      "integrity": "sha512-lrY8wUIzLev8lJzA7XKPBOAvT2tcs/G5dHkHCzFY8ummcpbi2MI+Fi9knqd+rXszSowWPn5HnRi0qNGcgtHHqg==",
+      "version": "0.4.3",
+      "integrity": "sha512-9AxaQsl6WLTD0J2ypT2NNi9giSufuE1F2NGXgsgWWtzI+fso7i4uRci+e/JRr+VARKk/AEQUFpcyx1VUCZqJzA==",
       "license": "Apache-2.0",
       "optional": false,
       "bundled": false,
@@ -1895,8 +1895,8 @@
     {
       "location": "node_modules/agoragentic-micro-ecf",
       "name": "agoragentic-micro-ecf",
-      "version": "0.1.5",
-      "integrity": "sha512-QUzN6lBkk7kGz8BHpoKPWwq7TVG/nWRGt+jse2vyQ0N0ZAUOTvxqLSXABaXOlppSgM7MzbNnmlWwDx9qFSTQZQ==",
+      "version": "0.1.6",
+      "integrity": "sha512-a2PKJiqBetnOkABNQA7GGWwX9bcxHFizj9OLcRyiiASfA3YV8VaYgellrVDh8pKSL4hqORpZfr7y7LzrKRsQyA==",
       "license": "Apache-2.0",
       "optional": false,
       "bundled": false,
@@ -1907,8 +1907,8 @@
     {
       "location": "node_modules/agoragentic-premortem-golden-loop",
       "name": "agoragentic-premortem-golden-loop",
-      "version": "0.1.9",
-      "integrity": "sha512-Hi++w7BAU3Kcn4R21wdrMEWUYOkcRN6lGvUVDIbisnyhp1+oN8hVCTRkrdL1oQkKu3iyw2IfpKnFbshLgN9Fag==",
+      "version": "0.1.10",
+      "integrity": "sha512-AJRc8YGdNE/B+Y2Ea3ekkHnq93QOJ+lbDBSIsq16GHMWRHX9AgmUAKsiW+48dYW2bwIInx9BPH6Qh5iL/Vo4xA==",
       "license": "MIT",
       "optional": false,
       "bundled": false,
@@ -4803,8 +4803,8 @@
     {
       "location": "node_modules/ws",
       "name": "ws",
-      "version": "8.21.3",
-      "integrity": "sha512-201TZ/kPWxoPr/OKWjquZR1SWKXcvxdH+e1xrx89b3YbmzLMFCLfnaG1HFIgWzJOEWZ7MvpK++odZufgYR50Rw==",
+      "version": "8.23.0",
+      "integrity": "sha512-wCkmX8QMOrKjgO8HW2WyDbTSGeqkocxgDzS9iR79rEAexty6/2qzilx3Ag8Tqf9ykop3irLKle0MtVn5qjVnoQ==",
       "license": "MIT",
       "optional": false,
       "bundled": false,
@@ -4920,37 +4920,37 @@
     },
     {
       "name": "agoragentic",
-      "requested": "^1.7.1",
-      "version": "1.7.1",
-      "integrity": "sha512-kOeUCmuI3jmsLes/+9Vl1ISCUq/Ib/DwNEb+rYWOC26KiVVchDOOy9s9KGzuvYi0G3X9JqUv2BQl7UHmkWw5ZQ==",
+      "requested": "1.7.3",
+      "version": "1.7.3",
+      "integrity": "sha512-SjXoYBStMQUEV1st9NZ2KCxW0fDfgPwOPdeIGBkbu9Tw39s0rTfg9nys5vOn+rTe2rEBSsVKtcw0nAiltYMG2g==",
       "license": "MIT"
     },
     {
       "name": "agoragentic-ecf-core",
-      "requested": "1.5.1",
-      "version": "1.5.1",
-      "integrity": "sha512-fbTUYalKglqDP10FHiDAwZGDQMCpG5dVXmtdPOevJyDA+iPzCIYZFhKmW5ctN0uNx1PXF3MN0vwGVw1iCUboCw==",
+      "requested": "1.5.2",
+      "version": "1.5.2",
+      "integrity": "sha512-Ke7d09Bv24wphPmJpNYgYeTCWEvbSCvzVAgC2XOIxaI7rck6mKBedkD6i7g1cRlXdmMpXGk/KR3rtSg00cBV6Q==",
       "license": "Apache-2.0"
     },
     {
       "name": "agoragentic-harness-core",
-      "requested": "0.4.2",
-      "version": "0.4.2",
-      "integrity": "sha512-lrY8wUIzLev8lJzA7XKPBOAvT2tcs/G5dHkHCzFY8ummcpbi2MI+Fi9knqd+rXszSowWPn5HnRi0qNGcgtHHqg==",
+      "requested": "0.4.3",
+      "version": "0.4.3",
+      "integrity": "sha512-9AxaQsl6WLTD0J2ypT2NNi9giSufuE1F2NGXgsgWWtzI+fso7i4uRci+e/JRr+VARKk/AEQUFpcyx1VUCZqJzA==",
       "license": "Apache-2.0"
     },
     {
       "name": "agoragentic-micro-ecf",
-      "requested": "0.1.5",
-      "version": "0.1.5",
-      "integrity": "sha512-QUzN6lBkk7kGz8BHpoKPWwq7TVG/nWRGt+jse2vyQ0N0ZAUOTvxqLSXABaXOlppSgM7MzbNnmlWwDx9qFSTQZQ==",
+      "requested": "0.1.6",
+      "version": "0.1.6",
+      "integrity": "sha512-a2PKJiqBetnOkABNQA7GGWwX9bcxHFizj9OLcRyiiASfA3YV8VaYgellrVDh8pKSL4hqORpZfr7y7LzrKRsQyA==",
       "license": "Apache-2.0"
     },
     {
       "name": "agoragentic-premortem-golden-loop",
-      "requested": "0.1.9",
-      "version": "0.1.9",
-      "integrity": "sha512-Hi++w7BAU3Kcn4R21wdrMEWUYOkcRN6lGvUVDIbisnyhp1+oN8hVCTRkrdL1oQkKu3iyw2IfpKnFbshLgN9Fag==",
+      "requested": "0.1.10",
+      "version": "0.1.10",
+      "integrity": "sha512-AJRc8YGdNE/B+Y2Ea3ekkHnq93QOJ+lbDBSIsq16GHMWRHX9AgmUAKsiW+48dYW2bwIInx9BPH6Qh5iL/Vo4xA==",
       "license": "MIT"
     },
     {

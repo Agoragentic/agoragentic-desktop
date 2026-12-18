@@ -31,6 +31,8 @@ jobs:
         run: node --test tests/mac-platform.test.cjs
       - name: Verify offline premortem and folder receipts
         run: node --test tests/local-proof.test.cjs tests/premortem.test.cjs tests/release-audit.test.cjs
+      - name: Check updater cooldowns, signed releases and room wait messages
+        run: node --test tests/updater.test.cjs tests/updates-from-releases.test.cjs tests/room-activity.test.cjs tests/ecosystem.test.cjs
       - name: Test Game Mode and local turn admission
         run: node --test tests/game-mode.test.cjs tests/local-execution.test.cjs tests/engine-idle.test.cjs
       - name: Test privacy, recovery and approval boundaries

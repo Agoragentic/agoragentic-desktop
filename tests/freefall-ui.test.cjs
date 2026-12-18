@@ -61,6 +61,7 @@ test("Freefall setup is opt-in and connects the local MCP server to Prime", asyn
     assert.doesNotMatch(text(root), /macOS/);
     assert.match(text(root), /Freefall/);
     assert.match(text(root), /opt-in/i);
+    for (const view of [mac, root]) assert.match(text(view), /Screen destination unverified.*model provider in Freefall.*cloud-based/);
     const consent = root.querySelectorAll("input").find(input => input.type === "checkbox");
     const executable = root.querySelectorAll("input").find(input => input.type === "text");
     assert.ok(consent, "Freefall requires an explicit consent checkbox");
@@ -99,6 +100,7 @@ test("Freefall approval warns about background screen work and cannot be always 
     const card = container.children[0];
     assert.match(text(card), /Background/i);
     assert.match(text(card), /Some text/);
+    assert.match(text(card), /Screen destination unverified.*model provider in Freefall.*cloud-based/);
     assert.match(text(card), /dry-run/i);
     assert.equal(findButton(card, "Always allow freefall_run_task"), undefined);
     const approve = findButton(card, "Approve once");

@@ -2395,10 +2395,16 @@ async function start() {
     // The window follows the update state (Linger's red dot and Restart to Update), and gets a moment to show
     // "Updating Agoragentic Desktop" before it closes for the installer.
     updater.onChange((st) => { tray?.refresh(); if (mainWindow && !mainWindow.isDestroyed()) mainWindow.webContents.send("desk:updates", st); });
-    // Like Linger: first check a minute after start, then hourly; a failed check is retried after five minutes.
+    // Retry ordinary failures in five minutes and honor rate limits across manual checks.
     const firstCheck = setTimeout(() => void updater.check(), 60000);
     let retryTimer = null;
-    updater.onChange((st) => { if (st.kind === "failed" && !retryTimer) retryTimer = setTimeout(() => { retryTimer = null; void updater.check(); }, 5 * 60 * 1000); });
+    updater.onChange((st) => {
+      if (st.kind === "checking") clearTimeout(retryTimer);
+      if (st.kind !== "failed") return;
+      clearTimeout(retryTimer);
+      const delay = st.retryAt ? Math.max(1000, st.retryAt - Date.now()) : 5 * 60 * 1000;
+      retryTimer = setTimeout(() => { retryTimer = null; void updater.check(); }, Math.min(delay, 2147483647));
+    });
     const updateTimer = setInterval(() => void updater.check(), 60 * 60 * 1000);
     app.once("will-quit", () => { clearTimeout(firstCheck); clearTimeout(retryTimer); clearInterval(updateTimer); });
     const presenceTimer = setInterval(() => { if (store.getState().setupComplete && !store.getState().profileSetup) void profileSetup?.ensure().catch(() => {}); presence?.tick(); void updater?.tick(); void approvalRules.tick().then((done) => { for (const item of done) if (mainWindow && !mainWindow.isDestroyed()) mainWindow.webContents.send("desk:brief-ready", item.conversationId); }).catch(() => {}); }, 5000);

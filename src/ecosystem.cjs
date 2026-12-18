@@ -5,6 +5,13 @@ const path = require("node:path");
 const crypto = require("node:crypto");
 const { structuralPacketValidation, validatePacketAuthoritative } = require("./ecosystem-validation.cjs");
 
+// Use the lock-derived inventory even for modules that hide package.json.
+function implementationId(name) {
+  const entry = require("./component-manifest.json").directDependencies.find(dep => dep.name === name);
+  if (!entry?.version) throw Error("Missing component version for " + name);
+  return name + "@" + entry.version;
+}
+
 const MAX_FILES = 80;
 const MAX_BYTES = 512 * 1024;
 const MAX_DEPTH = 3;
@@ -307,8 +314,8 @@ function createEcosystem({ getState, updateState, pickFolder, saveMarkdown, open
               ? "harness-core-official"
               : "micro-ecf-official",
         implementation: {
-          microEcf: "agoragentic-micro-ecf@0.1.5",
-          harnessCore: "agoragentic-harness-core@0.4.2",
+          microEcf: implementationId("agoragentic-micro-ecf"),
+          harnessCore: implementationId("agoragentic-harness-core"),
         },
         project: {
           root: project.root,

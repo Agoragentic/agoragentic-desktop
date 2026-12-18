@@ -76,10 +76,10 @@ function projectWorkOverview(state, { scanRuntime, now = Date.now() } = {}) {
 
   const sections = { attention: [], active: [], scheduled: [] };
   const totals = { attention: 0, active: 0, scheduled: 0 };
-  function add(type, id, stateKey, { title, owner, model, lastActivity, nextCheckAt, conversationId, goalId, waitReason }) {
+  function add(type, id, stateKey, { title, owner, model, lastActivity, nextCheckAt, conversationId, goalId, waitReason, waitCode }) {
     if (typeof id !== "string" || !id.trim() || id.length > 200 || !Object.hasOwn(STATUS, stateKey)) return;
     const [group, defaultStatus] = STATUS[stateKey];
-    const status = waitReason ? resourceWaitLabel(waitReason) : defaultStatus;
+    const status = waitReason || waitCode ? resourceWaitLabel(waitReason, waitCode) : defaultStatus;
     const chat = chats.get(conversationId);
     const row = {
       id: type + "/" + id,
@@ -135,7 +135,9 @@ function projectWorkOverview(state, { scanRuntime, now = Date.now() } = {}) {
     add("Chat schedule", schedule.id, status, {
       title: schedule.prompt, owner: reply?.agentName || chatOwner(schedule.conversationId),
       model: reply?.model, conversationId: schedule.conversationId,
-      lastActivity: activity("Run receipt recorded", reply?.created) || activity(resourceWaitLabel(latest?.resourceWait?.reason), latest?.resourceWait?.at || (status === "memory" && latest?.at)) ||
+      waitReason: status === "memory" ? latest.resourceWait?.reason : null,
+      waitCode: status === "memory" ? latest.resourceWait?.code : null,
+      lastActivity: activity("Run receipt recorded", reply?.created) || activity(resourceWaitLabel(latest?.resourceWait?.reason, latest?.resourceWait?.code), latest?.resourceWait?.at || (status === "memory" && latest?.at)) ||
         activity("Run attempt started", priorAttempt?.at),
       nextCheckAt: schedule.enabled && status !== "running" && status !== "memory" ? schedule.next : null,
     });
@@ -191,7 +193,8 @@ function projectWorkOverview(state, { scanRuntime, now = Date.now() } = {}) {
       title: run.skillName || skill?.name || run.objective,
       owner: chatOwner(run.conversationId, room?.ownerAgentId), model, conversationId: run.conversationId,
       waitReason: status === "memory" ? child?.resourceWait?.reason || run.resourceWait?.reason : null,
-      lastActivity: activity("Run ended", run.finishedAt) || activity(resourceWaitLabel(child?.resourceWait?.reason || run.resourceWait?.reason), child?.resourceWait?.at || run.resourceWait?.at) ||
+      waitCode: status === "memory" ? child?.resourceWait?.code : null,
+      lastActivity: activity("Run ended", run.finishedAt) || activity(resourceWaitLabel(child?.resourceWait?.reason || run.resourceWait?.reason, child?.resourceWait?.code), child?.resourceWait?.at || run.resourceWait?.at) ||
         activity("Contribution recorded", child?.contributions?.at(-1)?.created) ||
         activity("Run started", run.startedAt) || activity("Run queued", run.createdAt),
     });

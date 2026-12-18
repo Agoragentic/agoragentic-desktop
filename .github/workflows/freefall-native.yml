@@ -41,7 +41,8 @@ jobs:
             'freefall @ https://codeload.github.com/walidboulanouar/freefall/zip/8fc22dd0255aebf05d1aa777dd2920ebdcdd472a#sha256=f220c9666b80a1b72122e6518a3d40467832d58e5d87fe28ee729ba8b968b888'
           "$python" -m pip check
           "$cli" --version | tr -d '\r' | grep -F -x "freefall 0.3.0"
-          node scripts/smoke-freefall.cjs "$cli" | tee freefall-result.json
+          node scripts/smoke-freefall.cjs "$cli" freefall-result.json
+          node scripts/check-freefall-result.cjs freefall-result.json
       - uses: actions/upload-artifact@v4
         with:
           name: freefall-${{ matrix.os }}

@@ -60,7 +60,7 @@ test("Work joins saved job identities, receipt activity, and real destination li
     model: "Recorded Model", lastActivity: { at: at(-6), label: "Run receipt recorded" },
     nextCheckAt: at(1), conversationId: "chat", goalId: null,
   });
-  assert.equal(job(result, "Chat schedule/active").status, "Waiting for memory");
+  assert.equal(job(result, "Chat schedule/active").status, "Waiting for Game Mode headroom");
   assert.equal(job(result, "Chat schedule/active").lastActivity.label, "Waiting for Game Mode headroom");
   assert.ok(!JSON.stringify(result).includes("private details"));
   assert.equal(job(result, "Chat schedule/active").nextCheckAt, null);

@@ -11,6 +11,22 @@ const fsp = require("node:fs/promises");
 const path = require("node:path");
 
 const MAX_MANIFEST = 64 * 1024;
+const SHORT_RETRY_MS = 5000;
+
+// Retry-After may contain delta seconds or an HTTP date. Do not guess a
+// short delay when the server hasn't provided one.
+function retryDelay(header, now) {
+  const value = String(header || "").trim();
+  if (/^\d+$/.test(value)) {
+    const delay = Number(value) * 1000;
+    if (Number.isSafeInteger(delay) && delay < 8.64e15 - now) return Math.max(1000, delay);
+  }
+  if (/[a-z]/i.test(value)) {
+    const date = Date.parse(value);
+    if (Number.isFinite(date)) return Math.max(1000, date - now);
+  }
+  return 60000 + Math.floor(Math.random() * 30000);
+}
 // The bundled local model puts a normal installer over 600 MiB.
 const MAX_PACKAGE = 2 ** 31 - 1;
 // Package kinds Desktop can install itself. Anything else is offered as a download link.
@@ -93,6 +109,7 @@ function createUpdater({
   getSettings, publicKeyPem, downloadDirectory, fetchImpl = fetch,
   spawnSetup, quit, activeWork = () => 0, notify = () => {}, now = Date.now,
   verifyInstaller = null, // optional: checks the installer's Windows code signature (publisher) before it runs
+  waitForRetry = (ms, signal) => require("node:timers/promises").setTimeout(ms, undefined, { signal }),
   updatingCardMs = 1500, pause = (ms) => new Promise((r) => setTimeout(r, ms)), // time for the "Updating" card
   installPackage = null, // "app-bundle": unpacks and checks the downloaded .app.tar.gz and swaps the bundle (see mac-update.cjs)
 }) {
@@ -104,6 +121,33 @@ function createUpdater({
   const listeners = new Set();
   const set = (next) => { state = { ...next, at: new Date(now()).toISOString() }; for (const l of listeners) l(state); };
 
+  let cooldown = null;
+
+  function throttled(until) {
+    return Object.assign(Error("The update service is busy (HTTP 429). Try again after " +
+      new Date(until).toLocaleString() + "."), { retryAt: until });
+  }
+
+  async function fetchUpdate(url, signal, settings, manual) {
+    for (let attempt = 0; ; attempt++) {
+      signal.throwIfAborted();
+      const res = await fetchImpl(url, { redirect: "follow", signal });
+      if (res.status !== 429) return res;
+      const requested = retryDelay(res.headers?.get?.("retry-after"), now());
+      const delay = Math.max(requested, attempt >= 2 ? 300000 : 1000 * (2 ** attempt));
+      const until = now() + delay;
+      cooldown = { feed: settings.feedUrl, until };
+      try { await res.body?.cancel(); } catch { /* No error body is needed. */ }
+      // Don't hold the UI or the feed timeout open for a long server cooldown.
+      if (attempt >= 2 || delay > SHORT_RETRY_MS) throw throttled(until);
+      await waitForRetry(delay, signal);
+      const current = getSettings();
+      if (current.feedUrl !== settings.feedUrl || (!manual && !current.auto))
+        throw Error("Update settings changed. Check for updates again.");
+      cooldown = null;
+    }
+  }
+
   async function matchesPackage(file, pkg) {
     if ((await fsp.stat(file)).size !== pkg.size) return false;
     const hash = crypto.createHash("sha256");
@@ -111,9 +155,9 @@ function createUpdater({
     return hash.digest("hex") === pkg.sha256;
   }
 
-  async function getBytes(url, max, signal, { allowMissing = false } = {}) {
+  async function getBytes(url, max, signal, request, { allowMissing = false } = {}) {
     if (!/^https:\/\//.test(url)) throw Error("Update feeds must use https.");
-    const res = await fetchImpl(url, { redirect: "follow", signal });
+    const res = await request(url, signal);
     if (allowMissing && res.status === 404) return null;
     if (!res.ok) throw Error("The update feed returned HTTP " + res.status + ".");
     const chunks = [];
@@ -126,7 +170,7 @@ function createUpdater({
     return Buffer.concat(chunks, size);
   }
 
-  async function download(pkg, ver, signal) {
+  async function download(pkg, ver, signal, request) {
     const dir = path.join(downloadDirectory, ver);
     await fsp.mkdir(dir, { recursive: true });
     const name = path.basename(new URL(pkg.url).pathname).replace(/[^\w.-]/g, "_") || (pkg.kind === "app-bundle" ? "update.app.tar.gz" : "update.exe");
@@ -134,7 +178,7 @@ function createUpdater({
     if (fs.existsSync(target)) {
       if (await matchesPackage(target, pkg)) return target;
     }
-    const res = await fetchImpl(pkg.url, { redirect: "follow", signal });
+    const res = await request(pkg.url, signal);
     if (!res.ok || !res.body) throw Error("Downloading the update failed (HTTP " + res.status + ").");
     const hash = crypto.createHash("sha256");
     const part = target + ".part";
@@ -165,7 +209,7 @@ function createUpdater({
     if (installing || state.kind === "installing") return state;
     if (checking) return checking;
     checking = (async () => {
-      const s = getSettings();
+      const s = { ...getSettings() };
       if (!s.feedUrl) { set({ kind: "unconfigured" }); return state; }
       if (!manual && !s.auto) return state;
       // A downloaded update stays ready (the account menu keeps offering Restart to Update) until a newer one arrives.
@@ -174,13 +218,15 @@ function createUpdater({
       if (!keep) set({ kind: "checking" });
       const signal = AbortSignal.timeout(30000);
       try {
+        if (cooldown?.feed === s.feedUrl && now() < cooldown.until) throw throttled(cooldown.until);
+        const request = (url, signal) => fetchUpdate(url, signal, s, manual);
         const urls = feedUrls(s.feedUrl);
-        const bytes = await getBytes(urls.manifest, MAX_MANIFEST, signal, { allowMissing: true });
+        const bytes = await getBytes(urls.manifest, MAX_MANIFEST, signal, request, { allowMissing: true });
         if (bytes === null) {
           set(keep || { kind: "no-release" });
           return state;
         }
-        const sig = (await getBytes(urls.signature, 4096, signal)).toString("utf8");
+        const sig = (await getBytes(urls.signature, 4096, signal, request)).toString("utf8");
         const m = verifyManifest(bytes, sig, publicKeyPem);
         if (compareVersions(m.version, version) <= 0) { set({ kind: "current", version }); return state; }
         if (keep && compareVersions(m.version, pending.version) <= 0) { set(keep); return state; }
@@ -190,13 +236,13 @@ function createUpdater({
           return state;
         }
         set({ kind: "downloading", version: m.version });
-        const file = await download(pkg, m.version, AbortSignal.timeout(2 * 60 * 60 * 1000));
+        const file = await download(pkg, m.version, AbortSignal.timeout(2 * 60 * 60 * 1000), request);
         pending = { version: m.version, file, pkg };
         set({ kind: "ready", version: m.version, notes: String(m.notes || "").slice(0, 2000) });
         notify({ title: "Agoragentic Desktop " + m.version + " is ready", body: "Restart to update. Agents finish their current work first." });
         return state;
       } catch (e) {
-        if (keep) set(keep); else set({ kind: "failed", error: e.message });
+        if (keep) set(keep); else set({ kind: "failed", error: e.message, ...(e.retryAt && { retryAt: e.retryAt }) });
         return state;
       }
     })().finally(() => { checking = null; }); // also after the early returns above, or every later check would reuse this one
@@ -256,4 +302,4 @@ function createUpdater({
   return { check, restartToUpdate, cancelWaiting, tick, status: () => ({ ...state, current: version, ...getSettings(), canInstall, signed: !!publicKeyPem }), onChange: (l) => (listeners.add(l), () => listeners.delete(l)) };
 }
 
-module.exports = { createUpdater, verifyManifest, compareVersions, packageFor, feedUrls, feedFromConfig, packageUrl, releasePageUrl, SETUP_ARGS };
+module.exports = { createUpdater, retryDelay, verifyManifest, compareVersions, packageFor, feedUrls, feedFromConfig, packageUrl, releasePageUrl, SETUP_ARGS };

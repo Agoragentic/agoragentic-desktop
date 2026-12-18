@@ -262,9 +262,9 @@ function mountWorkingLine(article,id,taskId){
     if(!first&&(!line.isConnected||!sending.has(id))){clearInterval(timer);if(!sending.has(id))sendStartedAt.delete(id);return;}
     const secs=Math.floor((Date.now()-started)/1000);
     if (!reading) { reading = true; void api.chat("get", {id,tail:1}).then(c => { resourceWait = c?.inFlight?.resourceWait || null; }).catch(() => {}).finally(() => { reading = false; }); }
-    const text=resourceWait ? resourceWaitLabel(resourceWait.reason) + " · other apps have priority" : phase(secs);
+    const text=resourceWait ? resourceWaitLabel(resourceWait.reason, resourceWait.code) : phase(secs);
     line.dataset.waiting = String(!!resourceWait);
-    line.title = resourceWait?.reason || "";
+    line.title = resourceWait ? text : "";
     if(text!==shown){
       const prev=roll.firstElementChild;
       if(prev&&shown){prev.className="roll-out";setTimeout(()=>prev.remove(),280);}

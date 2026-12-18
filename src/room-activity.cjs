@@ -27,7 +27,8 @@ function roomActivity(state, conversationId, liveFor = () => []) {
   for (const conversation of conversations) {
     const live=liveFor(conversation.id);
     for (const turn of live.filter(x=>x.kind==="chat")) {
-      add("turn-"+conversation.id,turn.agentId,turn.agentName,turn.task || turn.title || "Replying to the conversation",turn.waitingMemory ? resourceWaitLabel(turn.resourceWait?.reason) : "running","Message");
+      const wait = turn.resourceWait || conversation.inFlight?.resourceWait;
+      add("turn-"+conversation.id,turn.agentId,turn.agentName,turn.task || turn.title || "Replying to the conversation",turn.waitingMemory ? resourceWaitLabel(wait?.reason, wait?.code) : "running","Message");
     }
     let lastRequest="";
     for (const m of conversation.messages) {
@@ -65,7 +66,7 @@ function roomActivity(state, conversationId, liveFor = () => []) {
       const current=live.find(x=>x.goalId===goal.id);
       const next=goal.memberAgentIds?.[goal.nextMemberIndex||0];
       const owner=current?.agentId || (!closed.has(goal.status) && next) || room.ownerAgentId;
-      add(goal.id,owner,current?.agentName,goal.objective,goal.resourceWait && !closed.has(goal.status) ? resourceWaitLabel(goal.resourceWait.reason) : goal.status,goal.skillId?"Skill":"Room goal",goal.updatedAt || goal.createdAt);
+      add(goal.id,owner,current?.agentName,goal.objective,goal.resourceWait && !closed.has(goal.status) ? resourceWaitLabel(goal.resourceWait.reason, goal.resourceWait.code) : goal.status,goal.skillId?"Skill":"Room goal",goal.updatedAt || goal.createdAt);
     }
   }
   const chatIds=new Set(conversations.map(c=>c.id));

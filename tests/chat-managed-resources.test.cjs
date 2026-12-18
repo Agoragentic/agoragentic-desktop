@@ -3,11 +3,49 @@ const test = require("node:test");
 const assert = require("node:assert/strict");
 const {createChat} = require("../src/chat.cjs");
 const {createChatSchedules} = require("../src/chat-schedules.cjs");
+const {createServerExecution} = require("../src/server-execution.cjs");
+const {projectWorkOverview} = require("../src/work-overview.cjs");
+const {ResourceWaitError} = require("../src/resource-plan.cjs");
+
 function fixture(extra={}) {
   const state={settings:{provider:"library",model:"large"},conversations:[{id:"c",title:"Test",messages:[]}],agentRuntime:"prime",chatSchedules:[{id:"s",lastRun:{result:"running",runId:"same-run"}}]};
   const store={getState:()=>state,updateState:f=>f(state)};
   return {state,chat:createChat({...store,...extra})};
 }
+test("a blocked server schedule shows the real queue in Work, chat and run details", async () => {
+  const { receiptLines, resourceWaitLabel } = await import("../ui/run-details.js");
+  for (const [kind, count, code, label] of [
+    ["foreground", 1, "foreground-priority", "Waiting for foreground work to finish"],
+    ["background", 2, "server-busy", "Waiting for a local server slot"],
+  ]) {
+    const execution = createServerExecution({
+      acquireResourceLease: async () => () => {}, normalizeEndpoint: url => url, gameMode: () => false,
+    });
+    const { chat, state } = fixture({ beginLocal: execution.begin });
+    state.settings = {provider:"server", endpoint:"http://127.0.0.1:1234/v1", model:"fixture"};
+    const schedule = state.chatSchedules[0];
+    Object.assign(schedule, { enabled:true, conversationId:"c", prompt:"Test" });
+    schedule.lastRun.at = new Date().toISOString();
+    const leases = [];
+    try {
+      for (let n = 0; n < count; n++) leases.push(await execution.begin(state.settings, {kind}));
+      await assert.rejects(chat("send", {id:"c", text:"Test", scheduled:"s", scheduleRunId:"same-run"}), ResourceWaitError);
+      const wait = schedule.lastRun.resourceWait;
+      assert.equal(wait.code, code);
+      const row = projectWorkOverview(state).groups.find(g => g.id === "active").rows[0];
+      assert.equal(row.status, label);
+      assert.equal(row.lastActivity.label, label);
+      assert.equal(resourceWaitLabel(wait.reason), label, "legacy reason-only receipt");
+      assert.equal(resourceWaitLabel("", wait.code), label);
+      assert.ok(receiptLines(schedule, false).some(s => s.startsWith(label)));
+      assert.equal((await chat("get", {id:"c"})).scheduledWait.code, code);
+    } finally { for (const lease of leases) lease.release(); }
+  }
+  assert.equal(resourceWaitLabel("fresh GPU evidence is unavailable"), "Waiting for a fresh resource check");
+  assert.equal(resourceWaitLabel("Game Mode reserves VRAM"), "Waiting for Game Mode headroom");
+  assert.equal(resourceWaitLabel("GPU memory is low"), "Waiting for graphics memory");
+});
+
 test("managed chat uses admitted config and records actual fallback, releasing once",async()=>{
   let released=0,seen;
   const f=fixture({beginLocal:async()=>({config:{endpoint:"http://127.0.0.1:1/v1",model:"agoragentic-starter"},resourceFallback:{modelLabel:"Qwen 2.5",reason:"GPU memory is in use"},release:()=>released++}),
