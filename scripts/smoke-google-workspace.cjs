@@ -94,6 +94,7 @@ function fixtureFiles() {
 async function clickButton(page, name) {
   const button = page.getByRole("button", { name, exact: true });
   await button.waitFor({ state: "visible" });
+  assert.ok(await button.isEnabled(), name + " must be enabled");
   await button.focus();
   await button.press("Enter");
 }
@@ -128,13 +129,18 @@ async function smokeSupport(page) {
   const runtime = await desktop.evaluate(({ app, shell }) => {
     globalThis.supportSmokeLinks = [];
     shell.openExternal = async url => { globalThis.supportSmokeLinks.push(url); };
-    return { version: app.getVersion(), packaged: app.isPackaged };
+    return { version: app.getVersion(), packaged: app.isPackaged, node: process.versions.node, electron: process.versions.electron };
   });
   receipt.version = runtime.version;
   receipt.packagedSupport = runtime.packaged;
   if (packaged) assert.equal(runtime.packaged, true);
   await clickButton(page, "Settings");
   await clickButton(page, "About");
+  const about = page.locator(".settings-about");
+  await about.getByText("Built-in Node.js", { exact: true }).waitFor();
+  assert.equal(await about.locator("dt").filter({ hasText: /^Built-in Node\.js$/ }).evaluate(dt => dt.nextElementSibling?.textContent), runtime.node);
+  receipt.runtime = { node: runtime.node, electron: runtime.electron };
+  receipt.checks.push("about-reports-the-running-embedded-node-version");
   await clickButton(page, "Email support");
   await page.getByText("Email support@agoragentic.com using your email app.", { exact: true }).waitFor();
   const links = await desktop.evaluate(() => globalThis.supportSmokeLinks);
@@ -232,6 +238,29 @@ async function smokeViewer(page) {
   page.on("pageerror", error => receipt.errors.push(error.message));
   // Test the real workspace protocol. Node file imports alone cannot catch a wrong module MIME type.
   await page.waitForURL("workspace://desktop/index.html", { timeout: startupLeft() });
+  // URL readiness can precede ready-to-show and initial chat navigation.
+  // Activate only this disposable workspace before checking real keyboard input.
+  const win = await desktop.browserWindow(page);
+  try {
+    receipt.initialWindow = await win.evaluate(w => {
+      const initial = { visible: w.isVisible(), minimized: w.isMinimized(), focused: w.isFocused() };
+      if (initial.minimized) w.restore();
+      w.show();
+      w.focus();
+      return initial;
+    });
+    // A minimized BrowserWindow can still expose visible DOM controls.
+    while (!(await win.evaluate(w => w.isVisible() && !w.isMinimized()))) {
+      if (Date.now() >= startBy) throw Error("Google smoke window stayed hidden or minimized");
+      await new Promise(resolve => setTimeout(resolve, 100));
+    }
+  } finally {
+    await win.dispose();
+  }
+  await page.bringToFront();
+  await page.waitForFunction(() => document.visibilityState === "visible" &&
+    document.readyState === "complete" && document.querySelector("#shell:not(.booting) #content .chat-page") !== null,
+    undefined, { timeout: startupLeft() });
   const waitText = await page.evaluate(async () => {
     const { resourceWaitLabel } = await import("workspace://desktop/resource-wait-label.mjs");
     return resourceWaitLabel("", "server-busy");

@@ -1962,7 +1962,7 @@
     "src/composio.cjs": "d9f2f1a619cdc769c55246bb4f3dc0f65d2648f2a325f5adeefe3cc2bef186af",
     "src/connections.cjs": "6e25116ca3ea0abeb485e6ef8b15e3a4f1d807cb5beb6aa036a0dedcb8d1e9ca",
     "src/desktop-inference.cjs": "6f8e9f34d8435d674563039bf8b516bc6d830b25eeb71490cbedad9630d7e3cc",
-    "src/desktop-runtimes.cjs": "66892ff4f3b39451819b28908ddf3fee547908a16c926f4d0bf09d7faafca6c3",
+    "src/desktop-runtimes.cjs": "a134c81acef4e187d64c6695ac332e96e2f692b17daa84bda77b757de18f61e3",
     "src/ecosystem-validation.cjs": "7748ddae4ba5ba5724028d223a289ab375035dae4c9414cf67a6c7b67734e5b3",
     "src/ecosystem.cjs": "377341177c39d88fd7af1a274bbae1ee6f159c89d2d6b306afa8acd536e102f4",
     "src/engine.cjs": "ea6f9234d185f61db82c8b46bffa1203818ea1d2a01a4c26503d9d06cde554ca",

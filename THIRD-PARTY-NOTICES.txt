@@ -12,8 +12,8 @@ The dependency packages retain their LICENSE.md files in the application archive
 The application license does not relicense these components. Review the complete
 dependency licenses for redistribution and signing-program eligibility.
 
-Electron 45.5.0 and Chromium
-https://github.com/electron/electron/releases/tag/v45.5.0
+Electron 45.8.2 and Chromium
+https://github.com/electron/electron/releases/tag/v45.8.2
 See LICENSE.electron.txt and LICENSES.chromium.html in the app folder.
 
 llama.cpp, build b12818 (Windows x64 CPU and Vulkan)

@@ -75,7 +75,7 @@ function createDesktopRuntimes({ beginServer, resources, nativeResources, appVer
     const engine = engineLayout(root, platform, arch);
     const files = [
       ["electron", "Electron", process.execPath, process.versions.electron],
-      ["node", "Node.js", process.execPath, process.versions.node],
+      ["node", "Node.js (bundled with Electron)", process.execPath, process.versions.node],
       ["sqlite", "SQLite", "node:sqlite", sqlite],
       ["prime-agent", "Prime Agent · upstream agent loop", path.join(nativeResources || path.dirname(root),"prime-agent",exe("agoragentic-pa-runner", platform)), "0.10.5"],
       ["pi", "Pi agent runtime", path.join(__dirname, "..", "node_modules", "@earendil-works", "pi-agent-core", "dist", "index.js"), "1.5.2"],
