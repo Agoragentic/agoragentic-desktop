@@ -3,12 +3,24 @@ const fs = require("node:fs");
 const os = require("node:os");
 const path = require("node:path");
 const { CATALOG } = require("./model-library.cjs");
-const { recommendationDetails } = require("./hardware.cjs");
+const { inspectHardware, recommendationDetails } = require("./hardware.cjs");
+
+// On macOS raw free pages omit reclaimable cache. Use the same bounded
+// vm_stat/Metal assessment as Model setup on the first launch only.
+async function initializeBundledStarter(store, resources, {
+  platform = process.platform, inspect = inspectHardware, ...options
+} = {}) {
+  if (store.freshWorkspace && platform === "darwin") {
+    try { options.hardware = await inspect(); }
+    catch { /* keep the conservative free-memory estimate */ }
+  }
+  return registerBundledStarter(store, resources, options);
+}
 
 // The package carries a read-only library entry. Recompute absolute paths
 // after a move or restore. The library verifies both digests before loading.
 function registerBundledStarter(store, resources, {
-  catalog = CATALOG, freeBytes = os.freemem(),
+  catalog = CATALOG, freeBytes = os.freemem(), hardware,
 } = {}) {
   const spec = catalog.find(item => item.preferredStarter && item.projector);
   if (!spec) return false;
@@ -28,10 +40,10 @@ function registerBundledStarter(store, resources, {
   if (samePair && prior.path === model && prior.projectorPath === projector &&
       prior.revision === spec.revision && prior.label === spec.label) return true;
 
-  // Fresh workspaces use the conservative CPU fit check without blocking
-  // startup on GPU discovery. Every turn still goes through live admission.
+  // Other platforms avoid GPU discovery on startup. Every turn still
+  // goes through live admission.
   const fits = recommendationDetails(
-    { backend: "cpu", availableRamMiB: freeBytes / 1048576 },
+    hardware ?? { backend: "cpu", availableRamMiB: freeBytes / 1048576 },
     [{ ...spec, installed: true }], 0, { preferStarter: true },
   ).model;
   store.updateState(s => {
@@ -51,4 +63,4 @@ function registerBundledStarter(store, resources, {
   return true;
 }
 
-module.exports = { registerBundledStarter };
+module.exports = { initializeBundledStarter, registerBundledStarter };
