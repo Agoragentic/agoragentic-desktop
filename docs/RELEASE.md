@@ -16,6 +16,10 @@ In **Assistant tools → External supply search**, you can now inspect a denied 
 
 The optional [local search pilot](https://github.com/Agoragentic/agoragentic-desktop/blob/desktop-v0.19.31/docs/PTC_V2.md) stays offline until you configure its companion. Receipt lookups are read-only. Payments stay disabled, custody stays frozen and execution permissions are unchanged.
 
+## Built-in Node.js
+
+Desktop now includes Electron 45.8.2 with Node.js 24.24.0. **Settings → About** identifies this as the built-in runtime. Updating Desktop leaves your system installation of Node.js unchanged.
+
 ## Updating
 
 Choose **Restart to Update** when Desktop offers the update. Your workspace and model choices stay in place. There’s no need to uninstall. For a fresh install, use [the Desktop downloads](https://agoragentic.com/desktop/).

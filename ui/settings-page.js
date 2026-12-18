@@ -613,13 +613,13 @@ export async function mountSettingsPage(root, settings, { app, navigate, notify,
       ["Build", a.installed ? "Installed" : "Development"],
       ["Electron", a.electron],
       ["Chromium", a.chrome],
-      ["Node.js", a.node],
+      ["Built-in Node.js", a.node],
       ["System", a.platform],
     ]) {
       if (!v) continue;
       grid.append(el("dt", "", k), el("dd", "", v));
     }
-    card.append(grid, el("p", "muted", "Agoragentic Desktop includes open-source components. Their licences are in the THIRD-PARTY-NOTICES file next to the app."));
+    card.append(grid, el("p", "muted", "The built-in Node.js runtime comes with Electron and updates with Desktop. See THIRD-PARTY-NOTICES next to the app for open-source licences."));
     const supportStatus = el("p", "status");
     supportStatus.setAttribute("role", "status");
     card.append(el("h3", "", "Need help?"),
