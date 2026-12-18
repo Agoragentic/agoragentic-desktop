@@ -378,7 +378,7 @@ export async function mountConnectedApps(root, app, { continueToLocal, picker = 
         scope.append(allow, document.createTextNode("Share this account’s reports with child agents"));
         pop.append(scope);
       }
-      if (current.direct === "google" && id === "gmail" && typeof app.googleWorkspace === "function") {
+      if (current.direct === "google" && (id === "gmail" || id === "googlecalendar") && typeof app.googleWorkspace === "function") {
         const workspace = make("button", "btn", "Open read-only Workspace");
         workspace.type = "button";
         workspace.title = "Temporary Gmail, Drive metadata and Calendar view; no agent imports or automations.";

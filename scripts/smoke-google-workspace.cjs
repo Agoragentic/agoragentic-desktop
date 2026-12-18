@@ -98,6 +98,32 @@ async function clickButton(page, name) {
   await button.press("Enter");
 }
 
+async function smokeDirectGoogleMenus(page) {
+  // Exercise the installed picker and keyboard controls without an account grant.
+  await page.evaluate(async () => {
+    const { openAppPicker } = await import("workspace://desktop/welcome.js");
+    openAppPicker({
+      accounts: async (action, { provider }) => {
+        if (action !== "status") throw Error("Unexpected account change");
+        return { configured: provider === "google", connected: provider === "google" };
+      },
+      managed: async () => ({ configured: false, providers: [] }),
+      googleWorkspace: async () => { throw Error("Opening a shortcut must not start a read"); },
+    });
+  });
+  const picker = page.getByRole("dialog", { name: "Connect an app", exact: true });
+  for (const name of ["Gmail", "Google Calendar"]) {
+    await clickButton(picker, "Manage " + name);
+    const menu = picker.getByRole("dialog", { name: "Manage " + name, exact: true });
+    await clickButton(menu, "Open read-only Workspace");
+    await picker.getByRole("button", { name: "Start read-only Workspace view", exact: true }).waitFor();
+    await clickButton(picker, "Close viewer");
+  }
+  await clickButton(picker, "Close");
+  await picker.waitFor({ state: "hidden" });
+  receipt.checks.push("direct-gmail-and-calendar-menus-open-read-only-viewer");
+}
+
 async function smokeSupport(page) {
   const runtime = await desktop.evaluate(({ app, shell }) => {
     globalThis.supportSmokeLinks = [];
@@ -237,6 +263,7 @@ async function smokeViewer(page) {
     await picker.waitFor({ state: "hidden" });
     receipt.checks.push("gmail-and-calendar-connect-buttons-enabled");
   }
+  await smokeDirectGoogleMenus(page);
   await smokeSupport(page);
 
   const viewerWindow = desktop.waitForEvent("window");
