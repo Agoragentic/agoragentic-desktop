@@ -14,3 +14,17 @@ The renderer can request only a local configuration check and the fixed `tools`,
 An empty query uses the read-only `list_external_supply_sources` preview. Requests use the fixed URL, `redirect: "error"`, and a dedicated bearer token. The integration does not approve, purchase, settle, or invoke paid tools. It is not a production deployment control.
 
 Open Result and audit details to inspect the projected result, hashes, tool decisions and spending status. Refresh receipt retrieves the last run by ID. The owner ID stays in the companion. A `422 missing_reference` is presented as a friendly “No matching candidate was available” result while preserving the returned receipt.
+
+If a request is denied, expand **Result and audit details** for the filtered receipt when the companion returned one. A duplicate shows the original run ID. **Refresh receipt** reads that run without resubmitting the search. A new search clears the previous link, including when the companion is offline or returns no evidence.
+
+To recover a receipt after restarting Desktop or the companion, copy the `ptc2_…` run ID from the details before closing. Open **Find a receipt by run ID** and paste it into **Previous run ID**. The same authorized principal and companion journal are required. Desktop does not save a receipt history or retry the program.
+
+### Packaged acceptance
+
+Run the following with Node 24 or later, Desktop development dependencies and a trusted Marketplace checkout with its PTC dependencies installed. Use a disposable packaged Windows executable or the binary inside a macOS app bundle. Leave loopback port 43127 free.
+
+```sh
+node scripts/smoke-ptc-v2-packaged.cjs "<absolute Desktop executable>" "<absolute Marketplace checkout>" "<existing evidence directory>"
+```
+
+The check uses a fresh profile, a temporary read-only grant and a real local SQLite journal. It tests successful search, source preview, no match, denied inspection, duplicate delivery, restart, revocation and an unavailable companion. It delivers one search twice to the service to exercise replay rejection. Receipt lookups must issue a single GET. The evidence directory receives screenshots and a request log without the grant or token.

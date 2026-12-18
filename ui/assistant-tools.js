@@ -35,7 +35,16 @@ export async function mountAssistantTools(root, app) {
   const data = el("pre", "assistant-tools-output");
   details.append(el("summary", "", "Result and audit details"), data);
   controls.append(query, run, tools, refresh);
-  pilot.append(controls, summary, details);
+  const lookup = el("details", "");
+  const previous = el("input", "field");
+  previous.placeholder = "ptc2_…";
+  previous.setAttribute("aria-label", "Previous run ID");
+  previous.autocomplete = "off";
+  const load = el("button", "btn ghost", "Look up receipt");
+  const lookupControls = el("div", "assistant-tool-run");
+  lookupControls.append(previous, load);
+  lookup.append(el("summary", "", "Find a receipt by run ID"), lookupControls);
+  pilot.append(controls, summary, details, lookup);
   root.append(pilot);
 
   let enabled = false;
@@ -43,7 +52,7 @@ export async function mountAssistantTools(root, app) {
   let runId;
   function setBusy(value) {
     busy = value;
-    for (const control of [query, run, tools, refresh]) control.disabled = busy || !enabled;
+    for (const control of [query, run, tools, refresh, previous, load]) control.disabled = busy || !enabled;
   }
   setBusy(true);
   try {
@@ -52,6 +61,7 @@ export async function mountAssistantTools(root, app) {
   } catch {
     summary.textContent = "The local companion is unavailable.";
   }
+  lookup.hidden = !enabled;
   setBusy(false);
 
   async function request(action, payload) {
@@ -60,14 +70,15 @@ export async function mountAssistantTools(root, app) {
     details.hidden = true;
     data.textContent = "";
     summary.textContent = "Reading local data…";
-    if (action === "search") {
+    if (action === "search" || (action === "statusRun" && payload.run_id !== runId)) {
       refresh.hidden = true;
       runId = undefined;
     }
     try {
       const reply = await app.ptcV2(action, payload);
-      if (reply.receipt?.run_id) {
-        runId = reply.receipt.run_id;
+      const id = reply.receipt?.run_id || reply.run_id;
+      if (id) {
+        runId = id;
         refresh.hidden = false;
       }
       const sources = reply.result?.sources;
@@ -89,6 +100,9 @@ export async function mountAssistantTools(root, app) {
   run.addEventListener("click", search);
   tools.addEventListener("click", () => request("tools", {}));
   refresh.addEventListener("click", () => request("statusRun", { run_id: runId }));
+  const findReceipt = () => request("statusRun", { run_id: previous.value.trim() });
+  previous.addEventListener("keydown", event => { if (event.key === "Enter") void findReceipt(); });
+  load.addEventListener("click", findReceipt);
 
   const list = el("div", "assistant-tools-list");
   const output = el("pre", "assistant-tools-output");

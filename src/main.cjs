@@ -2159,7 +2159,7 @@ async function start() {
       return delegationPolicy.setConnectionSharing(account.id,p.enabled);
     }throw Error("Unknown delegation policy action.");},
     assistantTools:(a,p)=>{if(a==="catalog")return assistantTools.catalog();if(a==="execute")return assistantTools.execute(p.name,p.input||p,{conversationId:p.conversationId||"desktop-owner",runId:p.runId});throw Error("Unknown assistant tools action.");},
-    ptcV2:(a,p)=>{if(a==="status")return ptcV2.configuration();if(a==="tools")return ptcV2.tools(p);if(a==="search")return ptcV2.search(p);if(a==="statusRun")return ptcV2.runStatus(p);throw Error("Unknown PTC v2 action.");},
+    ptcV2:(a,p)=>{if(a==="status")return ptcV2.configuration();if(a==="tools")return ptcV2.tools(p);if(a==="search")return ptcV2.searchForPanel(p);if(a==="statusRun")return ptcV2.runStatus(p);throw Error("Unknown PTC v2 action.");},
     riskFork:(a,p)=>{if(a==="status")return riskFork.status();if(a==="setPolicy")return riskFork.setPolicy(p||{});throw Error("Unknown Risk Fork action.");},
     autopilot: agentControl,
     accounts: accounts.rpc,

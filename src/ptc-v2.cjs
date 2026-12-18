@@ -5,7 +5,11 @@ const TOKEN_ENV = "AGORAGENTIC_PTC_V2_TOKEN";
 const MAX_QUERY = 160;
 const MAX_LIMIT = 10;
 const REQUEST_ID = /^[A-Za-z0-9_-]{12,96}$/;
-const RUN_ID = /^ptc2_[a-f0-9-]{36}$/;
+const RUN_ID = /^ptc2_[a-f0-9]{8}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{12}$/;
+
+function validRunId(value) {
+  return typeof value === "string" && RUN_ID.test(value);
+}
 
 function tokenFrom(env = process.env) {
   const token = typeof env[TOKEN_ENV] === "string" ? env[TOKEN_ENV].trim() : "";
@@ -35,7 +39,8 @@ function boundedLimit(value) {
 function safeReceipt(value) {
   if (!value || typeof value !== "object") return null;
   const out = {};
-  for (const key of ["run_id", "status", "code_hash", "output_hash", "started_at", "finished_at",
+  if (validRunId(value.run_id)) out.run_id = value.run_id;
+  for (const key of ["status", "code_hash", "output_hash", "started_at", "finished_at",
     "executor", "custody", "reason", "policy_hash"]) {
     if (typeof value[key] === "string") out[key] = value[key].slice(0, 512);
   }
@@ -128,6 +133,9 @@ function createPtcV2({ env, fetchImpl = globalThis.fetch, baseUrl = BASE_URL } =
       const error = Error("The local PTC companion rejected this read-only request (HTTP " + response.status + ").");
       error.status = response.status;
       error.code = typeof body?.error === "string" ? body.error : body?.code || body?.error?.code;
+      if (response.status === 409 && error.code === "replay_rejected" && validRunId(body?.run_id)) {
+        error.run_id = body.run_id;
+      }
       error.receipt = safeReceipt(body?.receipt);
       throw error;
     }
@@ -160,11 +168,30 @@ function createPtcV2({ env, fetchImpl = globalThis.fetch, baseUrl = BASE_URL } =
       }
       return { enabled: true, result: body?.result ?? null, receipt: safeReceipt(body?.receipt) };
     },
+    // Direct callers still get a rejection. Electron's generic error channel
+    // carries only a message, so return just the recorded evidence to the panel.
+    async searchForPanel(input) {
+      try {
+        return await this.search(input);
+      } catch (error) {
+        if (error.status === 409 && error.run_id) {
+          return { enabled: true, result: null, receipt: null, run_id: error.run_id,
+            message: "Duplicate request. Refresh the original receipt to see its outcome." };
+        }
+        if ((error.status === 403 || error.status === 422) && error.receipt) {
+          return { enabled: true, result: null, receipt: error.receipt,
+            message: error.receipt.status === "denied" ? "Request denied. See the receipt for details." : error.message };
+        }
+        throw error;
+      }
+    },
     async runStatus({ run_id } = {}) {
       if (!configured()) return { ...disabled(), receipt: null };
-      const id = String(run_id || "");
-      if (!RUN_ID.test(id)) throw Error("A valid run_id is required.");
-      const body = await call("/runs/" + encodeURIComponent(id));
+      if (!validRunId(run_id)) throw Error("A valid run_id is required.");
+      const body = await call("/runs/" + encodeURIComponent(run_id));
+      if (body?.receipt?.run_id !== undefined && body.receipt.run_id !== run_id) {
+        throw Error("The local PTC companion returned an invalid response.");
+      }
       return { enabled: true, receipt: safeReceipt(body?.receipt) };
     },
   };
