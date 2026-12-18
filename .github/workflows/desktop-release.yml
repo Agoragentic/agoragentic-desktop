@@ -26,6 +26,8 @@ jobs:
     steps:
       - uses: actions/checkout@v4
         with: {fetch-depth: 0, persist-credentials: false}
+      - uses: actions/setup-node@v4
+        with: {node-version-file: .nvmrc}
       - name: Install ffprobe for bundled media validation
         shell: bash
         run: |
@@ -83,7 +85,7 @@ jobs:
       - uses: actions/checkout@v4
         with: {persist-credentials: false}
       - uses: actions/setup-node@v4
-        with: {node-version: 24}
+        with: {node-version-file: .nvmrc}
       - run: npm ci
       - name: Prepare native Prime binaries used by the Windows integration tests
         shell: pwsh
@@ -251,7 +253,7 @@ jobs:
       - uses: actions/checkout@v4
         with: {persist-credentials: false}
       - uses: actions/setup-node@v4
-        with: {node-version: 24}
+        with: {node-version-file: .nvmrc}
       - run: npm ci
       - name: Preflight Electron Mach-O minimum OS
         run: |
@@ -420,7 +422,7 @@ jobs:
       - uses: actions/checkout@v4
         with: {persist-credentials: false}
       - uses: actions/setup-node@v4
-        with: {node-version: 24}
+        with: {node-version-file: .nvmrc}
       - uses: actions/download-artifact@v4
         with:
           pattern: desktop-*
@@ -475,7 +477,7 @@ jobs:
       - uses: actions/checkout@v4
         with: {fetch-depth: 0, persist-credentials: false}
       - uses: actions/setup-node@v4
-        with: {node-version: 24}
+        with: {node-version-file: .nvmrc}
       - uses: actions/download-artifact@v4
         with:
           pattern: "*-upgrade-*"

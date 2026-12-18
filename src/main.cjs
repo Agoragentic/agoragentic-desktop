@@ -267,11 +267,14 @@ async function start() {
     });
     return selected.canceled ? null : selected.filePaths[0];
   }
+  require("./bundled-starter.cjs").registerBundledStarter(store, modelDirectory);
   const library = createModelLibrary({
     ...store,
     engine,
     resources: modelDirectory,
-    defaultDirectory: installed
+    // On macOS the executable's parent is inside the signed .app bundle.
+    // Store optional downloads in the profile, never in Contents/Models.
+    defaultDirectory: installed && !platform.isMac()
       ? path.join(path.dirname(appDir), "Models")
       : path.join(directory, "Models"),
     pickFolder: () =>

@@ -40,4 +40,4 @@ Windows packaged tests cover startup, streaming, cancellation, preference preser
 
 The package verifier checks integrity, source parity, direct versions, unchanged dependency declarations and required transitive/peer package manifests resolved within the archive. Actual startup remains required: manifest closure cannot prove every dynamic entry point or optional native capability. Dictation is not qualified by this check.
 
-Before release, complete native Mac and Unix permission checks, exact-candidate review, installed-version upgrade/recovery and required CI. Prepared PR checks use Node 24 on Windows, macOS and Linux. Local passes are not CI, signing, publication or installed-user results.
+Before release, complete native Mac and Unix permission checks, exact-candidate review, installed-version upgrade/recovery and required CI. Prepared PR checks use the Node.js version in `.nvmrc` on Windows, macOS and Linux. Local passes are not CI, signing, publication or installed-user results.

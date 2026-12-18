@@ -4,11 +4,13 @@ Agoragentic Desktop is built from [the public Desktop repository](https://github
 
 ## Build and test
 
-Use Node.js 24 or later, npm and Rust. Run `npm ci` and `node --test tests/*.test.cjs`. On Windows run `npm run package:win`. On an Apple Silicon Mac run `bash scripts/package-mac.sh arm64`. Each packaging command verifies the archive against the source and launches the app with disposable profiles for chat, cancellation, storage, backup and isolated recovery checks. The Mac build also mounts the DMG and launches its app. Detailed Mac requirements are in [MAC.md](MAC.md).
+Use the Node.js version in `.nvmrc` to match the release workflows, along with npm and Rust. Run `npm ci` and `node --test tests/*.test.cjs`. On Windows run `npm run package:win`. On an Apple Silicon Mac run `bash scripts/package-mac.sh arm64`. Each packaging command verifies the archive against the source and launches the app with disposable profiles for chat, cancellation, storage, backup and isolated recovery checks. The Mac build also mounts the DMG and launches its app. Detailed Mac requirements are in [MAC.md](MAC.md).
 
 Push a feature branch matching `codex/desktop-distribution-*`, push to `main`, or dispatch **Desktop release** to run both native builds. A branch build saves the verified files as workflow artifacts. It does not publish them to the update feed.
 
 ## Local evidence before a release
+
+The Windows and Mac builds include Liquid Fusion VL 2B, its paired F16 projector and license, plus the smaller Qwen fallback. Reuse the pinned Liquid cache by setting `AG_LIQUID_MODEL_DIR` to the absolute directory containing the two files. Verify each packaged model through the native setup checks. Check all final assets against the existing updater limit of 2,147,483,647 bytes before promotion.
 
 1. Run the [synthetic proof and checkout audit](AGORAGENTIC_WORKFLOWS.md) on the release revision. Record tool version, source revision, test counts, skipped stages and one reviewed change. Resolve blockers before promotion.
 2. The prepare job retains the synthetic proof as a workflow artifact. Confirm the version matches the tag. Only the fixture summary belongs there. Keep raw reports, user transcripts and absolute paths private.

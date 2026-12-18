@@ -862,7 +862,6 @@ input[type="radio"] {
 .github-watch { margin-bottom: 8px; align-self: flex-start; }
 .welcome-card .muted { margin:2px 0 10px; }
 .welcome-dialog { width:min(780px,92vw); }
-.welcome-dialog .managed-provider-grid { grid-template-columns:repeat(auto-fit,minmax(160px,1fr)); }
 .welcome-dialog > .row:last-child { position:sticky; bottom:-24px; background:#111c2e;padding:12px 0; }
 #workspace-tools[open] {max-height:min(34vh,360px);overflow:auto;}
 .work-source-panel { display: grid; gap: 12px; }

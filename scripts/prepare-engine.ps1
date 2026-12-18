@@ -78,4 +78,8 @@ foreach ($doc in @(@("https://raw.githubusercontent.com/ggml-org/llama.cpp/$tag/
     if ($LASTEXITCODE -ne 0 -or (Get-Item -LiteralPath $out).Length -lt 500) {throw "License download failed for $out"}
 }
 Get-VerifiedFile "$qwen/qwen2.5-0.5b-instruct-q4_k_m.gguf" (Join-Path $dest 'starter.gguf') '74a4da8c9fdbcd15bd1f6d01d621410d31c6fc00986f5eb687824e7b93d7a9db'
+$liquidDest = Join-Path $dest 'liquid'
+& node (Join-Path $PSScriptRoot 'bundle-liquid.cjs') --destination $liquidDest
+if ($LASTEXITCODE -ne 0) { throw 'The prepared Liquid Fusion model pair could not be verified for packaging.' }
+Write-Output 'Verified Liquid Fusion model and projector from the prepared local cache.'
 Write-Output 'Verified Windows CPU and Vulkan engines and Qwen starter model.'

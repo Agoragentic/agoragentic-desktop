@@ -33,9 +33,9 @@ export function mountSetup(container, app) {
     <header class="setup-welcome"><img src="brand.png" alt="Agoragentic" width="50" height="50"><h1>Set up Agoragentic</h1><p class="setup-lede">Start a private conversation with a model that runs on this computer.</p></header>
     <section class="panel setup-quick" aria-label="Recommended setup">
       <h2 class="setup-model">Finding a model for this computer…</h2><p class="setup-hardware muted"></p><p class="setup-location muted"></p>
-      <p class="setup-license muted" hidden>Optional download under the LFM Open License, which has commercial-use conditions. <button class="btn ghost small" data-action="license">Review Liquid Fusion license</button></p>
+      <p class="setup-license muted" hidden>Liquid Fusion uses the LFM Open License with a $10M annual revenue threshold for commercial use. <button class="btn ghost small" data-action="license">Review Liquid Fusion license</button></p>
       <button class="btn primary setup-primary" data-action="quick" disabled>Quick setup</button>
-      <p class="muted">Liquid Fusion VL 2B is the preferred local starter when memory permits. After the reply test, it becomes your default. Qwen 0.5B stays available for low-memory use. You can choose other models in Settings → Models.</p>
+      <p class="muted">Liquid Fusion VL 2B reads text and images offline. Test it to enable automatic routing for harder work. Qwen 0.5B stays available for low-memory text replies. You can choose other models in Settings → Models.</p>
       <progress hidden aria-label="Model transfer"></progress><p class="setup-progress" role="status" aria-live="polite"></p><button class="btn" data-action="cancel" hidden>Cancel transfer</button>
       <section class="setup-recovery" hidden aria-label="Model setup recovery">
         <h3></h3><p class="setup-recovery-help"></p><p class="setup-recovery-saved muted"></p>
@@ -80,7 +80,7 @@ export function mountSetup(container, app) {
       one(".setup-model").textContent=spec ? spec.label : "Included offline starter";
       one(".setup-hardware").textContent=[gpuOf(hw)?.name || "CPU inference",(hw.ramMiB/1024).toFixed(1)+" GiB RAM",gpuOf(hw) && (gpuOf(hw).freeMiB/1024).toFixed(1)+" GiB GPU memory free"].filter(Boolean).join(" · ");
       one(".setup-location").textContent=spec
-        ? [spec.recommendation?.reason, gib(spec.totalBytes || spec.bytes)+ (spec.projector ? " model and vision files" : " model"), spec.installed ? "Already on "+(spec.path || library.directory) : "Will save to "+library.directory].filter(Boolean).join(" · ")
+        ? [spec.recommendation?.reason, gib(spec.totalBytes || spec.bytes)+ (spec.projector ? " model and vision files" : " model"), spec.bundled ? "Included with Desktop · No download needed" : spec.installed ? "Already on "+(spec.path || library.directory) : "Will save to "+library.directory].filter(Boolean).join(" · ")
         : "Liquid Fusion does not fit the current memory or storage estimate. The included Qwen 2.5 0.5B is the low-memory fallback. Check again when more memory is free.";
       primary.textContent=spec ? (spec.installed ? "Test & use "+spec.label : "Download, test & use "+spec.label) : "Use included offline starter";
     } catch(error) {
@@ -96,7 +96,7 @@ export function mountSetup(container, app) {
   async function transfer(id){
     operation=crypto.randomUUID();
     const current=operation;
-    cancel.hidden=false;progress.textContent="Checking the model on your selected drive…";
+    cancel.hidden=false;progress.textContent=recommendation?.bundled ? "Verifying the included model and vision files…" : "Checking the model on your selected drive…";
     poll=setInterval(async()=>{try{const status=await app.library("status",{operationId:current});if(operation===current)report(status);}catch{}},600);
     try {await app.library("download",{id,operationId:current});}
     finally {clearInterval(poll);operation="";cancel.hidden=true;meter.hidden=true;}

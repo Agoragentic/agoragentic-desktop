@@ -91,8 +91,9 @@ export async function mountConnectedApps(root, app, { continueToLocal, picker = 
   dashboard.type = "button";
   dashboard.onclick = () => call("openProjectSettings").catch((e) => app.notify(e.message));
   keyForm.append(key, save, dashboard);
+  keyStatus.setAttribute("role", "status");
   keyDetails.append(keySummary, keyForm);
-  heading.append(keyDetails);
+  heading.append(keyDetails, keyStatus);
   panel.append(heading);
 
   // Toolbar: category chips, search and a Connected-only switch.
@@ -109,12 +110,18 @@ export async function mountConnectedApps(root, app, { continueToLocal, picker = 
   onlyConnected.type = "checkbox";
   onlyConnected.setAttribute("role", "switch");
   onlyLabel.append(onlyConnected, make("span", "", "Connected only"));
-  toolbar.append(chips, catalogSearch, onlyLabel);
+  const categorySelect = make("select", "app-category-select");
+  categorySelect.setAttribute("aria-label", "App categories");
+  categorySelect.addEventListener("change", () => {
+    category = categorySelect.value;
+    render();
+  });
+  toolbar.append(chips, categorySelect, catalogSearch, onlyLabel);
   const hint = make("div", "connected-apps-empty");
   const cards = make("div", "app-catalog");
   const workspaceHost = make("div", "connected-google-workspace");
   workspaceHost.hidden = true;
-  panel.append(toolbar, hint, cards, workspaceHost, keyStatus);
+  panel.append(toolbar, hint, cards, workspaceHost);
 
   const footer = make("div", "row connected-apps-footer");
   const refresh = make("button", "btn", "Refresh connections");
@@ -185,6 +192,12 @@ export async function mountConnectedApps(root, app, { continueToLocal, picker = 
     const present = new Set(entries.map(([id]) => categoryOf(id)));
     const list = [["all", "All"], ...CATEGORIES.filter(([k]) => present.has(k)).map(([k, label]) => [k, label])];
     if (present.has("other")) list.push(["other", "Other"]);
+    categorySelect.replaceChildren(...list.map(([id, label]) => {
+      const option = make("option", "", id === "all" ? "All categories" : label);
+      option.value = id;
+      option.selected = category === id;
+      return option;
+    }));
     chips.replaceChildren(
       ...list.map(([k, label]) => {
         const chip = make("button", "app-chip", label);
@@ -197,6 +210,12 @@ export async function mountConnectedApps(root, app, { continueToLocal, picker = 
         return chip;
       }),
     );
+  }
+
+  function closeMenus() {
+    openMenuId = null;
+    for (const pop of cards.querySelectorAll(".app-menu-pop")) pop.hidden = true;
+    for (const t of cards.querySelectorAll(".app-menu-toggle")) t.setAttribute("aria-expanded", "false");
   }
 
   function providerCard(id, label, description) {
@@ -236,12 +255,28 @@ export async function mountConnectedApps(root, app, { continueToLocal, picker = 
     card.append(brandTile(id, label), info);
 
     const actions = make("div", "app-actions");
+    actions.setAttribute("role", "group");
+    actions.setAttribute("aria-label", label);
+    async function changeConnection(action, button) {
+      button.disabled = true;
+      try {
+        if (current.direct) await app.accounts(action, { provider: current.direct });
+        else await call(action, { provider: id });
+        closeMenus();
+        await refreshState();
+      } catch (error) {
+        app.notify?.(error.message);
+      } finally {
+        button.disabled = false;
+      }
+    }
     if (!connected) {
       const connect = make("button", "btn app-connect", pending ? "Waiting…" : "Connect");
       connect.type = "button";
       connect.disabled = pending || missingGoogle;
       if (missingGoogle) connect.textContent = "Publisher setup needed";
       connect.addEventListener("click", async () => {
+        connect.disabled = true;
         try {
           if (current.direct) {
             await app.accounts("connect", { provider: current.direct });
@@ -260,6 +295,8 @@ export async function mountConnectedApps(root, app, { continueToLocal, picker = 
           await refreshState();
         } catch (error) {
           app.notify?.(error.message);
+        } finally {
+          connect.disabled = pending || missingGoogle;
         }
       });
       actions.append(connect);
@@ -267,11 +304,7 @@ export async function mountConnectedApps(root, app, { continueToLocal, picker = 
     if (pending) {
       const cancel = make("button", "btn", "Cancel");
       cancel.type = "button";
-      cancel.addEventListener("click", async () => {
-        if (current.direct) await app.accounts("cancel", { provider: current.direct });
-        else await call("cancel", { provider: id });
-        await refreshState();
-      });
+      cancel.addEventListener("click", () => changeConnection("cancel", cancel));
       actions.append(cancel);
     }
     if (connected) {
@@ -280,9 +313,12 @@ export async function mountConnectedApps(root, app, { continueToLocal, picker = 
       const toggle = make("button", "app-menu-toggle", "⋯");
       toggle.type = "button";
       toggle.setAttribute("aria-label", "Manage " + label);
-      toggle.setAttribute("aria-haspopup", "true");
+      // A disclosure with both actions and a sharing checkbox, not a list of menu items.
+      toggle.setAttribute("aria-haspopup", "dialog");
       toggle.title = "Manage " + label;
       const pop = make("div", "app-menu-pop");
+      pop.setAttribute("role", "dialog");
+      pop.setAttribute("aria-label", "Manage " + label);
       const setOpen = (open) => {
         pop.hidden = !open;
         toggle.setAttribute("aria-expanded", String(open));
@@ -291,12 +327,16 @@ export async function mountConnectedApps(root, app, { continueToLocal, picker = 
       setOpen(openMenuId === id);
       toggle.addEventListener("click", () => {
         const next = pop.hidden;
-        for (const other of cards.querySelectorAll(".app-menu-pop")) if (other !== pop) other.hidden = true;
+        closeMenus();
         setOpen(next);
-        if (next) pop.querySelector("button, input")?.focus();
+        if (next) {
+          pop.querySelector("button, input")?.focus({ preventScroll: true });
+          pop.scrollIntoView?.({ block: "nearest" });
+        }
       });
       menu.addEventListener("keydown", (event) => {
         if (event.key === "Escape" && !pop.hidden) {
+          event.preventDefault();
           event.stopPropagation();
           setOpen(false);
           toggle.focus();
@@ -347,11 +387,7 @@ export async function mountConnectedApps(root, app, { continueToLocal, picker = 
       }
       const disconnect = make("button", "btn app-disconnect", "Disconnect");
       disconnect.type = "button";
-      disconnect.addEventListener("click", async () => {
-        if (current.direct) await app.accounts("disconnect", { provider: current.direct });
-        else await call("disconnect", { provider: id });
-        await refreshState();
-      });
+      disconnect.addEventListener("click", () => changeConnection("disconnect", disconnect));
       pop.append(disconnect);
       menu.append(toggle, pop);
       actions.append(menu);
@@ -445,12 +481,15 @@ export async function mountConnectedApps(root, app, { continueToLocal, picker = 
       save.disabled = false;
     }
   });
-  document.addEventListener("click", (event) => {
-    if (!root.isConnected || !openMenuId || event.target.closest(".app-menu")) return;
-    openMenuId = null;
-    for (const pop of cards.querySelectorAll(".app-menu-pop")) pop.hidden = true;
-    for (const t of cards.querySelectorAll(".app-menu-toggle")) t.setAttribute("aria-expanded", "false");
-  });
+  const outsideClick = event => {
+    if (root.isConnected && openMenuId && !event.target.closest(".app-menu")) closeMenus();
+  };
+  const close = () => {
+    clearInterval(timer);
+    document.removeEventListener("click", outsideClick);
+    closeWorkspace();
+  };
+  document.addEventListener("click", outsideClick);
   refresh.addEventListener("click", () => refreshState().catch((error) => app.notify?.(error.message)));
   onlyConnected.addEventListener("change", render);
   catalogSearch.addEventListener("input", () => {
@@ -469,8 +508,8 @@ export async function mountConnectedApps(root, app, { continueToLocal, picker = 
     render();
   }
   timer = setInterval(() => {
-    if (!root.isConnected) { clearInterval(timer); closeWorkspace(); return; }
+    if (!root.isConnected) { close(); return; }
     refreshState().catch(() => {});
   }, 4000);
-  return { refresh: refreshState, close: () => { clearInterval(timer); closeWorkspace(); } };
+  return { refresh: refreshState, close };
 }

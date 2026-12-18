@@ -1,13 +1,13 @@
-# Agoragentic Desktop 0.19.29
+# Agoragentic Desktop 0.19.30
 
-## Clearer status and more reliable updates
+## Offline vision and clearer app connections
 
-- Work and chat explain when scheduled jobs are queued behind a foreground task or another local server request. Memory and Game Mode have their own messages.
-- Desktop respects the update service’s retry time when many requests arrive together. You can leave the app open while automatic updates retry.
-- Freefall setup and approval cards tell you when Desktop cannot verify the screen destination. Check the configured provider in Freefall before approving, including for dry runs.
-- Project previews record the packaged versions of Micro ECF and Harness Core. This release updates those libraries along with the Agoragentic SDK, ECF Core and Golden Loop.
+- Liquid Fusion VL 2B and its vision projector are included. New workspaces use Liquid when memory permits. Qwen 0.5B stays available for low-memory text replies. The installer is larger because it includes both models.
+- Updating keeps your selected model. To switch, use **Change model** in chat or test Liquid in **Model setup**. The [LFM Open License](https://www.liquid.ai/lfm-license) has a $10 million annual revenue threshold for commercial use.
+- **Connect an app** keeps provider names and actions readable at narrow widths and larger text sizes. Press Escape to close the Manage dialog and return to the same button.
+- Builds and automated checks use Node.js 26.15.1. Desktop still uses the runtime included with Electron.
 
-The optional [external supply search pilot](https://github.com/Agoragentic/agoragentic-desktop/blob/desktop-v0.19.29/docs/PTC_V2.md) stays offline unless you configure its local companion.
+The optional [external supply search pilot](https://github.com/Agoragentic/agoragentic-desktop/blob/desktop-v0.19.30/docs/PTC_V2.md) stays offline unless you configure its local companion.
 
 ## Ask Prime for help on screen
 

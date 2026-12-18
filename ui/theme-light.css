@@ -340,8 +340,8 @@
 /* connected-apps.css */
 :root[data-theme="light"] .connected-apps { border-top: 3px solid #e54b1f; }
 :root[data-theme="light"] .managed-key summary { color: #122038; }
-:root[data-theme="light"] .managed-status.pending { color: #f3b23f; }
-:root[data-theme="light"] .managed-status.success { color: #1c843d; }
+:root[data-theme="light"] .managed-status.pending { color: #885005; }
+:root[data-theme="light"] .managed-status.success { color: #176934; }
 :root[data-theme="light"] .managed-extra summary,
 :root[data-theme="light"] .connections-records summary,
 :root[data-theme="light"] .connections-technical summary { color: #122038; }
@@ -359,9 +359,11 @@
 :root[data-theme="light"] .app-section-title { color: #516178; }
 :root[data-theme="light"] .connected-apps .managed-provider-card:hover { border-color: #9baac2; }
 :root[data-theme="light"] .app-tile { color: #1f1f1f; box-shadow: inset 0 0 0 1px rgba(255, 255, 255, 0.061); }
-:root[data-theme="light"] .app-connect { background: #ffffff; border-color: #99aac3; }
-:root[data-theme="light"] .app-connect:hover { border-color: #e54b1f; color: #1f1f1f; }
-:root[data-theme="light"] .app-menu-toggle { color: #293445; }
+:root[data-theme="light"] .app-picker .connected-apps { border: 0; box-shadow: none; }
+:root[data-theme="light"] .app-actions .app-connect { background: #112544; color: #fff; border-color: #112544; }
+:root[data-theme="light"] .app-actions .app-connect:hover:not(:disabled) { background: #264876; color: #fff; border-color: #264876; }
+:root[data-theme="light"] .app-actions .app-connect:disabled { background: #edf1f7; color: #475875; border-color: #adbad0; }
+:root[data-theme="light"] .app-menu-toggle { color: #293445; background: #f3f6fb; border-color: #a4b3ca; }
 :root[data-theme="light"] .app-menu-toggle:hover,
 :root[data-theme="light"] .app-menu-toggle[aria-expanded="true"] { background: #ffffff; border-color: #a4b3ca; color: #1f1f1f; }
 :root[data-theme="light"] .app-menu-pop { background: #ffffff; border: 1px solid #a4b3ca; box-shadow: 0 14px 36px rgba(15, 23, 42, 0.3); }

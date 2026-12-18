@@ -83,7 +83,7 @@ function readWorkspaceSnapshot(directory) {
 function openStore(directory, { persistent = false } = {}) {
   fs.mkdirSync(directory, { recursive: true, mode: 0o700 });
   const legacy = path.join(directory, "workspace.json"), file = path.join(directory, "workspace.sqlite");
-  let db, state, revision = 0, transaction = false, closed = false;
+  let db, state, freshWorkspace = false, revision = 0, transaction = false, closed = false;
   const connect = () => {
     if (closed) throw Error("The workspace is closed.");
     if (!db) {
@@ -129,6 +129,7 @@ function openStore(directory, { persistent = false } = {}) {
       const populated = ["fields", "chats", "messages"].some(table => connection.prepare(`SELECT 1 FROM ${table} LIMIT 1`).get());
       if (populated || connection.prepare("PRAGMA user_version").get().user_version !== 0) committedRevision(connection);
       const original = fs.existsSync(legacy) ? fs.readFileSync(legacy) : null;
+      freshWorkspace = !original;
       state = original ? JSON.parse(original.toString("utf8")) : { version: 1, conversations: [], settings: { provider: "starter", endpoint: "http://127.0.0.1:1234/v1", model: "" } };
       state = normalize(state);
       let migrationBackup = null;
@@ -147,6 +148,7 @@ function openStore(directory, { persistent = false } = {}) {
   finally { release(); }
   const listeners = new Set();
   return {
+    freshWorkspace,
     getState: selector => structuredClone(typeof selector === "function" ? selector(state) : state),
     readState: selector => structuredClone(selector(state)),
     subscribe(listener) { listeners.add(listener); return () => listeners.delete(listener); },

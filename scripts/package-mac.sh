@@ -136,6 +136,8 @@ for ARCH in "${ARCHES[@]}"; do
   cp "$VCACHE/starter.gguf" "$starter/starter.gguf"
   curl -fLsS --retry 3 -o "$starter/licenses/llama.cpp-LICENSE.txt" "https://raw.githubusercontent.com/ggml-org/llama.cpp/$LLAMA_TAG/LICENSE"
   curl -fLsS --retry 3 -o "$starter/licenses/Qwen-LICENSE.txt" "$QWEN/LICENSE"
+  node scripts/bundle-liquid.cjs --destination "$starter/liquid"
+  echo "Verified Liquid Fusion model and projector from the prepared local cache."
 
   # 2. GitHub CLI for this architecture.
   GH_ARCH=$([ "$ARCH" = arm64 ] && echo arm64 || echo amd64); GH_SHA_VAR="GH_SHA_$ARCH"
