@@ -3,6 +3,7 @@
 // qualifies pairing with a synthetic peer; this test never contacts a wallet.
 const fs = require("node:fs"), path = require("node:path"), assert = require("node:assert/strict");
 const { _electron } = require("playwright-core");
+const { openWalletSettings } = require("./wallet-smoke-navigation.cjs");
 const root = path.resolve(__dirname, "..");
 const out = process.env.AG_INSTALLED_WALLET_SMOKE_DIR || fs.mkdtempSync(path.join(root, ".smoke-wallet-installed-"));
 if (!path.isAbsolute(out)) throw Error("An absolute isolated evidence directory is required.");
@@ -17,6 +18,7 @@ fs.writeFileSync(path.join(profile, "workspace.json"), JSON.stringify({
   autopilot: { enabled: false, everEnabled: true, paused: true, running: false }, usageReporting: { enabled: false },
 }));
 const executablePath = process.argv[2] ? path.resolve(process.argv[2]) : require("electron");
+const errors = [];
 let desktop;
 async function launch() {
   desktop = await _electron.launch({ executablePath, args: process.argv[2] ? [] : [root], timeout: 45000,
@@ -26,23 +28,12 @@ async function launch() {
   await desktop.evaluate(({ app }) => { if (!app.isPackaged) process.getBuiltinModule("module")._initPaths(); });
   const page = await desktop.firstWindow();
   page.setDefaultTimeout(20000);
-  const settings = await page.evaluate(() => window.workspace.settings("get"));
-  assert.equal(settings.setupComplete, true, "Wallet fixture starts after separately qualified generic setup");
-  const activateButton = async (locator, label) => {
-    await locator.waitFor({ state: "visible" });
-    await assert.doesNotReject(async () => locator.isEnabled(), `${label} must be enabled`);
-    assert.equal(await locator.isEnabled(), true, `${label} must be enabled`);
-    await locator.focus();
-    await locator.press("Enter");
-  };
-  await activateButton(page.getByRole("button", { name: "Settings", exact: true }), "Settings");
-  await activateButton(page.getByRole("button", { name: "Wallet & agent funding", exact: true }), "Wallet & agent funding");
-  await page.getByRole("button", { name: "Other wallets · QR", exact: true }).waitFor({ state: "visible" });
+  page.on("pageerror", e => errors.push(e.message));
+  await openWalletSettings(desktop, page);
   return page;
 }
 (async () => {
-  const errors = [];
-  let page = await launch(); page.on("pageerror", e => errors.push(e.message));
+  let page = await launch();
   const first = await page.evaluate(() => window.workspace.walletFunding("snapshot"));
   assert.equal(first.wallet.connected, false);
   assert.equal(first.wallet.usingDefaultProjectId, true);
@@ -61,7 +52,7 @@ async function launch() {
   await saveOverride.press("Enter");
   await page.getByText(/A custom WalletConnect project is configured/).waitFor();
   await desktop.close(); desktop = null;
-  page = await launch(); page.on("pageerror", e => errors.push(e.message));
+  page = await launch();
   const restored = await page.evaluate(() => window.workspace.walletFunding("snapshot"));
   assert.equal(restored.wallet.usingDefaultProjectId, false);
   assert.equal(restored.wallet.connected, false);
