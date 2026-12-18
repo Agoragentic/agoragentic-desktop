@@ -28,7 +28,9 @@ function runMutant(id, source, mode) {
   const dir = fs.mkdtempSync(path.join(dependencyRoot, `eco-${id}-`));
   fs.mkdirSync(path.join(dir, "src"));
   fs.writeFileSync(path.join(dir, "src", "ecosystem.cjs"), source);
-  fs.copyFileSync(path.join(root, "src", "ecosystem-validation.cjs"), path.join(dir, "src", "ecosystem-validation.cjs"));
+  for (const file of ["ecosystem-validation.cjs", "component-manifest.json"]) {
+    fs.copyFileSync(path.join(root, "src", file), path.join(dir, "src", file));
+  }
   fs.writeFileSync(path.join(dir, "probe.cjs"), probe);
   return spawnSync(process.execPath, ["probe.cjs", mode], { cwd: dir, env: process.env, encoding: "utf8", timeout: 20000, windowsHide: true });
 }

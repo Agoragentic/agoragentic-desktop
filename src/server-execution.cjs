@@ -29,9 +29,9 @@ function createServerExecution({ acquireResourceLease, normalizeEndpoint, gameMo
     const signal = options.signal && shutdownSignal ? AbortSignal.any([options.signal, shutdownSignal]) : options.signal || shutdownSignal;
     const deferIfWaiting = options.deferIfWaiting === true;
     const config = { endpoint, model };
-    function reportWait(reason) {
+    function reportWait(reason, code) {
       try {
-        const result = options.onWait?.({ kind, reason, gameMode: Boolean(gameMode()) });
+        const result = options.onWait?.({ kind, reason, ...(code && { code }), gameMode: Boolean(gameMode()) });
         Promise.resolve(result).catch(() => {});
       } catch { /* A status observer must not replace the original admission outcome. */ }
     }
@@ -41,7 +41,7 @@ function createServerExecution({ acquireResourceLease, normalizeEndpoint, gameMo
       const activeBlock = kind === "background" && (foreground > 0 || background >= backgroundLimit);
       if (activeBlock) {
         const reason = foreground > 0 ? "foreground work has priority over background server work." : "another background server request is active.";
-        reportWait(reason);
+        reportWait(reason, foreground > 0 ? "foreground-priority" : "server-busy");
         if (deferIfWaiting) throw new ResourceWaitError(reason);
         await wait(signal);
         continue;

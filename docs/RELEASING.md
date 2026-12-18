@@ -30,8 +30,12 @@ The browser starts a download from `https://agoragentic.com/desktop/releases/<ve
 
 Choose a new version and update [the preview release notes](PREVIEW.md). Create an annotated tag named `desktop-v<version>` whose first line begins with `[preview] `, then push the tag. For example, use `git tag -s desktop-v0.19.0 -m "[preview] Agoragentic Desktop 0.19.0"` followed by `git push origin desktop-v0.19.0`. The workflow builds both platforms, tests the installed Windows executable and the mounted Mac disk image, and signs the manifest in the protected environment. It publishes the result as a GitHub prerelease. The Mac bundle uses an ad-hoc signature. Neither a Developer ID certificate nor notarization is part of this preview route. Advance the version for the subsequent stable release.
 
+## Verify the public download buttons
+
+After promotion and cache refresh, run `node scripts/check-site-downloads.cjs` from the released checkout on a machine with Chrome. It checks the rendered Windows and Mac buttons and their versioned redirects with paced HEAD requests. It respects server cooldowns and stops after two retries. Verify the signed manifest and the three full package hashes separately.
+
 ## Existing installations
 
-The packaged app checks `https://agoragentic.com/desktop/releases/manifest.json` one minute after launch and hourly thereafter while automatic checks are enabled. It verifies the detached manifest signature and the download, then offers **Restart to update**. Active work finishes first. Users can also check under **Settings → About**.
+The packaged app checks `https://agoragentic.com/desktop/releases/manifest.json` one minute after launch and hourly thereafter while automatic checks are enabled. After HTTP 429 it respects Retry-After, retries brief waits at most twice and delays additional checks during a cooldown. For public verification, space requests, honor server cooldowns and reuse the downloaded manifest and hashes. Verify website links with HEAD before downloading each distinct file once. It verifies the detached manifest signature and the download, then offers **Restart to update**. Active work finishes first. Users can also check under **Settings → About**.
 
 Installations that predate the updater or its public key need a one-time manual upgrade into their existing application folder. Keep the same app identity and data location when upgrading. Subsequent compatible installs can use the update feed. Portable or unwritable installations can follow the download link.

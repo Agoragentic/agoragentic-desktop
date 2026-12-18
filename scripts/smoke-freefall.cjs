@@ -82,12 +82,18 @@ async function exercise(executable) {
       await window.cards.mountCustomConnectors(document.querySelector("main"), window.api);
     }, process.platform);
     const setup = await page.locator(".mcp-freefall").textContent();
+    assert.match(setup, /Screen destination unverified/);
     assert.match(setup, process.platform === "darwin" ? /macOS 14 or later on Apple silicon/ : /support on this platform is in preview/);
     await page.locator(".mcp-freefall summary").press("Enter");
     await page.locator('.mcp-freefall input[type=text]').fill(executable);
     await page.locator('.mcp-freefall input[type=checkbox]').press("Space");
-    await page.getByRole("button", { name: "Connect Freefall to Prime" }).press("Enter");
-    await page.waitForFunction(() => document.querySelector(".agents-status")?.textContent?.match(/Prime can request|Couldn't|not found/), undefined, {timeout: 145000});
+    // Loading the MCP client can block the keyboard acknowledgement on a cold
+    // disk. Share the discovery deadline across the key press and the result.
+    const deadline = performance.now() + 145000;
+    await page.getByRole("button", { name: "Connect Freefall to Prime" }).press("Enter", { timeout: 145000 });
+    const remaining = Math.ceil(deadline - performance.now());
+    assert.ok(remaining > 0, "Freefall discovery deadline expired");
+    await page.waitForFunction(() => document.querySelector(".agents-status")?.textContent?.match(/Prime can request|Couldn't|not found/), undefined, { timeout: remaining });
     assert.equal(await page.locator(".mcp-freefall select").count(), 4, await page.locator(".agents-status").innerText());
     const context = agents.context(store.getState().conversations.find(c => c.id === chat));
     const tool = name => context.extra.find(t => t.wire.endsWith("_freefall_" + name));
@@ -147,7 +153,15 @@ async function exercise(executable) {
         delete panel.dataset.done;
       }, chat);
       assert.equal(await page.getByText(/Always allow/).count(), 0);
-      if (name === "run_task") assert.equal(await page.getByText(/Background can take/).count(), 1);
+      if (name === "run_task") {
+        assert.equal(await page.getByText(/Background can take/).count(), 1);
+        const destination = page.locator("#approvals").getByText(/Screen destination unverified/);
+        for (const width of [420, 1100]) {
+          await page.setViewportSize({width, height:760});
+          assert.ok(await destination.isVisible());
+          assert.ok(await destination.evaluate(el => el.scrollWidth <= el.clientWidth));
+        }
+      }
       await page.getByRole("button", { name: approve ? "Approve once" : "Decline", exact: true }).press("Enter");
       await page.waitForFunction(() => document.querySelector("#approvals").dataset.done === "yes");
       if (!approve) return;
@@ -177,8 +191,8 @@ async function exercise(executable) {
     await page.getByRole("button", { name: "Remove", exact: true }).press("Enter");
     await page.locator("details.mcp-freefall").waitFor({ state: "attached" });
     assert.equal((await mcp.rpc("snapshot")).servers.length, 0);
-    console.log(JSON.stringify({ freefall: "0.3.0", os: process.platform, arch: process.arch, provider: config.provider,
-      syntheticDisplay: true, approved: transcript.length, declined: 1, task: "completed", removed: true }));
+    return { freefall: "0.3.0", os: process.platform, arch: process.arch, provider: config.provider,
+      syntheticDisplay: true, approved: transcript.length, declined: 1, task: "completed", removed: true };
   } catch (err) {
     console.error(log.join("\n").slice(-1600));
     throw err;
@@ -194,4 +208,9 @@ async function exercise(executable) {
     store.close?.();
   }
 }
-exercise(process.argv[2]).catch(e => { console.error(e); process.exitCode = 1; });
+exercise(process.argv[2]).then(result => {
+  const json = JSON.stringify(result);
+  // Electron may write download progress to stdout on a cold installation.
+  if (process.argv[3]) fs.writeFileSync(process.argv[3], json + "\n", { flag: "wx" });
+  console.log(json);
+}).catch(e => { console.error(e); process.exitCode = 1; });

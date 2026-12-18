@@ -65,6 +65,12 @@ test("runs an offline preview and retains hashes, proof, and receipt", async () 
   const root = fixture();
   const { api } = harness(root);
   const run = await api("runPreview", { name: "Local Demo" });
+  for (const [key, name] of [["microEcf", "agoragentic-micro-ecf"], ["harnessCore", "agoragentic-harness-core"]]) {
+    const locked = require("../package-lock.json").packages["node_modules/" + name].version;
+    const installed = require("../node_modules/" + name + "/package.json").version;
+    assert.equal(installed, locked);
+    assert.equal(run.implementation[key], name + "@" + installed);
+  }
   assert.equal(run.validation.valid, true);
   assert.equal(run.proof.status, "passed");
   assert.equal(run.receipt.spend.amount_usdc, 0);

@@ -14,6 +14,12 @@ const button = (text, run, cls = "btn") => {
 };
 const POLICY = { allow: "Allow", ask: "Ask first", off: "Off" };
 
+function freefallDestination() {
+  // Freefall 0.3's MCP tools don't report the active session's provider.
+  // A loopback CLI can still use hosted models.
+  return el("p", "mcp-buy", "Screen destination unverified. Check the model provider in Freefall before approving. It can be local or cloud-based, even when Prime runs locally.");
+}
+
 export async function mountCustomConnectors(root, app) {
   const section = el("section", "mcp-connectors");
   section.setAttribute("aria-labelledby", "mcp-connectors-title");
@@ -127,6 +133,7 @@ export async function mountCustomConnectors(root, app) {
     summary.append(el("strong", "", "Freefall"), el("span", "muted", "Screen assistance · Opt-in"));
     const body = el("div", "mcp-freefall-setup");
     body.append(
+      freefallDestination(),
       el("p", "", "Ask Prime to preview a task, guide you on screen or work in a background app. Each request needs your approval."),
       el("p", "muted", "Install the Freefall CLI and configure its model first. Use one connected Freefall app for Background mode. " +
         (app.platform === "darwin" ? "Requires macOS 14 or later on Apple silicon." : "Freefall support on this platform is in preview."))
@@ -233,7 +240,7 @@ export async function appendMcpApprovals(container, app, conversationId, onDone)
           guide: "Guide shows the steps on screen without clicking or typing.",
           background: "Background can take multiple actions and change data. Choose Decline and request a dry-run if you only want a preview.",
         }[p.args.mode];
-        card.append(el("p", "mcp-buy", mode), el("pre", "mcp-args", p.args.text),
+        card.append(freefallDestination(), el("p", "mcp-buy", mode), el("pre", "mcp-args", p.args.text),
           el("p", "muted", "Freefall may send your screen to its model. A standalone dry run can capture the whole display. This mode stays set in the shared session. Press Esc twice in the Freefall app to stop."));
       } else {
         const detail = p.tool === "freefall_stop" ? "Stop the current Freefall task, including work started outside Desktop."
