@@ -1,5 +1,11 @@
 # Agoragentic Desktop 0.19.31
 
+## Gmail and Google Calendar
+
+In **Connect an app**, choose Gmail or Google Calendar to sign in with an eligible Google pilot account. The installer includes the publisher setup. Google sign-in is optional.
+
+Open **Manage** on either connected app to start a five-minute read-only session. You choose when to search Gmail or check your calendar. The pilot does not send mail, edit events, import messages into agents or run background checks.
+
 ## Recover receipts for denied and duplicate searches
 
 In **Assistant tools → External supply search**, you can now inspect a denied request or look up a duplicate without sending the search again.

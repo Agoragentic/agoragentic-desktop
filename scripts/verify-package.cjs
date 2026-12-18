@@ -135,6 +135,7 @@ function verifyPackage(appDir,source,{signed=false}={}) {
     }
   }
   const sourcePackage=JSON.parse(fs.readFileSync(path.join(source,"package.json"))),packagedPackage=JSON.parse(asar.extractFile(file,"package.json"));
+  require("../src/release-oauth.cjs").verifyPublisherOAuth(sourcePackage, packagedPackage, process.env);
   const expectedVersion=sourcePackage.version;
   if(packagedPackage.version!==expectedVersion)throw Error("Wrong packaged version");
   for(const field of ["dependencies","optionalDependencies","peerDependencies","peerDependenciesMeta"]){

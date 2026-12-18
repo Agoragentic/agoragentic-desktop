@@ -10,6 +10,8 @@ Push a feature branch matching `codex/desktop-distribution-*`, push to `main`, o
 
 ## Local evidence before a release
 
+Before tagging a stable build, check the [Google Desktop publisher settings](CONNECTORS.md#publisher-configuration). Windows and Mac packaging require the matching Desktop client pair and check both Google sign-in buttons on a fresh profile. The packaged checks use simulated data. Record live account qualification separately.
+
 The Windows and Mac builds include Liquid Fusion VL 2B, its paired F16 projector and license, plus the smaller Qwen fallback. Reuse the pinned Liquid cache by setting `AG_LIQUID_MODEL_DIR` to the absolute directory containing the two files. Verify each packaged model through the native setup checks. Check all final assets against the existing updater limit of 2,147,483,647 bytes before promotion.
 
 1. Run the [synthetic proof and checkout audit](AGORAGENTIC_WORKFLOWS.md) on the release revision. Record tool version, source revision, test counts, skipped stages and one reviewed change. Resolve blockers before promotion.
