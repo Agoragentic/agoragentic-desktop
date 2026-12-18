@@ -30,7 +30,10 @@ async function ready() { page = await desktop.firstWindow(); page.setDefaultTime
   try {
     desktop = await launch(path.join(output, "new-workspace")); await ready();
     const initial = await page.evaluate(() => window.workspace.settings("get"));
-    assert.equal(initial.provider, "library");
+    report.firstLaunch = { provider: initial.provider, model: initial.model,
+      freeMiB: Math.floor(require("node:os").freemem() / 1048576),
+      hardware: await page.evaluate(() => window.workspace.library("hardware", { refresh: true })) };
+    assert.equal(initial.provider, "library", JSON.stringify(report.firstLaunch));
     assert.equal(initial.model, spec.id);
     report.checks.push("A fresh workspace defaults to Liquid on this machine");
     await desktop.close(); desktop = null;

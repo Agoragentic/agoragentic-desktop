@@ -267,7 +267,7 @@ async function start() {
     });
     return selected.canceled ? null : selected.filePaths[0];
   }
-  require("./bundled-starter.cjs").registerBundledStarter(store, modelDirectory);
+  await require("./bundled-starter.cjs").initializeBundledStarter(store, modelDirectory);
   const library = createModelLibrary({
     ...store,
     engine,

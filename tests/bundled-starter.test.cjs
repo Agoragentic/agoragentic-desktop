@@ -7,10 +7,11 @@ const path = require("node:path");
 const { createHash } = require("node:crypto");
 const { openStore } = require("../src/store.cjs");
 const { createModelLibrary, CATALOG } = require("../src/model-library.cjs");
-const { registerBundledStarter } = require("../src/bundled-starter.cjs");
+const { registerBundledStarter, initializeBundledStarter } = require("../src/bundled-starter.cjs");
+const { inspectHardware } = require("../src/hardware.cjs");
 
 const sha = data => createHash("sha256").update(data).digest("hex");
-function fixture(t, { legacy, low = false, missing = false } = {}) {
+function fixture(t, { legacy, low = false, missing = false, defer = false } = {}) {
   const temp = fs.mkdtempDisposableSync(path.join(os.tmpdir(), "offline-starter-"));
   // macOS exposes its temp directory through /var -> /private/var.
   // Use its physical path, as required by the model library.
@@ -29,7 +30,7 @@ function fixture(t, { legacy, low = false, missing = false } = {}) {
   const store = openStore(root);
   t.after(() => store.close());
   const options = { catalog, freeBytes: (low ? 2 : 8) * 1024 ** 3 };
-  const registered = registerBundledStarter(store, root, options);
+  const registered = !defer && registerBundledStarter(store, root, options);
   const library = createModelLibrary({ ...store, catalog, defaultDirectory: root,
     engine: {}, hardware: async () => ({ backend: "cpu", availableRamMiB: 8192 }),
     fetchImpl: async () => { throw Error("Network access is forbidden"); } });
@@ -52,6 +53,35 @@ test("a fresh workspace can use the included model and projector offline with no
   assert.equal(reuse.verified && reuse.reused && reuse.bundled, true);
   assert.equal((await library.plan({ id, vision: true })).projectorPath, projection);
   assert.equal((await library.plan({ id })).projectorPath, undefined);
+});
+
+test("first-launch Mac selection accounts for reclaimable memory, retaining the low-memory fallback", async t => {
+  for (const [inactive, expected] of [[524288, "library"], [0, "starter"]]) {
+    const { store, root, options, id } = fixture(t, { defer: true, low: true });
+    const inspect = () => inspectHardware({
+      platform: "darwin", arch: "arm64", totalmem: () => 16 * 1024 ** 3, freemem: () => options.freeBytes,
+      execFileImpl(command, args, _options, done) {
+        const vm = "Mach Virtual Memory Statistics: (page size of 16384 bytes)\nPages free: 131072.\nPages inactive: " + inactive + ".";
+        done(null, command.endsWith("vm_stat") ? vm : args.at(-1).includes("brand_string") ? "Apple M2" : "0", "");
+      },
+    });
+    await initializeBundledStarter(store, root, { ...options, platform: "darwin", inspect });
+    assert.equal(store.getState().settings.provider, expected);
+    assert.equal(store.getState().settings.model, expected === "library" ? id : "");
+  }
+});
+
+test("upgrades and Windows avoid a startup hardware probe and probe failure respects low RAM", async t => {
+  for (const [platform, legacy, expectedCalls] of [
+    ["darwin", { version: 1, conversations: [], settings: { provider: "starter", model: "" } }, 0],
+    ["win32", null, 0], ["darwin", null, 1],
+  ]) {
+    const { store, root, options } = fixture(t, { defer: true, low: true, legacy });
+    let calls = 0;
+    await initializeBundledStarter(store, root, { ...options, platform, inspect: async () => { calls++; throw Error("unavailable"); } });
+    assert.equal(calls, expectedCalls);
+    assert.equal(store.getState().settings.provider, "starter");
+  }
 });
 
 test("a partial bundle or insufficient free RAM starts with Qwen", t => {
