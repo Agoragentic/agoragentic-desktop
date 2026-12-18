@@ -12,7 +12,9 @@ const { registerBundledStarter } = require("../src/bundled-starter.cjs");
 const sha = data => createHash("sha256").update(data).digest("hex");
 function fixture(t, { legacy, low = false, missing = false } = {}) {
   const temp = fs.mkdtempDisposableSync(path.join(os.tmpdir(), "offline-starter-"));
-  const root = temp.path;
+  // macOS exposes its temp directory through /var -> /private/var.
+  // Use its physical path, as required by the model library.
+  const root = fs.realpathSync(temp.path);
   t.after(() => temp.remove());
   const dir = path.join(root, "liquid");
   fs.mkdirSync(dir);
