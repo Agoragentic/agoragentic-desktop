@@ -11,7 +11,10 @@ export function openAppPicker(app,onDone){
   actions.append(button("Close",()=>d.close()));
   if(onDone){const next=button("Continue",async()=>{next.disabled=true;try{await onDone();d.close();}catch(e){app.notify(e.message);next.disabled=false;}},"btn primary");actions.append(next);}
   d.append(host,actions);
-  void mountConnectedApps(host,app,{picker:true});
+  d.classList.add("app-picker");
+  host.className = "app-picker-body";
+  const catalog = mountConnectedApps(host, app, { picker: true });
+  d.addEventListener("close", () => catalog.then(view => view.close()), { once: true });
 }
 export async function mountWelcome(root,app){
   let state=await app.companion("snapshot");

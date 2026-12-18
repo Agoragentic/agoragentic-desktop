@@ -27,6 +27,14 @@ https://huggingface.co/Qwen/Qwen2.5-0.5B-Instruct-GGUF/tree/9217f5db79a29953eb74
 Apache License 2.0. Model weights are redistributed unmodified.
 See resources/starter/licenses/Qwen-LICENSE.txt.
 
+Liquid Fusion VL 2B, Q4_K_M with F16 vision projector, from adriandj3, based on Liquid AI models
+https://huggingface.co/adriandj3/Liquid-Fusion-VL-2B/tree/7c95c7bbfb2cf7d97ca23f36ffb266e2ee491dbc
+LFM Open License v1.0 (lfm-1.0). The model and projector are redistributed
+unmodified from the verified local model cache. The commercial-use threshold,
+attribution and redistribution conditions are in the accompanying
+resources/starter/liquid/licenses/LICENSE.Liquid-Fusion-VL-2B.txt.
+This independent project is not affiliated with or endorsed by Liquid AI.
+
 Inter, Space Grotesk and JetBrains Mono are distributed under the SIL Open Font License 1.1.
 https://github.com/google/fonts/tree/main/ofl/inter
 https://github.com/google/fonts/tree/main/ofl/spacegrotesk

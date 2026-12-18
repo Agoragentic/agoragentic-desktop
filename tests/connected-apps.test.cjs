@@ -40,7 +40,8 @@ test("connected Google card opens and closes the ephemeral read-only Workspace v
   const oldDocument = global.document;
   const oldSetInterval = global.setInterval;
   const oldClearInterval = global.clearInterval;
-  global.document = { createElement: fakeNode, createTextNode: text => ({ tagName: "#text", children: [], textContent: text }), addEventListener() {} };
+  const clickHandlers = new Set();
+  global.document = { createElement: fakeNode, createTextNode: text => ({ tagName: "#text", children: [], textContent: text }), addEventListener(name, fn) { if (name === 'click') clickHandlers.add(fn); }, removeEventListener(name, fn) { if (name === 'click') clickHandlers.delete(fn); } };
   global.setInterval = () => "timer";
   global.clearInterval = () => {};
   t.after(() => { global.document = oldDocument; global.setInterval = oldSetInterval; global.clearInterval = oldClearInterval; });
@@ -61,5 +62,7 @@ test("connected Google card opens and closes the ephemeral read-only Workspace v
   await close.events.click();
   assert.ok(button(root, "Open read-only Workspace"), "closing returns to the connector catalog");
   assert.equal(calls.length, 0, "opening the viewer does not start a provider task automatically");
+  assert.equal(clickHandlers.size, 1);
   mounted.close();
+  assert.equal(clickHandlers.size, 0, 'closing the picker removes the outside click handler');
 });

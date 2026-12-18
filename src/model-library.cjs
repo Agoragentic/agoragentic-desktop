@@ -276,6 +276,18 @@ function createModelLibrary({
     const spec = lookup(id);
     if (!spec)
       throw Error("Choose a model from the catalog or search results.");
+    const saved = installed()[id];
+    if (saved?.bundled && spec.preferredStarter && spec.projector) {
+      // Read-only app resources need neither a writable download folder nor disk space.
+      const controller = new AbortController();
+      op = { operationId, id, controller, bytes: 0, total: spec.totalBytes, phase: "Verifying" };
+      try {
+        const pair = { ...spec, path: saved.path, projectorPath: saved.projectorPath };
+        await confirmFile(pair, controller.signal, n => { op.bytes = n; });
+        controller.signal.throwIfAborted();
+        return { id, path: pair.path, projectorPath: pair.projectorPath, bytes: spec.totalBytes, verified: true, reused: true, bundled: true };
+      } finally { op = undefined; }
+    }
     const dir = root();
     await fsp.mkdir(dir, { recursive: true });
     cleanDirectory(dir);
@@ -399,7 +411,7 @@ function createModelLibrary({
       const availableDiskMiB = (disk.bavail * disk.bsize) / MiB;
       const details = recommendationDetails(
         hw,
-        catalog.map((x) => ({ ...x, installed: present(installed()[x.id]) })),
+        catalog.map((x) => ({ ...x, installed: present(installed()[x.id]), bundled: installed()[x.id]?.bundled === true })),
         availableDiskMiB,
         { preferStarter: true },
       );

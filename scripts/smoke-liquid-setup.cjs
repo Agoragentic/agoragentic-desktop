@@ -1,30 +1,42 @@
 "use strict";
-// Opt-in packaged test: isolated profile, existing verified model files, no
-// accounts or live tools. The native memory admission and inference are real.
+// Packaged test with isolated profiles, no accounts or live tools.
+// Both files must come from the installed app, never the build cache.
 const fs = require("node:fs"), path = require("node:path"), assert = require("node:assert/strict");
 const { _electron } = require("playwright-core");
 const output = process.env.AG_LIQUID_SMOKE_DIR;
-const modelDirectory = process.env.AG_LIQUID_MODEL_DIR;
 if (!output || !path.isAbsolute(output) || fs.existsSync(output)) throw Error("Set AG_LIQUID_SMOKE_DIR to a new absolute directory.");
-if (!modelDirectory || !path.isAbsolute(modelDirectory)) throw Error("Set AG_LIQUID_MODEL_DIR to the existing model directory.");
 const spec = require("../src/catalog.json").find(x => x.preferredStarter);
-const preparedDirectory = [modelDirectory, path.join(modelDirectory, "Liquid-Fusion-VL-2B")]
-  .find(directory => [spec.file, spec.projector.file].every(file => fs.existsSync(path.join(directory, file))));
-assert.ok(preparedDirectory, "This test reuses an existing complete pair in the model folder or its publisher subfolder; it must not download a model.");
+const modelDirectory = path.join(output, "empty-model-library");
+const preparedDirectory = path.resolve(path.dirname(process.argv[2]),
+  process.platform === "darwin" ? "../Resources" : "resources", "starter", "liquid");
+assert.ok([spec.file, spec.projector.file].every(file => fs.existsSync(path.join(preparedDirectory, file))),
+  "Missing packaged Liquid model or projector");
 const profile = path.join(output, "profile"); fs.mkdirSync(profile, { recursive: true });
-fs.writeFileSync(path.join(profile, "workspace.json"), JSON.stringify({ version: 1, conversations: [],
+const roomId = "test-room", agentId = "test-agent", chatId = "visual-test";
+fs.writeFileSync(path.join(profile, "workspace.json"), JSON.stringify({ version: 1,
+  conversations: [{ id: chatId, roomId, title: "Vision test", messages: [], updated: new Date().toISOString() }],
+  workspace: { agents: [{ id: agentId, name: "Vision", goal: "Identify colors.", model: { provider: "library", model: spec.id } }] },
+  roomLibrary: { rooms: [{ id: roomId, name: "Vision", ownerAgentId: agentId, memberAgentIds: [agentId], conversationIds: [chatId] }], folders: [], pages: [], activity: [] },
   settings: { provider: "starter", model: "", theme: "light", uiScale: 1.1 },
   modelLibrary: { directory: modelDirectory, models: {} },
   autopilot: { enabled: false, everEnabled: true, paused: true, running: false } }));
 const report = { ok: false, platform: process.platform, arch: process.arch, preparedDirectory, checks: [], pageErrors: [], output, profile, startedAt: new Date().toISOString() };
 let desktop, page;
 const save = () => fs.writeFileSync(path.join(output, "receipt.json"), JSON.stringify(report, null, 2));
-const launch = () => _electron.launch({ executablePath: path.resolve(process.argv[2]), args: [], timeout: 45000,
-  env: { ...process.env, ELECTRON_RUN_AS_NODE: undefined, AGORAGENTIC_DESKTOP_DATA: profile, AGORAGENTIC_DESKTOP_TEST: "1" } });
+const launch = (data = profile) => _electron.launch({ executablePath: path.resolve(process.argv[2]), args: [], timeout: 45000,
+  env: { ...process.env, ELECTRON_RUN_AS_NODE: undefined, AGORAGENTIC_DESKTOP_DATA: data, AGORAGENTIC_DESKTOP_TEST: "1" } });
 async function ready() { page = await desktop.firstWindow(); page.setDefaultTimeout(20000); await page.waitForFunction(() => !!window.workspace?.library); page.on("pageerror", e => report.pageErrors.push(e.message)); }
 (async () => {
   try {
+    desktop = await launch(path.join(output, "new-workspace")); await ready();
+    const initial = await page.evaluate(() => window.workspace.settings("get"));
+    assert.equal(initial.provider, "library");
+    assert.equal(initial.model, spec.id);
+    report.checks.push("A fresh workspace defaults to Liquid on this machine");
+    await desktop.close(); desktop = null;
     desktop = await launch(); await ready();
+    assert.equal((await page.evaluate(() => window.workspace.settings("get"))).provider, "starter");
+    report.checks.push("An existing Qwen preference was preserved");
     report.version = await desktop.evaluate(({ app }) => app.getVersion());
     report.hardware = await page.evaluate(() => window.workspace.library("hardware", { refresh: true }));
     await page.getByRole("button", { name: "Set up a local model", exact: true }).click();
@@ -34,9 +46,13 @@ async function ready() { page = await desktop.firstWindow(); page.setDefaultTime
     assert.equal(await page.getByRole("button", { name: "Review Liquid Fusion license" }).isVisible(), true);
     report.recommendation = await page.evaluate(() => window.workspace.library("recommend"));
     assert.equal(report.recommendation.id, spec.id);
+    assert.equal(report.recommendation.bundled, true);
     report.reuse = await page.evaluate(id => window.workspace.library("download", { id }), spec.id);
     assert.equal(report.reuse.verified, true); assert.equal(report.reuse.reused, true);
-    report.checks.push("Pinned Liquid model and projector reused from the verified model directory without a model download");
+    assert.equal(report.reuse.path, path.join(preparedDirectory, spec.file));
+    assert.equal(report.reuse.projectorPath, path.join(preparedDirectory, spec.projector.file));
+    assert.deepEqual(fs.readdirSync(modelDirectory), []);
+    report.checks.push("Both verified files came from the installed application");
     await page.screenshot({ path: path.join(output, "setup.png") });
     // Real UI transfer -> checksum reuse -> managed reply test -> activation.
     await quick.click();
@@ -73,6 +89,23 @@ async function ready() { page = await desktop.firstWindow(); page.setDefaultTime
     const after = await page.evaluate(id => window.workspace.chat("get", { id }), conversation.id);
     assert.equal(after.messages.at(-1).content, answer.content);
     report.checks.push("Restart preserved Liquid selection and chat receipt");
+    const reply = await page.evaluate(async id => {
+      const canvas = document.createElement("canvas");
+      canvas.width = canvas.height = 384;
+      const ctx = canvas.getContext("2d");
+      ctx.fillStyle = "#0000ff";
+      ctx.fillRect(0, 0, canvas.width, canvas.height);
+      const blob = await new Promise(resolve => canvas.toBlob(resolve, "image/png"));
+      const staged = await window.workspace.roomAttachments("stage", { conversationId: id, name: "test.png",
+        mime: "image/png", bytes: new Uint8Array(await blob.arrayBuffer()) });
+      await window.workspace.chat("send", { id, text: "What color fills the image? Reply with the color name only.",
+        attachmentIds: [staged.id] });
+      const chat = await window.workspace.chat("get", { id });
+      return chat.messages.filter(m => m.role === "assistant" && m.kind === "room-agent-reply").at(-1);
+    }, chatId);
+    assert.equal(reply?.model, spec.id);
+    assert.match(reply.content, /\bblue\b/i);
+    report.checks.push("The installed projector and Liquid answered a synthetic room image");
     const fallback = await page.evaluate(() => window.workspace.settings("chatModel", { kind: "starter" }));
     assert.equal(fallback.provider, "starter");
     const qwenProof = await page.evaluate(() => window.workspace.setup("verify", { provider: "starter" }));

@@ -20,9 +20,11 @@
 
 ## Run your first agent locally
 
-On the welcome screen, choose **Set up a local model**. Quick Setup prefers **Liquid Fusion VL 2B** when available RAM, GPU memory and storage allow it, leaving a memory reserve for other apps. Choose the model drive under **Customize**, then **Download, test & use**. Desktop verifies the pinned model and vision files and checks that a real reply follows the test instruction before selecting it as your default. Existing verified files are reused. Other models remain available in **Settings → Models**. Liquid's weights use the [LFM Open License](https://huggingface.co/adriandj3/Liquid-Fusion-VL-2B/blob/7c95c7bbfb2cf7d97ca23f36ffb266e2ee491dbc/LICENSE).
+**Liquid Fusion VL 2B ships with Desktop**, including the projector it needs to read images. New workspaces start with Liquid when there is enough free memory. Desktop verifies both files before use. Switch from chat using **Change model** or test a reply in **Model setup** to enable routing for harder work. An update keeps your saved model choices.
 
-**Qwen2.5 0.5B remains the included offline, low-memory fallback.** Choose **Customize → Use included offline starter** to start without a download. The installer also includes Prime Agent and llama.cpp. When a normal text reply cannot fit the selected library model, Desktop tries CPU execution and then the smaller Qwen model; image turns cannot fall back to a text-only model. Pinned Slack and Discord replies wait for their approved model instead of silently switching. A reply test checks basic readiness, not general agent reliability. Between jobs, Desktop can unload models to give GPU memory and RAM back to other apps. [Idle model settings](#give-gpu-memory-back-between-jobs)
+**Qwen2.5 0.5B is the included low-memory fallback.** For regular text replies, Desktop can retry on CPU and then switch to Qwen if necessary. Image requests never switch to a text-only model. Pinned Slack and Discord replies wait for their approved model. [Idle model settings](#give-gpu-memory-back-between-jobs)
+
+The Liquid weights and projector use the [LFM Open License](https://huggingface.co/adriandj3/Liquid-Fusion-VL-2B/blob/7c95c7bbfb2cf7d97ca23f36ffb266e2ee491dbc/LICENSE), which has a $10 million annual revenue threshold for commercial use. Review the included license before business use.
 
 <picture>
   <source media="(max-width: 600px)" srcset="assets/readme/studio/local-mobile.webp">
@@ -31,7 +33,7 @@ On the welcome screen, choose **Set up a local model**. Quick Setup prefers **Li
 
 **Try it with no connected accounts.** Ask *“Create an interactive estimate for 4 reviews at 15 minutes each, with 10 minutes of setup.”* Change the quantity in the reply from four to five. This walkthrough ran through the local Prime runtime and bundled model on Windows. [See the calculator](#talk-type-or-work-directly-in-the-answer)
 
-For a larger local model, let setup inspect the GPU, RAM and storage, choose the model drive and test the recommendation with a real response. Your machine runs the agent and the model. You can also choose a hosted provider for a conversation, connect an external account or delegate to a paired computer. Each of those sends the relevant request to that destination. The included Qwen2.5 0.5B starter is a small first model. For more demanding work you can download larger weights or select a different provider. [Local model options](#choose-where-inference-runs)
+For a larger local model, let setup inspect the GPU, RAM and storage, choose the model drive and test the recommendation with a real response. Your machine runs the agent and the model. You can also choose a hosted provider for a conversation, connect an external account or delegate to a paired computer. Each of those sends the relevant request to that destination. The included Liquid Fusion VL 2B starter supports text and images. For more demanding work you can download larger weights or select a different provider. [Local model options](#choose-where-inference-runs)
 
 **Try a weekly project check.** In an empty personal chat, expand **Weekly project check** before signing in. Compare two fictional Cedar snapshots and see what needs attention. Nothing runs in the background for this sample.
 
@@ -48,7 +50,7 @@ For a larger local model, let setup inspect the GPU, RAM and storage, choose the
 | [Windows x64](https://agoragentic.com/desktop/) | Open Setup and choose an installation folder. You can put the app and its models on different drives. The installer is unsigned and Windows may show a SmartScreen warning. |
 | [Apple Silicon · macOS 13.3 or later](https://agoragentic.com/desktop/) | Open the disk image and drag Desktop into Applications. The stable Mac app and disk image are signed with Developer ID and notarized by Apple. |
 
-1. **Choose a model.** Quick setup inspects your hardware and offers a local download. Choose a storage folder, download the recommendation and let Desktop test a response. The included starter lets you try chat first.
+1. **Choose a model.** Quick setup checks available memory and can test the included model without a download. Choose a storage folder in Models for additional downloads.
 2. **Choose what to share.** Start with one repository, file or note. You can add accounts, sources and profile learning later.
 3. **Start a conversation.** Ask about your selected repo, or create a room with a researcher and a planner. Select **Plan a goal** to give them work with an outcome you can review.
 
@@ -272,7 +274,7 @@ For help with Desktop, email [support@agoragentic.com](mailto:support@agoragenti
 
 ## Build from source
 
-Install Node.js 22 or later, npm, Rust and the native build tools for your platform. Run `npm ci` from the repository root. The integration tests launch two native Prime executables.
+Use Node.js 26.15.1 LTS (pinned in `.nvmrc`) to match CI. Source builds require Node.js 22 or later, npm, Rust and the native build tools for your platform. Run `npm ci` from the repository root. The integration tests launch two native Prime executables.
 
 On Windows, prepare them in PowerShell:
 
