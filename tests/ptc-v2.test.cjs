@@ -85,8 +85,65 @@ test("projected receipt retains policy evidence, omits principal and private dat
   });
 });
 
-test("panel preserves existing tools, stays disabled until configured and refreshes the returned receipt", async t => {
-  const { mountAssistantTools } = await import("../ui/assistant-tools.js");
+const original = "ptc2_01234567-89ab-cdef-0123-456789abcdef";
+const denied = "ptc2_fedcba98-7654-3210-fedc-ba9876543210";
+const input = { query: "mcp", request_id: "desktop-ptc-1234" };
+
+function companion(fetchImpl) {
+  return createPtcV2({ env: { AGORAGENTIC_PTC_V2_TOKEN: "D".repeat(40) }, fetchImpl });
+}
+
+test("recorded refusals retain only projected evidence through the panel response", async () => {
+  const receipt = {
+    run_id: denied, status: "denied", reason: "tool_denied", executor: "local-isolate",
+    custody: "frozen", payments_enabled: false, spent_usdc: 0,
+    calls: [{ phase: "plan", tool: "inspect_external_supply_candidate", decision: "deny" }],
+  };
+  for (const status of [403, 422]) {
+    const client = companion(async () => response({
+      error: "tool_denied", message: "private", result: { summary: "private" },
+      receipt: { ...receipt, actor: "private", calls: [{ ...receipt.calls[0], args: "private" }] },
+    }, status));
+    await assert.rejects(client.search(input), e => e.status === status && e.receipt.run_id === denied);
+    const reply = await client.searchForPanel(input);
+    assert.deepEqual(reply.receipt, receipt);
+    assert.equal(reply.result, null);
+    assert.match(reply.message, /denied/i);
+    assert.doesNotMatch(JSON.stringify(reply), /private/);
+  }
+});
+
+test("only a validated replay ID can link a duplicate to the original run", async () => {
+  const client = companion(async () => response({
+    error: "replay_rejected", run_id: original, actor: "private",
+    receipt: { run_id: denied }, message: "private",
+  }, 409));
+  await assert.rejects(client.search(input), e => e.status === 409 && e.run_id === original);
+  const reply = await client.searchForPanel(input);
+  assert.deepEqual(reply, {
+    enabled: true, result: null, receipt: null, run_id: original,
+    message: "Duplicate request. Refresh the original receipt to see its outcome.",
+  });
+  for (const body of [
+    { error: "conflict", run_id: original },
+    ...[undefined, [original], "ptc2_" + "-".repeat(36), original + "/extra"].map(run_id => ({ error: "replay_rejected", run_id })),
+  ]) {
+    await assert.rejects(companion(async () => response(body, 409)).searchForPanel(input), /HTTP 409/);
+  }
+  await assert.rejects(companion(async () => response({ error: "replay_rejected", run_id: original }, 403)).searchForPanel(input), /HTTP 403/);
+});
+
+test("malformed IDs, mismatched lookups and reflected credentials cannot redirect refresh", async () => {
+  const client = companion(async () => response({ receipt: { run_id: denied } }));
+  await assert.rejects(client.runStatus({ run_id: [original] }), /valid run_id/);
+  await assert.rejects(client.runStatus({ run_id: original }), /invalid response/);
+  const bad = companion(async () => response({ receipt: { run_id: [original], status: "denied" } }, 403));
+  assert.deepEqual((await bad.searchForPanel(input)).receipt, { status: "denied" });
+  const reflected = companion(async () => response({ receipt: { run_id: original, reason: "D".repeat(40) } }, 403));
+  await assert.rejects(reflected.searchForPanel(input), /invalid response/);
+});
+
+function fakePanel(t) {
   const old = global.document;
   t.after(() => { if (old === undefined) delete global.document; else global.document = old; });
   const elements = [];
@@ -102,6 +159,80 @@ test("panel preserves existing tools, stays disabled until configured and refres
     return item;
   }
   global.document = { createElement };
+  return { elements, createElement, byText: text => elements.find(x => x.textContent === text) };
+}
+
+test("panel separates denied, duplicate and unrecorded attempts and never resubmits on refresh", async t => {
+  const { mountAssistantTools } = await import("../ui/assistant-tools.js");
+  const { elements, createElement, byText } = fakePanel(t);
+  const calls = [];
+  const responses = [
+    response({ receipt: { run_id: original }, result: { summary: "First result" } }),
+    response({ error: "tool_denied", receipt: { run_id: denied, status: "denied", actor: "private" } }, 403),
+    response({ receipt: { run_id: denied, status: "denied" } }),
+    response({ error: "replay_rejected", run_id: original }, 409),
+    response({ receipt: { run_id: original, status: "completed" } }),
+    response({ error: "tool_denied", message: "private" }, 403),
+    response({ receipt: { run_id: denied, status: "denied" } }),
+  ];
+  const client = companion(async (url, options) => {
+    calls.push([options.method || "GET", url.slice(BASE_URL.length)]);
+    if (!responses.length) throw Error("private");
+    return responses.shift();
+  });
+  await mountAssistantTools(createElement("main"), {
+    assistantTools: async () => [],
+    ptcV2: (action, body) => {
+      if (action === "status") return client.configuration();
+      if (action === "search") return client.searchForPanel(body);
+      assert.equal(action, "statusRun");
+      return client.runStatus(body);
+    },
+  });
+  const refresh = byText("Refresh receipt");
+  const summary = elements.find(x => x.role === "status");
+  const data = elements.find(x => x.tag === "pre");
+  const details = elements.find(x => x.tag === "details");
+  const search = byText("Search").events.click;
+  await search();
+  assert.equal(summary.textContent, "First result");
+  await search();
+  assert.match(summary.textContent, /denied/i);
+  assert.equal(refresh.hidden, false);
+  assert.equal(details.hidden, false);
+  assert.deepEqual(JSON.parse(data.textContent).receipt, { run_id: denied, status: "denied" });
+  assert.ok(!data.textContent.includes(original));
+  await refresh.events.click();
+  await search();
+  assert.match(summary.textContent, /duplicate/i);
+  assert.equal(refresh.hidden, false);
+  assert.equal(JSON.parse(data.textContent).run_id, original);
+  assert.ok(!data.textContent.includes(denied));
+  await refresh.events.click();
+  assert.match(summary.textContent, /completed/);
+  await search();
+  assert.match(summary.textContent, /HTTP 403/);
+  assert.equal(data.textContent, "");
+  assert.equal(details.hidden, true);
+  assert.equal(refresh.hidden, true);
+  elements.find(x => x["aria-label"] === "Previous run ID").value = denied;
+  await byText("Look up receipt").events.click();
+  assert.equal(JSON.parse(data.textContent).receipt.run_id, denied);
+  assert.equal(refresh.hidden, false);
+  await search();
+  assert.match(summary.textContent, /unavailable/);
+  assert.equal(refresh.hidden, true);
+  assert.equal(data.textContent, "");
+  assert.deepEqual(calls, [
+    ["POST", "/runs"], ["POST", "/runs"], ["GET", "/runs/" + denied],
+    ["POST", "/runs"], ["GET", "/runs/" + original], ["POST", "/runs"],
+    ["GET", "/runs/" + denied], ["POST", "/runs"],
+  ]);
+});
+
+test("panel preserves existing tools, stays disabled until configured and refreshes the returned receipt", async t => {
+  const { mountAssistantTools } = await import("../ui/assistant-tools.js");
+  const { elements, createElement, byText } = fakePanel(t);
   for (const enabled of [false, true]) {
     elements.length = 0;
     const requests = [];
@@ -121,7 +252,6 @@ test("panel preserves existing tools, stays disabled until configured and refres
       },
     };
     await mountAssistantTools(createElement("main"), api);
-    const byText = text => elements.find(x => x.textContent === text);
     assert.ok(byText("Public catalog"));
     const refresh = byText("Refresh receipt");
     const search = byText("Search");
