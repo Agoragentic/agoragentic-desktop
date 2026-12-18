@@ -1946,7 +1946,7 @@
     }
   ],
   "bindings": {
-    "docs/CONNECTORS.md": "447972de8b0f585eb70bb1f7852db5cbac6b11177532a8fe77fff0cb3118bac3",
+    "docs/CONNECTORS.md": "b3fc39cc47ad3314e536cb62c0834974896da742ec164155e0dac8ce5bb6fe2c",
     "docs/WALLET_FUNDING_PREVIEW.md": "f575a12bf878dfd5bd5a1e82670d57860c940dc23de5baeaae526ce08385c7a5",
     "scripts/generate-capability-inventory.cjs": "47a7e41f5be0a05b9d678eca6bb6917bb546a55ba5b6977be60a9e8277b515ad",
     "src/account-oauth.cjs": "5ac82e1370e099d0b8a34b6f247366b2731ae313d6b559820740886fd9ddda26",
