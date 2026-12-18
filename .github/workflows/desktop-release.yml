@@ -116,8 +116,8 @@ jobs:
           CSC_KEY_PASSWORD: ${{ needs.prepare.outputs.channel == 'stable' && secrets.WINDOWS_CSC_KEY_PASSWORD || '' }}
           DESKTOP_WINDOWS_PUBLISHER: ${{ vars.DESKTOP_WINDOWS_PUBLISHER }}
           DESKTOP_APPLE_TEAM: ${{ vars.DESKTOP_APPLE_TEAM }}
-          DESKTOP_GOOGLE_CLIENT_ID: ${{ vars.DESKTOP_GOOGLE_CLIENT_ID }}
-          DESKTOP_GOOGLE_CLIENT_SECRET: ${{ secrets.DESKTOP_GOOGLE_CLIENT_SECRET }}
+          DESKTOP_GOOGLE_CLIENT_ID: ${{ needs.prepare.outputs.channel == 'stable' && vars.DESKTOP_GOOGLE_CLIENT_ID || '' }}
+          DESKTOP_GOOGLE_CLIENT_SECRET: ${{ needs.prepare.outputs.channel == 'stable' && secrets.DESKTOP_GOOGLE_CLIENT_SECRET || '' }}
           PUBLISH: ${{ needs.prepare.outputs.channel == 'stable' }}
         run: |
           if ($env:PUBLISH -eq 'true') {
@@ -300,8 +300,8 @@ jobs:
           APPLE_APP_SPECIFIC_PASSWORD: ${{ needs.prepare.outputs.channel == 'stable' && secrets.APPLE_APP_SPECIFIC_PASSWORD || '' }}
           APPLE_TEAM_ID: ${{ vars.DESKTOP_APPLE_TEAM }}
           DESKTOP_APPLE_TEAM: ${{ vars.DESKTOP_APPLE_TEAM }}
-          DESKTOP_GOOGLE_CLIENT_ID: ${{ vars.DESKTOP_GOOGLE_CLIENT_ID }}
-          DESKTOP_GOOGLE_CLIENT_SECRET: ${{ secrets.DESKTOP_GOOGLE_CLIENT_SECRET }}
+          DESKTOP_GOOGLE_CLIENT_ID: ${{ needs.prepare.outputs.channel == 'stable' && vars.DESKTOP_GOOGLE_CLIENT_ID || '' }}
+          DESKTOP_GOOGLE_CLIENT_SECRET: ${{ needs.prepare.outputs.channel == 'stable' && secrets.DESKTOP_GOOGLE_CLIENT_SECRET || '' }}
           DESKTOP_WINDOWS_PUBLISHER: ${{ vars.DESKTOP_WINDOWS_PUBLISHER }}
           PUBLISH: ${{ needs.prepare.outputs.channel == 'stable' }}
         run: |
@@ -436,8 +436,8 @@ jobs:
           GH_TOKEN: ${{ github.token }}
           DESKTOP_WINDOWS_PUBLISHER: ${{ vars.DESKTOP_WINDOWS_PUBLISHER }}
           DESKTOP_APPLE_TEAM: ${{ vars.DESKTOP_APPLE_TEAM }}
-          DESKTOP_GOOGLE_CLIENT_ID: ${{ vars.DESKTOP_GOOGLE_CLIENT_ID }}
-          DESKTOP_GOOGLE_CLIENT_SECRET: ${{ secrets.DESKTOP_GOOGLE_CLIENT_SECRET }}
+          DESKTOP_GOOGLE_CLIENT_ID: ${{ needs.prepare.outputs.channel == 'stable' && vars.DESKTOP_GOOGLE_CLIENT_ID || '' }}
+          DESKTOP_GOOGLE_CLIENT_SECRET: ${{ needs.prepare.outputs.channel == 'stable' && secrets.DESKTOP_GOOGLE_CLIENT_SECRET || '' }}
         run: |
           set -euo pipefail
           : "${DESKTOP_UPDATE_KEY_PEM:?Update signing key required}"

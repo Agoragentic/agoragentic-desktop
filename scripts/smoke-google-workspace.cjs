@@ -63,6 +63,8 @@ function fixtureFiles() {
     "      if (input.input.page === 'fixture-page') return {kind:'complete',data:{files:[{name:'Fixture Drive title',url:'https://drive.google.com/open?id=fixture'}]}};",
     "      return {kind:'complete',data:{files:[],incompleteSearch:true,nextPage:'fixture-page'}};",
     "    }",
+    "    if (input.operation === 'calendar.list') return { kind: 'complete', data: { events: [{",
+    "      title: 'Fixture calendar event', start: input.input.startTime, end: input.input.endTime }] } };",
     "    if (input.operation !== 'gmail.search') throw Error('Unexpected synthetic operation.');",
     "    if (input.input.query === 'wait for reply') return new Promise(resolve => { deferredResult = resolve; });",
     "    if (!approvalAsked) {",
@@ -171,6 +173,17 @@ async function smokeViewer(page) {
   assert.deepEqual(driveCalls.map(call => call.input.input), [{ query: "Fixture" }, { query: "Fixture", page: "fixture-page" }]);
   assert.equal(await page.evaluate(() => window.fixture.calls.some(call => call.action.startsWith("accounts:"))), false);
   receipt.checks.push("drive-title-prefix-incomplete-page-and-link-without-scope-expansion");
+
+  await page.getByLabel("Calendar start", { exact: true }).fill("2026-01-12T09:00");
+  await page.getByLabel("Calendar end", { exact: true }).fill("2026-01-12T10:00");
+  await clickButton(page, "List Calendar");
+  await page.getByRole("heading", { name: "Fixture calendar event", exact: true }).waitFor();
+  const calls = await page.evaluate(() => window.fixture.calls.filter(call => call.input?.operation === "calendar.list"));
+  assert.equal(calls.length, 1);
+  assert.equal(Date.parse(calls[0].input.input.endTime) - Date.parse(calls[0].input.input.startTime), 3600000);
+  await clickButton(page, "Close viewer");
+  await page.waitForFunction(() => document.querySelector("main").childElementCount === 0);
+  receipt.checks.push("calendar-time-window-and-close");
 }
 
 (async () => {
@@ -182,6 +195,9 @@ async function smokeViewer(page) {
   desktop = await _electron.launch({
     executablePath, args: packaged ? [] : [root], timeout: startupLeft(),
     env: { ...process.env, ELECTRON_RUN_AS_NODE: undefined,
+      // Never let a runner's runtime overrides conceal a broken package.
+      AGORAGENTIC_GOOGLE_CLIENT_ID: undefined, AGORAGENTIC_GOOGLE_DESKTOP_CLIENT_SECRET: undefined,
+      DESKTOP_GOOGLE_CLIENT_ID: undefined, DESKTOP_GOOGLE_CLIENT_SECRET: undefined,
       AGORAGENTIC_DESKTOP_DATA: profile, AGORAGENTIC_DESKTOP_TEST: "1" },
   });
   const page = await desktop.firstWindow({ timeout: startupLeft() });
@@ -196,6 +212,31 @@ async function smokeViewer(page) {
   });
   assert.equal(waitText, "Waiting for a local server slot");
   receipt.checks.push("workspace-serves-shared-status-module");
+  if (packaged && process.env.PUBLISH === "true") {
+    const ready = await page.evaluate(async () => {
+      const google = await window.workspace.accounts("status", { provider: "google" });
+      return google.configured && !google.connected && google.status === "ready";
+    });
+    assert.equal(ready, true, "Fresh installed profile must offer Google sign-in without a runner override");
+    receipt.checks.push("packaged-publisher-ready-before-sign-in");
+
+    // Check the controls people use. Do not start an OAuth grant during packaging.
+    await page.evaluate(async () => {
+      const { openAppPicker } = await import("workspace://desktop/welcome.js");
+      openAppPicker(window.workspace);
+    });
+    const picker = page.getByRole("dialog", { name: "Connect an app", exact: true });
+    for (const name of ["Gmail", "Google Calendar"]) {
+      const card = picker.getByRole("article").filter({ has: page.getByRole("heading", { name, exact: true }) });
+      await card.getByText("Sign in with Google in your browser", { exact: true }).waitFor();
+      const connect = card.getByRole("button", { name: "Connect", exact: true });
+      await connect.waitFor({ state: "visible" });
+      assert.ok(await connect.isEnabled(), name + " must offer direct Google sign-in");
+    }
+    await clickButton(picker, "Close");
+    await picker.waitFor({ state: "hidden" });
+    receipt.checks.push("gmail-and-calendar-connect-buttons-enabled");
+  }
   await smokeSupport(page);
 
   const viewerWindow = desktop.waitForEvent("window");

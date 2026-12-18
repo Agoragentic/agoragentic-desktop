@@ -11,5 +11,7 @@ if (!/^[A-Z0-9]{10}$/.test(team)) throw Error("Set DESKTOP_APPLE_TEAM before pac
 if (pkg.agoragentic.updateFeed !== "https://agoragentic.com/desktop/releases" || pkg.agoragentic.releaseRepo !== "Agoragentic/agoragentic-desktop") throw Error("Unexpected website release destination.");
 pkg.agoragentic.updatePublisher = publisher;
 pkg.agoragentic.updateTeamId = team;
-require("../src/release-oauth.cjs").applyPublisherOAuth(pkg,process.env);
+// This command is only used for stable releases. Preview builds remain account-optional.
+if (!require("../src/release-oauth.cjs").applyPublisherOAuth(pkg, process.env))
+  throw Error("Stable release requires DESKTOP_GOOGLE_CLIENT_ID and DESKTOP_GOOGLE_CLIENT_SECRET.");
 fs.writeFileSync(file, JSON.stringify(pkg, null, 2) + "\n");
