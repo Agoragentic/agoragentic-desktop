@@ -175,15 +175,27 @@ async function smokeViewer(page) {
 
 (async () => {
   const filename = fixtureFiles();
+  // A cold external drive can take longer than the default 30s to open the first window.
+  // Bound the entire startup separately from the 15s interaction checks.
+  const startBy = Date.now() + 145_000;
+  const startupLeft = () => Math.max(1, startBy - Date.now());
   desktop = await _electron.launch({
-    executablePath, args: packaged ? [] : [root], timeout: 45_000,
+    executablePath, args: packaged ? [] : [root], timeout: startupLeft(),
     env: { ...process.env, ELECTRON_RUN_AS_NODE: undefined,
       AGORAGENTIC_DESKTOP_DATA: profile, AGORAGENTIC_DESKTOP_TEST: "1" },
   });
-  const page = await desktop.firstWindow();
+  const page = await desktop.firstWindow({ timeout: startupLeft() });
   evidencePage = page;
   page.setDefaultTimeout(15_000);
   page.on("pageerror", error => receipt.errors.push(error.message));
+  // Test the real workspace protocol. Node file imports alone cannot catch a wrong module MIME type.
+  await page.waitForURL("workspace://desktop/index.html", { timeout: startupLeft() });
+  const waitText = await page.evaluate(async () => {
+    const { resourceWaitLabel } = await import("workspace://desktop/resource-wait-label.mjs");
+    return resourceWaitLabel("", "server-busy");
+  });
+  assert.equal(waitText, "Waiting for a local server slot");
+  receipt.checks.push("workspace-serves-shared-status-module");
   await smokeSupport(page);
 
   const viewerWindow = desktop.waitForEvent("window");
