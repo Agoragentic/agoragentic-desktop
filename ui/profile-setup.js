@@ -46,8 +46,21 @@ export function appendProfileSetupCard(article, app, message) {
       const live = new Map((st.connected || []).map((c) => [c.id, { ...c, status: c.status || "connected", connected: c.connected !== false }]));
       const mergeDirect = (provider, ids) => {
         const snapshot = direct[provider];
-        if (!snapshot || !["connected", "pending", "error"].includes(snapshot.status)) return;
-        for (const id of ids) live.set(id, { id, label: LABELS[id] || id, status: snapshot.status, error: snapshot.error || null, direct: provider, canLearn: false });
+        if (!snapshot) {
+          if (provider === "google") for (const id of ids) live.delete(id);
+          return;
+        }
+        for (const id of ids) {
+          let status = snapshot.status;
+          if (provider === "google") {
+            // Ignore legacy managed rows and stale setup snapshots after a grant changes.
+            live.delete(id);
+            if (snapshot.connected && Array.isArray(snapshot.googleServices) && snapshot.googleServices.includes(id)) status = "connected";
+            else if (status !== "pending" && status !== "error") continue;
+          }
+          if (["connected", "pending", "error"].includes(status))
+            live.set(id, { id, label: LABELS[id] || id, status, error: snapshot.error || null, direct: provider, canLearn: false });
+        }
       };
       mergeDirect("google", ["gmail", "googlecalendar"]);
       mergeDirect("github", ["github"]);
@@ -68,7 +81,12 @@ export function appendProfileSetupCard(article, app, message) {
             status.textContent = "Opening " + (LABELS[id] || id) + "…";
             try {
               const directProvider = id === "gmail" || id === "googlecalendar" ? "google" : id === "github" ? "github" : null;
-              if (directProvider && typeof app.accounts === "function" && direct[directProvider]?.configured) await app.accounts("connect", { provider: directProvider });
+              if (directProvider === "google" && !direct.google?.configured) {
+                status.textContent = "Google sign-in is unavailable. Check Google setup in Connections.";
+                app.openConnections?.();
+                return;
+              }
+              if (directProvider && typeof app.accounts === "function" && direct[directProvider]?.configured) await app.accounts("connect", directProvider === "google" ? { provider: "google", googleService: id } : { provider: directProvider });
               else {
                 const snap = await app.managed("snapshot");
                 if (!snap.configured) { status.textContent = "Add your Composio key in Connections first, then connect here."; app.openConnections?.(); return; }

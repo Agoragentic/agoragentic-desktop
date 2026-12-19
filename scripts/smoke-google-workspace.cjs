@@ -50,7 +50,7 @@ function fixtureFiles() {
     "    if (action === 'start') {",
     "      const id = 'viewer-' + ++nextSession;",
     "      sessions.add(id);",
-    "      return { id, expiresAt: new Date(Date.now() + (nextSession === 3 ? 1200 : 300_000)).toISOString() };",
+    "      return { id, googleServices: [\"gmail\", \"googlecalendar\", \"googledrive\"], expiresAt: new Date(Date.now() + (nextSession === 3 ? 1200 : 300_000)).toISOString() };",
     "    }",
     "    if (action === 'close') { sessions.delete(input.id); return true; }",
     "    if (!sessions.has(input.id)) throw Error('Unknown synthetic viewer session.');",
@@ -106,7 +106,7 @@ async function smokeDirectGoogleMenus(page) {
     openAppPicker({
       accounts: async (action, { provider }) => {
         if (action !== "status") throw Error("Unexpected account change");
-        return { configured: provider === "google", connected: provider === "google" };
+        return { configured: provider === "google", connected: provider === "google", googleServices: ["gmail", "googlecalendar"] };
       },
       managed: async () => ({ configured: false, providers: [] }),
       googleWorkspace: async () => { throw Error("Opening a shortcut must not start a read"); },

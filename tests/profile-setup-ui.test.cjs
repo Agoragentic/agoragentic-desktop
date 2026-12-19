@@ -54,9 +54,10 @@ test("profile setup reflects live Google pending, success, error and disconnect 
   assert.match(text(article), /Connecting…/);
   assert.equal(button(article, "Done").disabled, true);
 
-  direct = { ...direct, connected: true, status: "connected" }; onState(); await tick();
+  direct = { ...direct, connected: true, status: "connected", googleServices: ["gmail"] }; onState(); await tick();
   assert.match(text(article), /Connected/);
   assert.match(text(article), /viewer only/);
+  assert.equal(flatten(article).filter(x => x.tagName === "span" && x.textContent.includes("viewer only")).length, 1);
   assert.match(text(article), /not used for profile learning/);
   assert.equal(button(article, "Done").disabled, false);
 

@@ -183,7 +183,7 @@ test("setup counts only its choices and requires a native Google grant for viewe
   await h.setup.rpc("apps", { decision: "done" });
   assert.equal(h.messages()[0].setupResult, "Skip for now");
   const active = profileSetupConnectedApps({ providers: [...providers, { id: "outlook", label: "Outlook", connected: true }] }, {
-    google: { status: "connected" }, github: { connected: true },
+    google: { status: "connected", googleServices: ["gmail", "googlecalendar"] }, github: { connected: true },
   });
   assert.deepEqual(active.map(({ id, canLearn }) => [id, canLearn]), [
     ["outlook", true], ["gmail", false], ["googlecalendar", false], ["github", false],

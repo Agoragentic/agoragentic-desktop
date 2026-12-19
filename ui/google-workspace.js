@@ -38,6 +38,7 @@ export function mountGoogleWorkspace(root, app, { onClose } = {}) {
     session = null;
     pendingApproval = null;
     lastRequest = null;
+    for (const key of Object.keys(drafts)) drafts[key] = "";
     closeHost(old?.id);
     render(message);
   };
@@ -54,7 +55,7 @@ export function mountGoogleWorkspace(root, app, { onClose } = {}) {
     if (message) statusLine.textContent = message;
     if (!session) {
       body.append(
-        make("p", "muted", "Open a temporary five-minute, read-only view of Gmail, Drive metadata, or Calendar. Nothing is copied into chat, memory, or backups."),
+        make("p", "muted", "Open a five-minute read-only view of the Google services you connected. Nothing is copied into chat, memory, or backups."),
         make("p", "muted", "The account connection remains optional; this viewer starts only when you choose it."),
       );
       const start = make("button", "btn primary", "Start read-only Workspace view");
@@ -78,26 +79,29 @@ export function mountGoogleWorkspace(root, app, { onClose } = {}) {
       form.addEventListener("submit", event => { event.preventDefault(); void request(operation, { query: input.value.trim() }); });
       forms.append(form);
     };
-    addSearch("Search Gmail", "gmail.search", "Search Gmail (for example: from:team@example.com)", "gmail");
-    addSearch("Search Drive", "drive.search", "Start of Drive file title", "drive");
-    const calendar = make("form", "google-workspace-form");
-    const start = make("input"); start.type = "datetime-local"; start.setAttribute("aria-label", "Calendar start");
-    const end = make("input"); end.type = "datetime-local"; end.setAttribute("aria-label", "Calendar end");
-    start.required = end.required = true; start.value = drafts.start; end.value = drafts.end;
-    start.addEventListener("input", () => { drafts.start = start.value; });
-    end.addEventListener("input", () => { drafts.end = end.value; });
-    const calendarButton = make("button", "btn", "List Calendar"); calendarButton.type = "submit";
-    calendar.append(start, end, calendarButton);
-    calendar.addEventListener("submit", event => {
-      event.preventDefault();
-      const from = Date.parse(start.value), to = Date.parse(end.value);
-      if (!Number.isFinite(from) || !Number.isFinite(to) || to <= from || to - from > 31 * 86400000) {
-        statusLine.textContent = "Choose a start and end within a 31-day window."; return;
-      }
-      void request("calendar.list", { startTime: new Date(from).toISOString(), endTime: new Date(to).toISOString() });
-    });
-    forms.append(calendar);
-    body.append(forms, make("p", "muted", "Drive matches the start of file titles in My Drive and files shared with you outside shared drives."));
+    if (session.services.has("gmail")) addSearch("Search Gmail", "gmail.search", "Search Gmail (for example: from:team@example.com)", "gmail");
+    if (session.services.has("googledrive")) addSearch("Search Drive", "drive.search", "Start of Drive file title", "drive");
+    if (session.services.has("googlecalendar")) {
+      const calendar = make("form", "google-workspace-form");
+      const start = make("input"); start.type = "datetime-local"; start.setAttribute("aria-label", "Calendar start");
+      const end = make("input"); end.type = "datetime-local"; end.setAttribute("aria-label", "Calendar end");
+      start.required = end.required = true; start.value = drafts.start; end.value = drafts.end;
+      start.addEventListener("input", () => { drafts.start = start.value; });
+      end.addEventListener("input", () => { drafts.end = end.value; });
+      const calendarButton = make("button", "btn", "List Calendar"); calendarButton.type = "submit";
+      calendar.append(start, end, calendarButton);
+      calendar.addEventListener("submit", event => {
+        event.preventDefault();
+        const from = Date.parse(start.value), to = Date.parse(end.value);
+        if (!Number.isFinite(from) || !Number.isFinite(to) || to <= from || to - from > 31 * 86400000) {
+          statusLine.textContent = "Choose a start and end within a 31-day window."; return;
+        }
+        void request("calendar.list", { startTime: new Date(from).toISOString(), endTime: new Date(to).toISOString() });
+      });
+      forms.append(calendar);
+    }
+    body.append(forms);
+    if (session.services.has("googledrive")) body.append(make("p", "muted", "Drive matches the start of file titles in My Drive and files shared with you outside shared drives."));
     for (const control of forms.querySelectorAll("button, input")) control.disabled = busy || Boolean(pendingApproval);
     if (pendingApproval) renderApproval(body);
     else if (["complete", "data"].includes(lastRequest?.result?.kind)) renderResult(body, lastRequest.operation, lastRequest.input, lastRequest.result);
@@ -211,7 +215,20 @@ export function mountGoogleWorkspace(root, app, { onClose } = {}) {
       if (token !== generation || closed) { closeHost(started?.id); return; }
       const expiresAt = typeof started?.expiresAt === "number" ? started.expiresAt : Date.parse(started?.expiresAt || "");
       if (!started?.id || !Number.isFinite(expiresAt)) throw Error("Workspace viewer did not return a valid temporary session.");
-      session = { id: started.id, expiresAt };
+      const services = new Set(Array.isArray(started.googleServices) ? started.googleServices : []);
+      if (!["gmail", "googledrive", "googlecalendar"].some(id => services.has(id))) {
+        closeHost(started.id);
+        throw Error("Connect a Google service to use this viewer.");
+      }
+      session = { id: started.id, expiresAt, services };
+      if (services.has("googlecalendar")) {
+        // datetime-local expects wall time. Keep user edits through subsequent renders.
+        const localMinute = date => new Date(date.getTime() - date.getTimezoneOffset() * 60000).toISOString().slice(0, 16);
+        const from = new Date(), to = new Date(from);
+        to.setHours(from.getHours() + 1);
+        drafts.start = localMinute(from);
+        drafts.end = localMinute(to);
+      }
       busy = false;
       const remaining = Math.max(0, session.expiresAt - Date.now());
       expiryTimer = setTimeout(() => { if (session?.id === started.id) reset("The five-minute Workspace view expired. Start it again to reconnect."); }, remaining);

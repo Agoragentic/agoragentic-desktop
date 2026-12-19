@@ -4,7 +4,7 @@ const PROVIDERS = [
   ["gmail", "Gmail", "Email search and read-only message context"],
   ["github", "GitHub", "Repositories, issues, and public work context"],
   ["notion", "Notion", "Pages and workspace context"],
-  ["googledrive", "Google Drive", "File metadata and selected documents"],
+  ["googledrive", "Google Drive", "File titles and metadata only"],
   ["googlecalendar", "Google Calendar", "Read-only events and availability"],
   ["slack", "Slack", "Read-only channels and messages"],
   ["outlook", "Outlook", "Read-only mail and calendar context"],
@@ -160,10 +160,14 @@ export async function mountConnectedApps(root, app, { continueToLocal, picker = 
   function directState(id) {
     const p = DIRECT[id], d = p && direct[p];
     if (!d || (!d.configured && !d.connected)) return null;
-    return { id, direct: p, connected: d.connected === true, status: d.status === "pending" ? "pending" : d.connected ? "connected" : "ready", error: d.error || null, canRead: false };
+    const connected = d.connected === true && (p !== "google" ||
+      (Array.isArray(d.googleServices) && d.googleServices.includes(id)));
+    return { id, direct: p, connected, status: d.status === "pending" ? "pending" : connected ? "connected" : "ready", error: d.error || null, canRead: false };
   }
   function providerState(id) {
     const viaComposio = state.providers.find((item) => item.id === id);
+    // An older managed Google link is not a grant for the native Workspace viewer.
+    if (DIRECT[id] === "google") return directState(id) || { id, connected: false, status: "not_configured" };
     if (viaComposio && isConnected(viaComposio)) return viaComposio;
     return (
       directState(id) || viaComposio || {
@@ -238,6 +242,8 @@ export async function mountConnectedApps(root, app, { continueToLocal, picker = 
       const { source, scope, lastReadAt } = current.evidence;
       const proof = lastReadAt ? "Last successful read " + new Date(lastReadAt).toLocaleString() : "No successful read recorded";
       info.append(make("p", "muted", [source, scope, current.canRead && proof].filter(Boolean).join(" · ")));
+    } else if (connected && current.direct === "google") {
+      info.append(make("p", "muted", "Read-only viewer · No agent access"));
     } else if (connected && current.direct) {
       info.append(make("p", "muted", "Direct sign-in · Access depends on the permissions you granted for this service."));
     } else if (current.evidence?.previousReadAt) {
@@ -247,10 +253,13 @@ export async function mountConnectedApps(root, app, { continueToLocal, picker = 
       info.append(make("p", "status", "Connection " + current.evidence.connection + ". Reconnect to use this account."));
     }
     if (id === "slack" || id === "discordbot") info.append(make("p", "muted", "Bot replies in channels are configured separately."));
-    const missingGoogle = DIRECT[id] === "google" && direct.google?.configured === false && !connected && !state.configured;
+    const missingGoogle = DIRECT[id] === "google" && !direct.google?.configured && !connected;
     if (missingGoogle) info.append(make("p","app-signin is-advanced","Google sign-in is unavailable in this build because publisher setup is not configured. You can use Advanced account setup with your own Google Desktop OAuth client."));
-    if (current.direct && !connected) info.append(make("p", "app-signin", "Sign in with " + SIGN_IN[current.direct] + " in your browser"));
-    else if (!connected && !current.direct && !state.configured) info.append(make("p", "app-signin is-advanced", "Connects through Composio (needs a key)"));
+    if (current.direct === "google" && !connected) {
+      const detail = id === "gmail" ? "Read messages and settings" : id === "googledrive" ? "Search file names and metadata" : "View calendar events";
+      info.append(make("p", "app-signin", detail + (direct.google.connected ? ". Review existing permissions again in Google." : ". Sign in with Google.")));
+    } else if (current.direct && !connected) info.append(make("p", "app-signin", "Sign in with " + SIGN_IN[current.direct] + " in your browser"));
+    else if (!missingGoogle && !connected && !current.direct && !state.configured) info.append(make("p", "app-signin is-advanced", "Connects through Composio (needs a key)"));
     if (current.error) info.append(make("p", "status error", current.error));
     card.append(brandTile(id, label), info);
 
@@ -275,11 +284,17 @@ export async function mountConnectedApps(root, app, { continueToLocal, picker = 
       connect.type = "button";
       connect.disabled = pending || missingGoogle;
       if (missingGoogle) connect.textContent = "Publisher setup needed";
+      if (current.direct === "google" && direct.google.connected && !direct.google.googleServices?.length) {
+        const reset = make("button", "btn", "Disconnect Google");
+        reset.type = "button";
+        reset.addEventListener("click", () => changeConnection("disconnect", reset));
+        actions.append(reset);
+      }
       connect.addEventListener("click", async () => {
         connect.disabled = true;
         try {
           if (current.direct) {
-            await app.accounts("connect", { provider: current.direct });
+            await app.accounts("connect", current.direct === "google" ? { provider: "google", googleService: id } : { provider: current.direct });
             app.notify?.("Finish signing in with " + SIGN_IN[current.direct] + " in your browser.");
             await refreshState();
             return;
@@ -378,7 +393,7 @@ export async function mountConnectedApps(root, app, { continueToLocal, picker = 
         scope.append(allow, document.createTextNode("Share this account’s reports with child agents"));
         pop.append(scope);
       }
-      if (current.direct === "google" && (id === "gmail" || id === "googlecalendar") && typeof app.googleWorkspace === "function") {
+      if (current.direct === "google" && typeof app.googleWorkspace === "function") {
         const workspace = make("button", "btn", "Open read-only Workspace");
         workspace.type = "button";
         workspace.title = "Temporary Gmail, Drive metadata and Calendar view; no agent imports or automations.";
@@ -387,6 +402,10 @@ export async function mountConnectedApps(root, app, { continueToLocal, picker = 
       }
       const disconnect = make("button", "btn app-disconnect", "Disconnect");
       disconnect.type = "button";
+      if (current.direct === "google") {
+        disconnect.textContent = "Disconnect Google";
+        pop.append(make("p", "muted", "Disconnecting removes access for all linked Google services."));
+      }
       disconnect.addEventListener("click", () => changeConnection("disconnect", disconnect));
       pop.append(disconnect);
       menu.append(toggle, pop);

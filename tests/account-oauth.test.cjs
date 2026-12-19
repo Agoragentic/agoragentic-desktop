@@ -92,76 +92,60 @@ function googleFixture(t, routes, oauthOptions = {}) {
   return { ...h, oauth, invalidations, expire, connect, complete, decline, callbackWith };
 }
 
-test("Google full Drive read scope requires this connection's explicit Boolean opt-in", async t => {
+test("Google service consent is explicit, narrow, and upgrades legacy Calendar grants", async t => {
   const f = googleFixture(t, (url, init) => {
-    if (url === ENDPOINTS.google.user) return { sub: "person" };
+    if (url === ENDPOINTS.google.user) return { sub: "person", email: " Person@Example.TEST " };
     const code = init.body.get("code");
-    if (init.body.get("grant_type") === "refresh_token")
-      return { access_token: "renewed", expires_in: 3600, scope: driveRead + " " + driveContentRead };
-    return {
-      access_token: code, refresh_token: "renew-" + code, expires_in: 3600,
-      // Model a provider returning the older broad scope on a later normal connect.
-      ...(code === "normal" ? { scope: driveRead + " " + driveContentRead } : {}),
-    };
+    return { access_token: code, refresh_token: "renew-" + code, expires_in: 3600,
+      scope: code === "legacy" ? "https://www.googleapis.com/auth/calendar.readonly" : undefined };
   });
   const scopes = auth => auth.searchParams.get("scope").split(" ");
-  const defaultScopes = scopes(await f.connect("default"));
-  assert.ok(defaultScopes.includes(driveRead));
-  assert.ok(!defaultScopes.includes(driveContentRead));
-  assert.deepEqual(scopes(await f.connect("false", { driveReadAccess: false })), defaultScopes);
-
-  const optedIn = await f.connect("opt-in", { driveReadAccess: true });
-  assert.deepEqual(scopes(optedIn), [...defaultScopes, driveContentRead].sort());
-  const broad = await f.oauth.acquireGoogleGrant();
-  assert.ok(broad.scopes.includes(driveContentRead));
-
-  assert.deepEqual(scopes(await f.connect("normal")), defaultScopes);
-  assert.equal(broad.signal.aborted, true);
-  assert.deepEqual((await f.oauth.acquireGoogleGrant()).scopes, [driveRead]);
-  f.expire();
-  const renewed = await f.oauth.acquireGoogleGrant();
-  assert.equal(renewed.accessToken, "renewed");
-  assert.deepEqual(renewed.scopes, [driveRead]);
+  const first = await f.connect("first", { googleService: "gmail" });
+  assert.ok(scopes(first).includes(gmailRead));
+  assert.ok(!scopes(first).includes(driveContentRead));
+  assert.equal(f.getState().accounts.google.account.email, "person@example.test");
+  const legacy = await f.connect("legacy", { googleService: "googlecalendar" });
+  assert.ok(scopes(legacy).includes("https://www.googleapis.com/auth/calendar.events.readonly"));
+  assert.ok(!scopes(legacy).includes("https://www.googleapis.com/auth/calendar.readonly"));
+  assert.deepEqual((await f.oauth.acquireGoogleGrant()).scopes,
+    ["https://www.googleapis.com/auth/calendar.events.readonly"]);
 });
 
-test("invalid Drive opt-in values and providers leave the current grant intact", async t => {
+test("invalid or unqualified Google services leave the current grant intact", async t => {
   const f = googleFixture(t, (url, init) => url === ENDPOINTS.google.user
     ? { sub: "person" } : { access_token: init.body.get("code"), expires_in: 3600 });
-  await f.connect("default");
+  await f.connect("default", { googleService: "gmail" });
   const before = await f.oauth.acquireGoogleGrant();
   for (const input of [
-    { provider: "google", driveReadAccess: "true" },
-    { provider: "google", driveReadAccess: 1 },
-    { provider: "google", driveReadAccess: null },
-    { provider: "github", driveReadAccess: true },
-    { provider: "github", driveReadAccess: false },
+    { provider: "google" },
+    { provider: "google", googleService: "invalid" },
   ]) {
-    await assert.rejects(f.oauth.rpc("connect", input), /Boolean Google sign-in option/);
+    await assert.rejects(f.oauth.rpc("connect", input), /Choose one Google service/);
   }
   assert.equal(f.opened.length, 1);
   assert.equal(f.invalidations.length, 0);
   assert.equal(f.oauth.isGoogleGrantCurrent(before), true);
 });
 
-test("declined Google Drive opt-in and narrower token scopes never add broader access", async t => {
+test("declined Google service consent never adds access", async t => {
   let exchanges = 0;
   const f = googleFixture(t, (url, init) => {
     if (url === ENDPOINTS.google.user) return { sub: "person" };
     exchanges++;
     return { access_token: init.body.get("code"), scope: driveRead, expires_in: 3600 };
   });
-  await f.oauth.rpc("connect", { provider: "google", driveReadAccess: true });
+  await f.oauth.rpc("connect", { provider: "google", googleService: "googledrive" });
   await f.decline();
   assert.equal(exchanges, 0);
   await assert.rejects(f.oauth.acquireGoogleGrant(), /Connect Google Workspace/);
 
-  const auth = await f.connect("narrowed", { driveReadAccess: true });
-  assert.ok(auth.searchParams.get("scope").split(" ").includes(driveContentRead));
+  const auth = await f.connect("narrowed", { googleService: "googledrive" });
+  assert.ok(auth.searchParams.get("scope").split(" ").includes(driveRead));
   assert.equal(exchanges, 1);
   assert.deepEqual((await f.oauth.acquireGoogleGrant()).scopes, [driveRead]);
 });
 
-test("declining Google Drive opt-in preserves the current metadata-only grant", async t => {
+test("declining Google service consent preserves the current grant", async t => {
   const providerCalls = [];
   const f = googleFixture(t, (url, init) => {
     providerCalls.push(url);
@@ -169,11 +153,11 @@ test("declining Google Drive opt-in preserves the current metadata-only grant", 
     assert.equal(url, ENDPOINTS.google.token);
     return { access_token: init.body.get("code"), scope: driveRead, expires_in: 3600 };
   });
-  await f.connect("metadata-only");
+  await f.connect("metadata-only", { googleService: "googledrive" });
   const original = await f.oauth.acquireGoogleGrant();
   const savedAccount = structuredClone(f.getState().accounts.google);
 
-  await f.oauth.rpc("connect", { provider: "google", driveReadAccess: true });
+  await f.oauth.rpc("connect", { provider: "google", googleService: "gmail" });
   assert.equal(original.signal.aborted, true);
   await assert.rejects(f.oauth.acquireGoogleGrant(), /Connect Google Workspace/);
   await f.decline();
@@ -196,7 +180,7 @@ test("fresh Google grants bind verified identity, actual granted scope and fresh
     };
     return { sub: init.headers.Authorization.replace("Bearer ", ""), email: "fixture@example.test" };
   });
-  const auth = await f.connect("first");
+  const auth = await f.connect("first", { googleService: "gmail" });
   assert.doesNotMatch(auth.searchParams.get("scope"), /gmail\.send/);
   const first = await f.oauth.acquireGoogleGrant();
   assert.equal(first.accountKey, "first");
@@ -208,7 +192,7 @@ test("fresh Google grants bind verified identity, actual granted scope and fresh
   assert.equal(redact.refreshToken, undefined);
   assert.equal(redact.grantId, undefined);
 
-  const pending = await f.oauth.rpc("connect", { provider: "google" });
+  const pending = await f.oauth.rpc("connect", { provider: "google", googleService: "gmail" });
   assert.equal(pending.connected, false);
   assert.equal(first.signal.aborted, true);
   await assert.rejects(f.oauth.acquireGoogleGrant(), /Connect Google Workspace/);
@@ -240,12 +224,12 @@ test("a stale refresh cannot repopulate state or delete the next grant's shared 
     nextStarted.resolve(init.signal);
     return nextReply.promise;
   });
-  await f.connect("old");
+  await f.connect("old", { googleService: "gmail" });
   f.expire();
   const stale = f.oauth.acquireGoogleGrant();
   const rejectsStale = assert.rejects(stale);
   const oldSignal = await oldStarted.promise;
-  await f.connect("new");
+  await f.connect("new", { googleService: "gmail" });
   assert.equal(oldSignal.aborted, true);
   f.expire();
   const current = f.oauth.acquireGoogleGrant();
@@ -273,7 +257,7 @@ test("narrowed refresh aborts the old grant and caller cancellation does not abo
     started.resolve(init.signal);
     return refreshed.promise;
   });
-  await f.connect("old");
+  await f.connect("old", { googleService: "gmail" });
   const old = await f.oauth.acquireGoogleGrant();
   f.expire();
   const cancellation = new AbortController();
@@ -289,7 +273,7 @@ test("narrowed refresh aborts the old grant and caller cancellation does not abo
   await rejectsWaiting;
   assert.equal(old.signal.aborted, true);
   const narrowed = await f.oauth.acquireGoogleGrant();
-  assert.deepEqual(narrowed.scopes, [driveRead]);
+  assert.deepEqual(narrowed.scopes, []);
   assert.notEqual(narrowed.generation, old.generation);
   assert.equal(f.invalidations.at(-1).reason, "scopes");
 });
@@ -304,7 +288,7 @@ test("disconnect invalidates before remote revoke; failure stays disconnected an
     if (url === ENDPOINTS.google.user) return { sub: "person" };
     return { access_token: "access", refresh_token: "refresh", scope: gmailRead, expires_in: 3600 };
   });
-  await f.connect("first");
+  await f.connect("first", { googleService: "gmail" });
   const old = await f.oauth.acquireGoogleGrant();
   const disconnecting = f.oauth.disconnect("google");
   const revoke = await revokeStarted.promise;
@@ -313,13 +297,13 @@ test("disconnect invalidates before remote revoke; failure stays disconnected an
   assert.equal(old.signal.aborted, true);
   assert.equal(f.oauth.isGoogleGrantCurrent(old), false);
   assert.equal(f.getState().accounts.google, undefined);
-  await assert.rejects(f.oauth.rpc("connect", { provider: "google" }), /disconnect to finish/);
+  await assert.rejects(f.oauth.rpc("connect", { provider: "google", googleService: "gmail" }), /disconnect to finish/);
   revokeReply.resolve(new Response("private provider message", { status: 503 }));
   const status = await disconnecting;
   assert.equal(status.connected, false);
   assert.match(status.error, /remote revocation could not be confirmed/);
   assert.doesNotMatch(status.error, /private provider message/);
-  await f.connect("fresh");
+  await f.connect("fresh", { googleService: "gmail" });
   const current = await f.oauth.acquireGoogleGrant();
   assert.equal(f.oauth.invalidateGoogleGrant(old), false);
   assert.equal(f.oauth.invalidateGoogleGrant(current), true);
@@ -337,7 +321,7 @@ test("invalid_grant on refresh clears the exact proved grant, and legacy OAuth t
   });
   f.updateState(s => { s.accounts.google = { token: "enc:legacy", account: { id: "person" } }; });
   await assert.rejects(f.oauth.acquireGoogleGrant(), /Connect Google Workspace/);
-  await f.connect("fresh");
+  await f.connect("fresh", { googleService: "gmail" });
   const proof = await f.oauth.acquireGoogleGrant();
   f.expire();
   await assert.rejects(f.oauth.acquireGoogleGrant(), /authorization expired/);
@@ -349,7 +333,7 @@ test("invalid_grant on refresh clears the exact proved grant, and legacy OAuth t
 test("cancel, configure and close invalidate outstanding Google grant proofs", async t => {
   const f = googleFixture(t, url => url === ENDPOINTS.google.user
     ? { sub: "person" } : { access_token: "access", scope: gmailRead, expires_in: 3600 });
-  await f.connect("first");
+  await f.connect("first", { googleService: "gmail" });
   const first = await f.oauth.acquireGoogleGrant();
   await f.oauth.rpc("cancel", { provider: "google" });
   assert.equal(first.signal.aborted, true);
@@ -358,7 +342,7 @@ test("cancel, configure and close invalidate outstanding Google grant proofs", a
   assert.equal(f.oauth.invalidateGoogleGrant(first), false);
   await f.oauth.rpc("configure", { provider: "google", clientId: "other" });
   assert.equal(second.signal.aborted, true);
-  await f.connect("fresh");
+  await f.connect("fresh", { googleService: "gmail" });
   const third = await f.oauth.acquireGoogleGrant();
   f.oauth.close();
   assert.equal(third.signal.aborted, true);
@@ -388,7 +372,7 @@ test("Google uses a real ephemeral loopback callback with PKCE/state and stores 
     decrypt: (v) => v.replace(/^enc:/, ""),
   });
   await oauth.rpc("configure", { provider: "google", clientId: "cid" });
-  const pending = await oauth.rpc("connect", { provider: "google" });
+  const pending = await oauth.rpc("connect", { provider: "google", googleService: "gmail" });
   assert.equal(pending.status, "pending");
   assert.match(h.opened[0], /code_challenge_method=S256/);
   const opened = new URL(h.opened[0]);
@@ -425,7 +409,7 @@ test("Google loopback failures expose a fixed token stage and numeric status wit
   const f = googleFixture(t, (url) => url === ENDPOINTS.google.token
     ? Response.json({ error: "invalid_client", error_description: secret }, { status: 404 })
     : { sub: "unused" });
-  await f.oauth.rpc("connect", { provider: "google" });
+  await f.oauth.rpc("connect", { provider: "google", googleService: "gmail" });
   await f.callbackWith({ code: "authorization-code" }, 400);
   const status = await f.oauth.rpc("status", { provider: "google" });
   assert.match(status.error, /^Google token exchange failed \(HTTP 404\)\.$/);
@@ -439,7 +423,7 @@ test("Google profile and local persistence failures are classified without leaki
   const profile = googleFixture(t, (url) => url === ENDPOINTS.google.user
     ? Response.json({ error: profileSecret }, { status: 401 })
     : { access_token: "access", refresh_token: "refresh", expires_in: 3600 });
-  await profile.oauth.rpc("connect", { provider: "google" });
+  await profile.oauth.rpc("connect", { provider: "google", googleService: "gmail" });
   await profile.callbackWith({ code: "authorization-code" }, 400);
   const profileStatus = await profile.oauth.rpc("status", { provider: "google" });
   assert.match(profileStatus.error, /^Google account lookup failed \(HTTP 401\)\.$/);
@@ -450,7 +434,7 @@ test("Google profile and local persistence failures are classified without leaki
   const saved = googleFixture(t, () => ({ sub: "person", email: "a@example.com", access_token: "access", refresh_token: "refresh", expires_in: 3600 }), {
     updateState: () => { throw Error(persistenceSecret); },
   });
-  await saved.oauth.rpc("connect", { provider: "google" });
+  await saved.oauth.rpc("connect", { provider: "google", googleService: "gmail" });
   await saved.callbackWith({ code: "authorization-code" }, 400);
   const savedStatus = await saved.oauth.rpc("status", { provider: "google" });
   assert.equal(savedStatus.error, "Google sign-in could not save the connection on this computer.");
@@ -463,7 +447,7 @@ test("Google malformed authorization scopes are not reported as persistence fail
   const malformed = googleFixture(t, (url) => url === ENDPOINTS.google.user
     ? { sub: "person", email: "a@example.com" }
     : { access_token: "access", refresh_token: "refresh", expires_in: 3600, scope: scopeSecret.repeat(500) });
-  await malformed.oauth.rpc("connect", { provider: "google" });
+  await malformed.oauth.rpc("connect", { provider: "google", googleService: "gmail" });
   await malformed.callbackWith({ code: "authorization-code" }, 400);
   const status = await malformed.oauth.rpc("status", { provider: "google" });
   assert.equal(status.error, "Google authorization scopes were invalid.");
@@ -477,7 +461,7 @@ test("Google loopback classifies credential protection and invalid identity fail
   const protectedGrant = googleFixture(t, () => ({ sub: "person", email: "a@example.com", access_token: "access", refresh_token: "refresh", expires_in: 3600 }), {
     encrypt: () => { throw Error(credentialSecret); },
   });
-  await protectedGrant.oauth.rpc("connect", { provider: "google" });
+  await protectedGrant.oauth.rpc("connect", { provider: "google", googleService: "gmail" });
   await protectedGrant.callbackWith({ code: "authorization-code" }, 400);
   const protectedStatus = await protectedGrant.oauth.rpc("status", { provider: "google" });
   assert.equal(protectedStatus.error, "Google sign-in could not protect credentials on this computer.");
@@ -488,7 +472,7 @@ test("Google loopback classifies credential protection and invalid identity fail
   const invalidIdentity = googleFixture(t, (url) => url === ENDPOINTS.google.user
     ? { sub: "", email: identitySecret }
     : { access_token: "access", refresh_token: "refresh", expires_in: 3600 });
-  await invalidIdentity.oauth.rpc("connect", { provider: "google" });
+  await invalidIdentity.oauth.rpc("connect", { provider: "google", googleService: "gmail" });
   await invalidIdentity.callbackWith({ code: "authorization-code" }, 400);
   const identityStatus = await invalidIdentity.oauth.rpc("status", { provider: "google" });
   assert.equal(identityStatus.error, "Google account identity was invalid.");
@@ -498,7 +482,7 @@ test("Google loopback classifies credential protection and invalid identity fail
 
 test("Google cancellation and unexpected callback failures use fixed diagnostics", async t => {
   const canceled = googleFixture(t, () => ({ sub: "unused" }));
-  await canceled.oauth.rpc("connect", { provider: "google" });
+  await canceled.oauth.rpc("connect", { provider: "google", googleService: "gmail" });
   await canceled.decline();
   assert.equal((await canceled.oauth.rpc("status", { provider: "google" })).error, "Google sign-in was cancelled.");
 
@@ -507,7 +491,7 @@ test("Google cancellation and unexpected callback failures use fixed diagnostics
     if (url === ENDPOINTS.google.token) throw Error(networkSecret);
     return { sub: "unused" };
   });
-  await failed.oauth.rpc("connect", { provider: "google" });
+  await failed.oauth.rpc("connect", { provider: "google", googleService: "gmail" });
   await failed.callbackWith({ code: "authorization-code" }, 400);
   const failedStatus = await failed.oauth.rpc("status", { provider: "google" });
   assert.equal(failedStatus.error, "Google token exchange failed.");
@@ -567,7 +551,7 @@ test("stale Google callback cannot complete after cancel", async () => {
   );
   const oauth = createAccountOAuth({ ...h, cli: null });
   await oauth.rpc("configure", { provider: "google", clientId: "cid" });
-  await oauth.rpc("connect", { provider: "google" });
+  await oauth.rpc("connect", { provider: "google", googleService: "gmail" });
   await oauth.rpc("cancel", { provider: "google" });
   assert.equal(
     (await oauth.rpc("status", { provider: "google" })).connected,
@@ -582,10 +566,10 @@ test("a build's own Google client makes Google ready with nothing to paste, and 
   const opened = [];
   const oauth = createAccountOAuth({ ...h, env: {}, cli: null, build: { googleClientId: "pub.apps.googleusercontent.com", googleClientSecret: "not-secret-desktop" }, openExternal: async (u) => { opened.push(u); } });
   assert.equal((await oauth.rpc("status", { provider: "google" })).status, "ready");
-  await oauth.rpc("connect", { provider: "google" });
+  await oauth.rpc("connect", { provider: "google", googleService: "googlecalendar" });
   const u = new URL(opened[0]);
   assert.equal(u.searchParams.get("client_id"), "pub.apps.googleusercontent.com");
-  assert.match(u.searchParams.get("scope"), /calendar\.readonly/);
+  assert.match(u.searchParams.get("scope"), /calendar\.events\.readonly/);
   await oauth.rpc("cancel", { provider: "google" });
   const none = createAccountOAuth({ ...harness(() => ({})), env: {}, cli: null });
   assert.equal((await none.rpc("status", { provider: "google" })).status, "not_configured");

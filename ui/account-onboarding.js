@@ -18,7 +18,7 @@ const PROVIDERS = [
     id: "google",
     label: "Google",
     method: "Desktop OAuth + PKCE",
-    scopes: "Profile, Gmail read-only, Drive metadata read-only and Calendar read-only",
+    scopes: "Email address and the selected read-only service. Existing read-only services appear again for review.",
     help: "Optional read-only Workspace viewer for Gmail, Drive metadata and Calendar. Nothing is sent or copied into chat.",
   },
 ];
@@ -56,6 +56,7 @@ export async function mountAccountOnboarding(root, app, { onConnected, onGoogleW
   let timer;
   let refreshing = false;
   const controls = new Map();
+  const googleOptions = [["gmail", "Gmail"], ["googlecalendar", "Calendar events"], ["googledrive", "Drive metadata"]];
   let workspaceViewer = null;
   const openWorkspace = () => {
     if (onGoogleWorkspace) return onGoogleWorkspace();
@@ -86,12 +87,21 @@ export async function mountAccountOnboarding(root, app, { onConnected, onGoogleW
     if (unavailable) item.status.textContent = "Google sign-in is unavailable in this build: publisher setup is not configured. Advanced users can supply a Google Desktop OAuth client below.";
     item.disconnect.hidden = !connected && !pending;
     item.cancel.hidden = !pending;
-    item.workspace.hidden = provider.id !== "google" || !connected;
+    const grants = Array.isArray(snapshot.googleServices) ? snapshot.googleServices : [];
+    item.workspace.hidden = provider.id !== "google" || !connected || !grants.length;
+    if (provider.id === "google") {
+      item.service.disabled = pending || unavailable;
+      if (connected) {
+        const names = googleOptions.filter(([id]) => grants.includes(id)).map(([, name]) => name);
+        item.status.textContent += names.length ? " · " + names.join(", ") : " · No Google services authorized";
+      }
+    }
     item.connect.textContent = connected
       ? "Reconnect"
       : provider.id === "notion"
         ? "Connect Notion"
         : "Connect in browser";
+    if (provider.id === "google") item.connect.textContent = "Review access in Google";
     item.cliHint.hidden = !(provider.id === "github" && !snapshot.configured);
     if (snapshot.clientId && document.activeElement !== item.clientId)
       item.clientId.value = snapshot.clientId;
@@ -174,6 +184,17 @@ export async function mountAccountOnboarding(root, app, { onConnected, onGoogleW
     workspace.type = "button";
     workspace.hidden = true;
     workspace.addEventListener("click", openWorkspace);
+    const service = make("select", "field");
+    if (provider.id === "google") {
+      service.setAttribute("aria-label", "Google service");
+      for (const [id, name] of googleOptions) {
+        const option = make("option", "", name);
+        option.value = id;
+        service.append(option);
+      }
+      actions.append(service);
+      disconnect.textContent = "Disconnect all Google services";
+    }
     actions.append(connect, cancel, disconnect, workspace);
     card.append(actions);
     cards.append(card);
@@ -184,6 +205,7 @@ export async function mountAccountOnboarding(root, app, { onConnected, onGoogleW
       disconnect,
       workspace,
       cliHint,
+      service,
       clientId: client.input,
     });
     form.addEventListener("submit", async (event) => {
@@ -201,7 +223,7 @@ export async function mountAccountOnboarding(root, app, { onConnected, onGoogleW
     });
     connect.addEventListener("click", async () => {
       try {
-        await call("connect", { provider: provider.id });
+        await call("connect", provider.id === "google" ? { provider: "google", googleService: service.value } : { provider: provider.id });
         await refresh();
         onConnected?.(provider.id);
       } catch (error) {

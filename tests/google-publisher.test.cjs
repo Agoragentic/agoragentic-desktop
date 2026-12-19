@@ -117,18 +117,26 @@ test("release configuration reaches ASAR, OAuth loopback, read-only Gmail and Ca
   }
   const first = launch();
   assert.equal((await first.account.rpc("status", { provider })).status, "ready");
-  await first.account.rpc("connect", { provider });
-  assert.equal(url.origin + url.pathname, ENDPOINTS.google.authorize);
-  assert.equal(url.searchParams.get("client_id"), fixture.DESKTOP_GOOGLE_CLIENT_ID);
-  assert.equal(url.searchParams.get("code_challenge_method"), "S256");
-  assert.deepEqual(url.searchParams.get("scope").split(" ").sort(), [
-    "openid", "email", ...["gmail.readonly", "calendar.readonly", "drive.metadata.readonly"].map(s => "https://www.googleapis.com/auth/" + s),
-  ].sort());
-  const callback = new URL(url.searchParams.get("redirect_uri"));
-  assert.match(callback.href, /^http:\/\/127\.0\.0\.1:\d+\/oauth\/google\/callback$/);
-  callback.search = new URLSearchParams({ state: url.searchParams.get("state"), code: "synthetic" });
-  const reply = await fetch(callback, { redirect: "error", signal: AbortSignal.timeout(5000) });
-  assert.equal(reply.status, 200); await reply.text();
+  async function authorize(googleService, expected) {
+    await first.account.rpc("connect", { provider, googleService });
+    assert.equal(url.origin + url.pathname, ENDPOINTS.google.authorize);
+    assert.equal(url.searchParams.get("client_id"), fixture.DESKTOP_GOOGLE_CLIENT_ID);
+    assert.equal(url.searchParams.get("code_challenge_method"), "S256");
+    assert.deepEqual(url.searchParams.get("scope").split(" ").sort(), [
+      "openid", "email", ...expected.map(s => "https://www.googleapis.com/auth/" + s),
+    ].sort());
+    const callback = new URL(url.searchParams.get("redirect_uri"));
+    assert.match(callback.href, /^http:\/\/127\.0\.0\.1:\d+\/oauth\/google\/callback$/);
+    callback.search = new URLSearchParams({ state: url.searchParams.get("state"), code: "synthetic" });
+    const reply = await fetch(callback, { redirect: "error", signal: AbortSignal.timeout(5000) });
+    assert.equal(reply.status, 200); await reply.text();
+  }
+  await authorize("gmail", ["gmail.readonly"]);
+  const mailOnly = await first.viewer.rpc("start");
+  assert.deepEqual(mailOnly.googleServices, ["gmail"]);
+  await assert.rejects(first.viewer.rpc("call", { id: mailOnly.id, operation: "calendar.list" }), /Connect this Google service/);
+  await authorize("googlecalendar", ["gmail.readonly", "calendar.events.readonly"]);
+  await assert.rejects(first.viewer.rpc("call", { id: mailOnly.id, operation: "gmail.search" }), /closed/);
 
   async function exercise({ account, viewer }) {
     assert.equal((await account.rpc("status", { provider })).connected, true);

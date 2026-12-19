@@ -7,7 +7,7 @@ const { createGoogleWorkspaceViewer } = require("../src/google-workspace-viewer.
 function harness({ read = async () => ({ kind: "complete", data: { files: [] } }), acquire } = {}) {
   const grant = new AbortController(), closed = [], calls = [], tasks = [];
   const viewer = createGoogleWorkspaceViewer({
-    acquireGrant: acquire || (async () => ({ signal: grant.signal })), onClosed: x => closed.push(x),
+    acquireGrant: acquire || (async () => ({ signal: grant.signal, scopes: [scope("gmail.readonly"), scope("drive.metadata.readonly")] })), onClosed: x => closed.push(x),
     transport: { createTask({ signal }) {
       const ctl = new AbortController();
       const task = { signal: AbortSignal.any([ctl.signal, signal]), close: () => ctl.abort(),
@@ -99,7 +99,7 @@ test("metadata-only Drive viewer uses one fixed GET, literal title prefix and op
     ] },
   ]);
   const view = await f.viewer.rpc("start");
-  assert.deepEqual(Object.keys(view).sort(), ["expiresAt", "id"]);
+  assert.deepEqual(Object.keys(view).sort(), ["expiresAt", "googleServices", "id"]);
   const query = "  Team's \\ roadmap' or fullText contains 'secret  ";
   for (const invalid of ["", "  ", "a".repeat(501), "line\nline", null])
     await assert.rejects(f.query(view, invalid), /Drive file title/);
@@ -257,4 +257,20 @@ test("Drive rejects stale grant metadata that arrives after headers but before t
   release();
   await assert.rejects(pending, error => error.name === "AbortError" || error.code === "GOOGLE_WORKSPACE_GRANT");
   assert.equal(f.calls[0].request.signal.aborted, true);
+});
+
+test("Google read-only viewer enforces the actual service grant before transport", async () => {
+  const signal = new AbortController().signal;
+  const h = harness({ acquire: async () => ({ signal, scopes: [scope("calendar.events.readonly")] }) });
+  const { id, googleServices } = await h.viewer.rpc("start");
+  assert.deepEqual(googleServices, ["googlecalendar"]);
+  for (const operation of ["gmail.search", "gmail.thread", "drive.search"])
+    await assert.rejects(h.viewer.rpc("call", { id, operation }), /Connect this Google service/);
+  assert.equal(h.calls.length, 0);
+  await h.viewer.rpc("call", { id, operation: "calendar.list" });
+  assert.equal(h.calls.length, 1);
+  h.viewer.close();
+  const missing = harness({ acquire: async () => ({ signal, scopes: ["email"] }) });
+  await assert.rejects(missing.viewer.rpc("start"), /Connect a Google service/);
+  assert.equal(missing.tasks.length, 0);
 });
