@@ -281,9 +281,13 @@ async function smokeViewer(page) {
       openAppPicker(window.workspace);
     });
     const picker = page.getByRole("dialog", { name: "Connect an app", exact: true });
-    for (const name of ["Gmail", "Google Calendar"]) {
+    for (const [name, permission] of [
+      ["Gmail", "Read messages and settings"],
+      ["Google Calendar", "View calendar events"],
+      ["Google Drive", "Search file names and metadata"],
+    ]) {
       const card = picker.getByRole("article").filter({ has: page.getByRole("heading", { name, exact: true }) });
-      await card.getByText("Sign in with Google in your browser", { exact: true }).waitFor();
+      await card.getByText(permission + ". Sign in with Google.", { exact: true }).waitFor();
       const connect = card.getByRole("button", { name: "Connect", exact: true });
       await connect.waitFor({ state: "visible" });
       assert.ok(await connect.isEnabled(), name + " must offer direct Google sign-in");
