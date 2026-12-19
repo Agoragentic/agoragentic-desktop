@@ -4,15 +4,15 @@
       "repo": "Agoragentic/agoragentic-desktop",
       "path": "src/capability-inventory.json",
       "rule": "generic-api-key",
-      "fingerprint": "sha256:98861352fe1dcc2f68215026c399eebcda368005be18ceda8c736c3475b4863c",
-      "reason": "Generated SHA-256 binding of src/account-oauth.cjs in Desktop 0.19.25. Verified against the UTF-8 LF source at 5a892cf. Limited to this exact digest, rule and inventory path."
+      "fingerprint": "sha256:6d041aa5956ccd5baa5985c55eea67825f2991748049aa4c15ae9921d363847c",
+      "reason": "Generated SHA-256 binding of src/account-oauth.cjs in Desktop 0.19.32. Verified against the UTF-8 LF source at 072dee8. Limited to this exact digest, rule and inventory path."
     },
     {
       "repo": "Agoragentic/agoragentic-desktop",
       "path": "src/capability-inventory.json",
       "rule": "generic-api-key",
-      "fingerprint": "sha256:aff95d820751d30eb360d2532c80d23fb0ea0ba837c4bc8a8090d05f73017746",
-      "reason": "Generated SHA-256 binding of tests/account-oauth.test.cjs in Desktop 0.19.25. Verified against the UTF-8 LF source at 5a892cf. Limited to this exact digest, rule and inventory path."
+      "fingerprint": "sha256:6748ef62894e482fa8901a9bffdecf6efc58cdc89f261cf13f61d070d382e76b",
+      "reason": "Generated SHA-256 binding of tests/account-oauth.test.cjs in Desktop 0.19.32. Verified against the UTF-8 LF source at 072dee8. Limited to this exact digest, rule and inventory path."
     },
     {
       "repo": "Agoragentic/agoragentic-desktop",
