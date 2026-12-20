@@ -141,7 +141,8 @@ function createToolDiscovery(tools, slots = 0, options = {}) {
       const query = clean(args.query, 200).toLowerCase();
       const offset = Number.isSafeInteger(args.offset) && args.offset >= 0 ? args.offset : 0;
       const limit = Number.isSafeInteger(args.limit) ? Math.min(MAX_SEARCH_RESULTS, Math.max(1, args.limit)) : MAX_SEARCH_RESULTS;
-      const tokens=normalize(query).split(" ").filter(Boolean);
+      const normalizedQuery = normalize(query);
+      const tokens = normalizedQuery.split(" ").filter(Boolean);
       const matches = ordered.filter((tool) => {
         const values=[tool.wire, tool.label, tool.description].join(" ").toLowerCase();
         return !query || values.includes(query) || (tokens.length>0 && tokens.every(word=>normalize(values).includes(word)));
@@ -150,6 +151,14 @@ function createToolDiscovery(tools, slots = 0, options = {}) {
         tools: [], total: 0, offset, nextOffset: null,
         message: "No available tool matched. Check the app name or search with fewer words. No action ran.",
       };
+      if (normalizedQuery) {
+        // Exact identifiers and labels should outrank incidental prose matches.
+        // Stable ties preserve the existing wire order and pagination.
+        const rank = (tool) => tool.wire.toLowerCase() === query ? 3
+          : normalize(tool.wire) === normalizedQuery ? 2
+          : normalize(tool.label) === normalizedQuery ? 1 : 0;
+        matches.sort((a, b) => rank(b) - rank(a));
+      }
       return pageFor(matches, offset, limit);
     },
   };

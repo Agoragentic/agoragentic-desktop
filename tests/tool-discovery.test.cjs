@@ -1,6 +1,7 @@
 "use strict";
 const test = require("node:test");
 const assert = require("node:assert/strict");
+const { createAgentCommerce } = require("../src/agent-commerce.cjs");
 const { createToolDiscovery, prioritizeDirectTools, toolCounts, MAX_SEARCH_RESULT_BYTES } = require("../src/tool-discovery.cjs");
 
 function fixture(count = 150, calls = []) {
@@ -183,4 +184,30 @@ test("an unavailable match explains that no action ran without leaking disabled 
   assert.equal(result.nextOffset,null);
   assert.match(result.message,/No available tool matched.*No action ran/);
   assert.doesNotMatch(JSON.stringify(result),/unlisted|hidden/i);
+});
+
+test("discovery ranks a receipt tool ahead of purchase copy mentioning receipts", async () => {
+  let calls = 0;
+  const execute = () => { calls++; };
+  const tools = [
+    ...createAgentCommerce({}).tools({}).map((tool) => ({ ...tool, execute })),
+    { wire: "market_refund", label: "Marketplace · refund", description: "Refund a purchase.", policy: "off", execute },
+  ];
+  for (const pool of [tools, [...tools].reverse()]) {
+    const search = createToolDiscovery(pool, 2).tools.find((tool) => tool.wire === "tools_search");
+    for (const query of ["market_receipt", "market receipt", "marketplace receipt"]) {
+      const first = await search.execute({ query, limit: 1 });
+      assert.equal(first.tools[0].tool, "market_receipt", query);
+      assert.equal(first.total, 2);
+      const second = await search.execute({ query, limit: 1, offset: first.nextOffset });
+      assert.deepEqual(second.tools.map((tool) => tool.tool), ["market_buy"]);
+      assert.equal(second.nextOffset, null);
+    }
+    const unsupported = await search.execute({ query: "refund my purchase" });
+    assert.deepEqual(unsupported.tools, []);
+    assert.equal(unsupported.total, 0);
+    const browse = await search.execute({ query: "" });
+    assert.deepEqual(browse.tools.map((tool) => tool.tool), ["market_buy", "market_find", "market_receipt"]);
+  }
+  assert.equal(calls, 0);
 });
