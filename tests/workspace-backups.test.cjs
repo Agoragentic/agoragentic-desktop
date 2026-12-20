@@ -1,7 +1,8 @@
 "use strict";
 const test=require("node:test"),assert=require("node:assert/strict"),fs=require("node:fs"),path=require("node:path"),os=require("node:os");
 const crypto=require("node:crypto"),{gzipSync}=require("node:zlib"),{DatabaseSync}=require("node:sqlite");
-const {openStore,readWorkspaceSnapshot}=require("../src/store.cjs"),{createWorkspaceBackups,seal,unseal}=require("../src/workspace-backups.cjs");
+const {openStore,readWorkspaceSnapshot,readWorkspaceFile}=require("../src/store.cjs"),{createWorkspaceBackups,seal,unseal}=require("../src/workspace-backups.cjs");
+const {sanitizeWorkspaceForBackup}=require("../src/backup-privacy.cjs");
 function fixture(t,options={}){
  const directory=fs.mkdtempSync(path.join(os.tmpdir(),"agbackup-")),store=openStore(directory);
  const manager=createWorkspaceBackups({directory,store,...options});
@@ -10,6 +11,87 @@ function fixture(t,options={}){
 }
 const passphrase="long-test-passphrase";
 const digest=bytes=>crypto.createHash("sha256").update(bytes).digest("hex");
+
+test("new automatic and portable backups omit Google connection material",async t=>{
+ const f=fixture(t);
+ const google={token:"encrypted-google-token",refreshToken:"encrypted-google-refresh",account:{id:"sub-1",email:"person@example.test"},scopes:["gmail.readonly"]};
+ f.store.updateState(state=>{
+   state.accounts={google};
+   state.connectorKeys={google:"encrypted-manual",notion:"keep"};
+   state.providerKeys={google:"encrypted-provider",gemini:"unrelated-model-key",openai:"keep"};
+   state.connections={records:[
+    {id:"google-record",provenance:{type:"google-account",provider:"google"},data:{subject:"google-secret"}},
+    {id:"calendar-record",provenance:{provider:"googlecalendar"},data:{event:"google-secret"}},
+    {id:"keep-record",provenance:{provider:"github"},data:{ok:true}},
+   ]};
+   state.conversations=[{id:"chat",title:"Keep chat",messages:[{role:"user",content:"ordinary text"}]}];
+ });
+ f.store.updateState(state=>{state.settings.uiScale=1.25;});
+ const before=f.store.getState();
+ const sqlite=await f.manager.checkpoint();
+ const snapshot=readWorkspaceFile(sqlite.path,{verifyIntegrity:true});
+ assert.equal(sqlite.revision,2);
+ assert.equal(snapshot.settings.uiScale,1.25);
+ assert.equal(snapshot.desktopProfile.id,before.desktopProfile.id);
+ assert.deepEqual(snapshot,sanitizeWorkspaceForBackup(before));
+ const raw=fs.readFileSync(sqlite.path);
+ for(const marker of ["encrypted-google","google-secret","person@example.test","encrypted-manual","encrypted-provider"]) assert.equal(raw.includes(marker),false);
+ assert.equal(snapshot.accounts?.google,undefined);
+ assert.deepEqual(snapshot.connectorKeys,{notion:"keep"});
+ assert.deepEqual(snapshot.providerKeys,{gemini:"unrelated-model-key",openai:"keep"});
+ assert.deepEqual(snapshot.connections.records,[before.connections.records[2]]);
+ assert.equal(snapshot.conversations[0].messages[0].content,"ordinary text");
+ const file=path.join(f.directory,"portable.agbackup");
+ await f.manager.exportTo(file,passphrase);
+ const portable=(await unseal(fs.readFileSync(file),passphrase)).workspace;
+ assert.deepEqual(portable,snapshot);
+ assert.equal(portable.accounts?.google,undefined);
+ assert.equal(JSON.stringify(portable).includes("encrypted-google"),false);
+ assert.equal(JSON.stringify(portable).includes("google-secret"),false);
+ assert.deepEqual(f.store.getState(),before);
+});
+
+test("migration and JSON snapshots omit Google without changing the original or active session",t=>{
+ const dir=fs.mkdtempSync(path.join(os.tmpdir(),"backup # % local-"));
+ const legacy=path.join(dir,"workspace.json"),exported=path.join(dir,"snapshot.json");
+ const state={version:1,conversations:[{id:"x",messages:[]}],settings:{uiScale:1.25},accounts:{google:{token:"test-only-private"},github:{id:"keep"}}};
+ const bytes=JSON.stringify(state,null,2);
+ fs.writeFileSync(legacy,bytes);
+ const store=openStore(dir,{persistent:true});
+ t.after(()=>{store.close();fs.rmSync(dir,{recursive:true,force:true});});
+ const active=store.getState();
+ assert.deepEqual(active.accounts,state.accounts);
+ assert.equal(fs.readFileSync(legacy,"utf8"),bytes);
+ const archived=JSON.parse(fs.readFileSync(path.join(dir,active.desktopProfile.backup),"utf8"));
+ assert.deepEqual(archived,{...state,accounts:{github:{id:"keep"}}});
+ store.exportJson(exported);
+ assert.deepEqual(JSON.parse(fs.readFileSync(exported,"utf8")),{...active,accounts:{github:{id:"keep"}}});
+ assert.deepEqual(store.getState(),active);
+});
+
+test("a fresh checkpoint cannot retain discarded Google records from the live database",async t=>{
+ const f=fixture(t);
+ const marker="disconnected-test-token".repeat(500);
+ f.store.updateState(s=>{s.accounts={google:{token:marker}};});
+ f.store.updateState(s=>{delete s.accounts.google;});
+ const saved=await f.manager.checkpoint();
+ assert.equal(fs.readFileSync(saved.path).includes("disconnected-test-token"),false);
+ assert.deepEqual(readWorkspaceFile(saved.path,{verifyIntegrity:true}),f.store.getState());
+});
+
+test("Google sanitizer removes legacy connection shapes but preserves unrelated records",()=>{
+ const input={accounts:{google:{token:"x"},github:{token:"keep"}},connectorKeys:{google:"x",GoogleCalendar:"x",other:"keep"},
+  providerKeys:{gmail:"x",openai:"keep"},connections:{records:[
+   {provenance:{provider:"gmail"},data:{x:1}},{provider:"googledrive",data:{x:2}},
+   {provenance:{type:"Google-account"},data:{x:3}},{provenance:{provider:"notion"},data:{keep:true}},
+  ]}};
+ const output=sanitizeWorkspaceForBackup(input);
+ assert.deepEqual(output.accounts,{github:{token:"keep"}});
+ assert.deepEqual(output.connectorKeys,{other:"keep"});
+ assert.deepEqual(output.providerKeys,{openai:"keep"});
+ assert.deepEqual(output.connections.records,[{provenance:{provider:"notion"},data:{keep:true}}]);
+ assert.ok(input.accounts.google && input.connections.records.length===4);
+});
 function formatOneArchive(payload) {
  const magic=Buffer.from("AGBACKUP1\n"),salt=crypto.randomBytes(16),iv=crypto.randomBytes(12);
  const key=crypto.scryptSync(passphrase,salt,32),cipher=crypto.createCipheriv("aes-256-gcm",key,iv);
@@ -167,7 +249,7 @@ test("Settings displays backup provenance before restore and durable outcomes on
   flatten(host).find(node=>node.tag==="input").value=passphrase;
   await flatten(host).find(node=>node.textContent==="Preview a backup…").onclick();
   const shown=words(host);
-  assert.match(shown,/full encrypted workspace snapshot/);
+  assert.match(shown,/omit the Google connection/);
   assert.match(shown,/Archive format 1 · Desktop \d+\.\d+\.\d+/);
   assert.match(shown,/Source profile: Workspace [a-f0-9]{16}/);
   const digestText=flatten(host).find(node=>node.tag==="code").children.filter(child=>typeof child==="string").join("");

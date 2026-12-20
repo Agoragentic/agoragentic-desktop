@@ -191,3 +191,45 @@ test("only authorized controls appear and Calendar opens with an editable local 
   assert.match(words(host), /Connect a Google service/);
   assert.equal(flatten(host).some(x => x.tag === "form"), false);
 });
+
+test("a host close that races the start reply clears the lock without displaying the revoked view", async t => {
+  const pending = Promise.withResolvers(), released = [];
+  let listener;
+  const { host, view } = await setup(t, {
+    onGoogleWorkspaceClosed(fn) { listener = fn; },
+    googleWorkspace: async (action, input) => {
+      if (action === "start") return pending.promise;
+      if (action === "close") released.push(input.id);
+    },
+  });
+  const start = view.start();
+  listener({ id: "revoked" });
+  pending.resolve({ id: "revoked", googleServices: ["gmail"], expiresAt: Date.now() + 60_000 });
+  await start;
+  assert.equal(flatten(host).some(x => x.type === "search"), false);
+  assert.deepEqual(released, ["revoked"]);
+});
+
+test("Freefall remains blocked until the viewer removes results and paints the replacement", async t => {
+  const frames = [], old = global.requestAnimationFrame, closed = [];
+  global.requestAnimationFrame = fn => frames.push(fn);
+  t.after(() => { global.requestAnimationFrame = old; });
+  let close;
+  const { host, view } = await setup(t, {
+    onGoogleWorkspaceClosed(fn) { close = fn; },
+    googleWorkspace: async (action, input) => {
+      if (action === "start") return { id: "session", expiresAt: Date.now() + 60000, googleServices: ["gmail"] };
+      if (action === "close") closed.push(input.id);
+    },
+  });
+  await view.start();
+  const search = flatten(host).find(x => x.type === "search");
+  search.value = "private"; search.events.input();
+  close({ id: "session" });
+  assert.equal(flatten(host).some(x => x.type === "search"), false);
+  assert.deepEqual(closed, []);
+  frames.shift()();
+  assert.deepEqual(closed, []);
+  frames.shift()();
+  assert.deepEqual(closed, ["session"]);
+});

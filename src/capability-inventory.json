@@ -577,7 +577,8 @@
       "sources": [
         "src/account-oauth.cjs",
         "src/google-workspace-mcp.cjs",
-        "src/google-workspace-viewer.cjs"
+        "src/google-workspace-viewer.cjs",
+        "src/screen-privacy.cjs"
       ],
       "tests": [
         "tests/account-oauth.test.cjs",
@@ -608,7 +609,8 @@
       "sources": [
         "src/account-oauth.cjs",
         "src/google-workspace-mcp.cjs",
-        "src/google-workspace-viewer.cjs"
+        "src/google-workspace-viewer.cjs",
+        "src/screen-privacy.cjs"
       ],
       "tests": [
         "tests/account-oauth.test.cjs",
@@ -639,7 +641,8 @@
       "sources": [
         "src/account-oauth.cjs",
         "src/google-workspace-mcp.cjs",
-        "src/google-workspace-viewer.cjs"
+        "src/google-workspace-viewer.cjs",
+        "src/screen-privacy.cjs"
       ],
       "tests": [
         "tests/account-oauth.test.cjs",
@@ -714,11 +717,12 @@
       "defaultState": "off",
       "action": "approval-dependent",
       "authentication": "Local Freefall CLI, explicit opt-in, assigned agent and approval on every call",
-      "detail": "Submit a dry run, guide or background task, check the result, list tasks or stop the current task. Freefall may send screen content to its model even in a dry run.",
+      "detail": "Submit a dry run, guide or background task, check the result, list tasks or stop the current task. Freefall may send screen content to its model even in a dry run. Close the Google viewer before starting a task.",
       "sources": [
         "src/freefall.cjs",
         "src/mcp-connectors.cjs",
-        "src/personal-agents.cjs"
+        "src/personal-agents.cjs",
+        "src/screen-privacy.cjs"
       ],
       "tests": [
         "tests/freefall-ui.test.cjs",
@@ -902,8 +906,10 @@
       "defaultState": "built-in",
       "action": "local-write",
       "authentication": "Archive passphrase for portable preview and restore",
-      "detail": "Authenticated provenance and durable preview/restore receipts. Restore imports inert history and never reactivates workspace authority.",
+      "detail": "New checkpoints and exports omit the Google connection. Authenticated provenance and durable preview/restore receipts. Restore imports inert history and never reactivates workspace authority.",
       "sources": [
+        "src/backup-privacy.cjs",
+        "src/store.cjs",
         "src/workspace-backups.cjs",
         "src/workspace-recovery.cjs"
       ],
@@ -1952,7 +1958,7 @@
     }
   ],
   "bindings": {
-    "docs/CONNECTORS.md": "122c5494d571a013f63cb3319ed2141ed872e1a5fe81c1a0d3f32fd47cf204b3",
+    "docs/CONNECTORS.md": "676f8c10d7082e344fac3dfaaa3f75097564c0140cb6daa8c74ecda2f1b2018e",
     "docs/WALLET_FUNDING_PREVIEW.md": "f575a12bf878dfd5bd5a1e82670d57860c940dc23de5baeaae526ce08385c7a5",
     "scripts/generate-capability-inventory.cjs": "47a7e41f5be0a05b9d678eca6bb6917bb546a55ba5b6977be60a9e8277b515ad",
     "src/account-oauth.cjs": "526dc5af3bf42d9e91a519eb3f8f9c692d97275cf1c753ba70bfeb0e41c85065",
@@ -1960,7 +1966,8 @@
     "src/agent-commerce.cjs": "500ad892fcb0388def891f0d5fbe7399de2fd5105de3cb1bfb09bd7ea49aa663",
     "src/agent-memory.cjs": "085f478edf104f227aa53c3b608cff6e6b7a0f12064acb62e487251858fa6411",
     "src/assistant-tools.cjs": "1023b89ce086f0b4687852452d990f24b1582267634e3fdee7580e7ff920df0c",
-    "src/capability-catalog.cjs": "a40ea1dc94a2627725902ac63efa19652f5acfcd6221d106d7adcb9c255e51cd",
+    "src/backup-privacy.cjs": "4820866a2e6e403b04174f9afe7fd8b91997e4ea98ebfe0467d97024a065624a",
+    "src/capability-catalog.cjs": "7bdfdc7bb48cd460da42e8062deb0b7be99e612d11e65a93dccd448e6b9e5378",
     "src/chat-report.cjs": "beff700c73d71784a5bc4685709884d0fe8953602c800158138a21fe82baa705",
     "src/chat-schedules.cjs": "833dafb6b71110ae438a5e3b8d9154330288d5c261e9dbeb166fa37c634c294d",
     "src/chat-work.cjs": "55f0b2f79aea2aaef0ef5cda35d02637d8cc8d85c59894dc68a4197e1edc11d3",
@@ -1973,18 +1980,18 @@
     "src/ecosystem.cjs": "377341177c39d88fd7af1a274bbae1ee6f159c89d2d6b306afa8acd536e102f4",
     "src/engine.cjs": "ea6f9234d185f61db82c8b46bffa1203818ea1d2a01a4c26503d9d06cde554ca",
     "src/follow-up-providers.cjs": "c7409593b2299fc6930e8108561e2e5b14c2ec317569f730754d5e9c37107338",
-    "src/freefall.cjs": "70e143d573fc8f6cf0f3f27eaa659733d58692f1c817448dbeb38d70eb4c2a73",
+    "src/freefall.cjs": "341d106c4e0dde9a3db223e71c0d36f52263760093d481d1828912ae9576b229",
     "src/github-repo-watch.cjs": "169a841fdf809cf4717f535cf398fff9862bf8ee713cbb1aa50e53e31aa5c135",
     "src/google-workspace-mcp.cjs": "be07e9f83e099190e52c94b34b0774eeae463697b0b22f13366b1411cdad4d7a",
-    "src/google-workspace-viewer.cjs": "0982d7d8a9b558793de83c1d5f33f24d7d284a79bcca071e722ae8020c4161dd",
+    "src/google-workspace-viewer.cjs": "8f3a793945777658ff4fd1a33b8ff3b957d129b3a064c6aca40d6657b8de4704",
     "src/inference-stream.cjs": "8a910745f44d8c7f36b50ca227fde8252bfd80f8da8b93fd23a2fc8832f8f67c",
     "src/integration-discovery.cjs": "7af460eb4a8af67a38c3926d6e712ec0782bbbdffbbc46ecadbc26089412348a",
     "src/knowledge.cjs": "58e25d3d68ec31a26d9437d360f7efc9977c7b35b69647367f408d1fd21ee413",
     "src/local-server-models.cjs": "f8d1e53035afb2b189ff11e8dd673ad3b862ff18f7633453cc3e58f0169be5da",
-    "src/main.cjs": "fd56379e9529447c66ed0a48c05500b48a6f4ccd01b216625c86bcd2fc67053f",
+    "src/main.cjs": "161ded0566851b7ba7f1fa66c698b53542d37d710a578c08851353ffa559a244",
     "src/managed-accounts.cjs": "22972b6a7e97d36801cddfee922af472c17e043d8e9185d17fb5a84070b10b12",
     "src/market.cjs": "9c83484a46000910c26ef9e9a546e7fa26d17c5bf617edadb21dd8e1553e2821",
-    "src/mcp-connectors.cjs": "c4d4bbdbf717dea51c8f32530a05ad590adbcdd9710f4c045c85f611c06124dd",
+    "src/mcp-connectors.cjs": "b5620c0cdf84becd412b7e3168f583362e427f6609651e936eb0408594824dfb",
     "src/messaging-adapters.cjs": "f2cd087dbf1244f9432a690f48a9961f1313f928abfb391280c59000ec92a9ad",
     "src/messaging-gateways.cjs": "c306cfb0518d705a10015237c4c4884d37a50cd7f14b45ddf4671b471acc6d4a",
     "src/messaging-replies.cjs": "4680ddf642a4c1feac79e250a9861d90e2201d2d1511d8796285f42c31a08a77",
@@ -2008,7 +2015,9 @@
     "src/runtime-capabilities.cjs": "8b780fa96398b8164e56694188bea390e6a9e07bc405284e7c617a2f6d29fc35",
     "src/scan-scheduler.cjs": "5ab0c2096be44f306e27e7872423e78535e0a634b086fae4a7bbe20d38ee0bf6",
     "src/scheduled-chat.cjs": "3abb5529ecd41d8408bcecbdc294a358d4962ce567f5bcb38b7101d73790cc0c",
+    "src/screen-privacy.cjs": "6f61b8c415942c82a0e41f29f880d91ea26138064639b58e70bf22438c617428",
     "src/selected-source-adapters.cjs": "9169922773d46c8eaeae988d909103cb9ac26d3c34b2634d4948a6170a182369",
+    "src/store.cjs": "4a32da1e5348bec855a676d8405fb1d218d880b573873145e515db45196fdf64",
     "src/subscription-runtimes.cjs": "d5cba886b8f96ee13adccf41e00cdd5761aa2895b972abb4b68591979c8fc5f6",
     "src/tailnet-companion.cjs": "7f57d4c5420a4f172750f895b29f5adf9c90d8bbf9777b3133881423827a027a",
     "src/tailnet-coordination.cjs": "d8e9a314f589f456ea0d1928b05ad90ffaf51ef18d342fb970ce63a060068c5a",
@@ -2021,7 +2030,7 @@
     "src/wallet-funding.cjs": "a82d3db022e2b0d3ae0f5bb581403f611f89d23f431d61be7cb1f0e893ff5bb2",
     "src/wallet.cjs": "390135bf0552de05499fbafcb518eb20498be168564111c0bd9842adfbae49a8",
     "src/web-search.cjs": "e8d599ffbb914ef2b8a44a257f1ae649ae7834c64163af70cfbf6f2c6fc3e9ff",
-    "src/workspace-backups.cjs": "711372905081d583b633d23a5dba18ee5447907306f7b172f051e8999e02b974",
+    "src/workspace-backups.cjs": "9dadce7ca209b0bf31012f2ba276b0e4f26da48c7561db84c7cf6edb345fc290",
     "src/workspace-recovery.cjs": "004d75328617b62c91cf3b5b21bc6acc3d1fcfb3cd84b4b428cc96714153c501",
     "src/x402-pay.cjs": "bf06ec507b03d925e7808a316b44bd75cdea30a898cbb9a193dd9edc596a0305",
     "tests/account-oauth.test.cjs": "8dfc4bed1fd8f06d3ed755df7c71ce1c7da37e0db7ec1f5bfea91fe6724f07b8",
@@ -2042,13 +2051,13 @@
     "tests/ecosystem.test.cjs": "39900edb8644e8e53c5fd08861ee828f4a4a294ab707f6add0bb7f446f32e222",
     "tests/follow-up-providers.test.cjs": "e9fbfb9a095064eb2c49ff33b7b8b054ee6f4425324ab9a52fe05d8b9a49db73",
     "tests/freefall-ui.test.cjs": "b9dac1d70a2025bc0482b0dfe1610130bfa54b354cd75afcc1056e453f5c2ccf",
-    "tests/freefall.test.cjs": "e6a53bd6120bd6e2d3d71758ad4225bf05be8fbd489e7fca6b1bacc741697a02",
+    "tests/freefall.test.cjs": "86bdf7c800f47d4db8ac62f65f957a823e62de9e0f2df489d11585885d567687",
     "tests/github-repo-watch.test.cjs": "fa5e66894d55daa8123ea0d62503d834a685b32242c03347b435ad0d9c57b65b",
     "tests/google-per-service-consent.test.cjs": "5a6f0df72acb6141cfe1e16ea51aedc0aca489102494629bdeab1ed2a6d52860",
     "tests/google-publisher.test.cjs": "31f6cc2210634f3edfd6ffa2fa4bc335de0b40543e7e6a0754e2f8b7903e9079",
     "tests/google-workspace-isolation.test.cjs": "af31ea61c1860ddbc716e4225e647f59a61bbbf3f7259bbf50842148924df0f8",
     "tests/google-workspace-mcp.test.cjs": "66b9b321cd65b60b72d024b14093c9c128ef9849730b8bec97bf08e8b5254f2d",
-    "tests/google-workspace-ui.test.cjs": "11ea7797ad34047dbaf42235b9de6a66701955aea7d243d34d8e42c577d7d482",
+    "tests/google-workspace-ui.test.cjs": "6983df00d7a7f3c222de74f17dc238a620d3468f055a6d47992a95aec21aac6d",
     "tests/google-workspace-viewer.test.cjs": "b8a4528f6f8eec7579c8b70b18ffaef23f5a3b63c0fbc00d70f116cfe2003836",
     "tests/integration-discovery.test.cjs": "184d31e1b466a6eb0bd94f6df54089ca42656a6e8de819acc091293ca20dbb5e",
     "tests/knowledge.test.cjs": "d7068eb5b440deabe3ac66b4a57569cdd0375a6007e370561fbecaa5bba9a4c3",
@@ -2093,7 +2102,7 @@
     "tests/wallet-ui.test.cjs": "3de1564c48f9e5682dedbda162ff9e767a21c86ab51061dc05691fb82a3a97d5",
     "tests/wallet.test.cjs": "df04d83ba0622d65d1a3ad3319163c6818aa552d5e074842efd75ba25e7f1024",
     "tests/web-search.test.cjs": "119e3a25bd5066a6a11450f6ecc5e65bd6ebfbe2eb6a134b960cbec0acfb65a3",
-    "tests/workspace-backups.test.cjs": "ff8863d6782479f4aa351b65b2cfc547781136c99606f436aff8ded534b6cd0c",
+    "tests/workspace-backups.test.cjs": "c19f76b3d4df0a677185a21072015ab42a24aaac1c03519a54caf41d37108bf6",
     "tests/workspace-recovery.test.cjs": "45270543e56a7cbad17db8fb910bbd4e5392a82c39c0fe522d0407130ab57204",
     "tests/x402-pay.test.cjs": "da457fc02b92b5e30c93954d7348a0c4a14d313ff4b42cc0eac5d8490a424ad5"
   }

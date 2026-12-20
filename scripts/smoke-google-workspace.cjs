@@ -174,6 +174,7 @@ async function smokeViewer(page) {
   await page.evaluate(() => { window.fixture.mount(); window.fixture.releaseLate(); });
   await page.getByRole("button", { name: "Start read-only Workspace view" }).waitFor();
   assert.equal(await page.getByText(/LATE RESULT MUST NOT DISPLAY/).count(), 0);
+  await page.waitForFunction(() => window.fixture.calls.some(call => call.action === "close" && call.input.id === "viewer-1"));
   const close = await page.evaluate(() => window.fixture.calls.find(call => call.action === "close"));
   assert.deepEqual(close.input, { id: "viewer-1" });
   receipt.checks.push("viewer-close-clears-results-and-discards-late-response");
@@ -184,12 +185,13 @@ async function smokeViewer(page) {
   await page.evaluate(() => window.fixture.closeFromHost());
   await page.getByText("The temporary Workspace view was closed.", { exact: true }).waitFor();
   assert.equal(await page.getByRole("heading", { name: "EPHEMERAL SESSION RESULT" }).count(), 0);
+  await page.waitForFunction(() => window.fixture.calls.some(call => call.action === "close" && call.input.id === "viewer-2"));
   receipt.checks.push("viewer-host-close-event-clears-results");
 
   await start();
   await page.getByText(/Workspace view expired/).waitFor();
   assert.equal(await page.getByRole("searchbox", { name: "Search Gmail query", exact: true }).count(), 0);
-  assert.equal(await page.evaluate(() => window.fixture.calls.some(call => call.action === "close" && call.input.id === "viewer-3")), true);
+  await page.waitForFunction(() => window.fixture.calls.some(call => call.action === "close" && call.input.id === "viewer-3"));
   receipt.checks.push("viewer-expiry-closes-session");
 
   await start();

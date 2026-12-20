@@ -1,6 +1,7 @@
 "use strict";
 const fs=require("node:fs"),path=require("node:path"),crypto=require("node:crypto"),zlib=require("node:zlib"),{promisify}=require("node:util");
 const {validate,atomic}=require("./store.cjs");
+const {sanitizeWorkspaceForBackup}=require("./backup-privacy.cjs");
 const {version:appVersion}=require("../package.json");
 const scrypt=promisify(crypto.scrypt),gzip=promisify(zlib.gzip),gunzip=promisify(zlib.gunzip);
 const MAX=256*1024*1024, MAGIC=Buffer.from("AGBACKUP1\n");
@@ -52,7 +53,7 @@ function appendReceipt(state,receipt){
 async function seal(state,passphrase){
  validate(state);
  const provenance={appVersion,sourceProfile:sourceProfileLabel(state)};
- const raw=Buffer.from(JSON.stringify({format:1,created:new Date().toISOString(),provenance,workspace:state}));
+ const raw=Buffer.from(JSON.stringify({format:1,created:new Date().toISOString(),provenance,workspace:sanitizeWorkspaceForBackup(state)}));
  if(raw.length>MAX)throw Error("Workspace exceeds the 256 MB portable backup limit.");
  const salt=crypto.randomBytes(16),iv=crypto.randomBytes(12),key=await scrypt(password(passphrase),salt,32),cipher=crypto.createCipheriv("aes-256-gcm",key,iv);
  try{cipher.setAAD(MAGIC);const compressed=await gzip(raw);const body=Buffer.concat([cipher.update(compressed),cipher.final()]);return Buffer.concat([MAGIC,salt,iv,cipher.getAuthTag(),body]);}finally{key.fill(0);raw.fill(0);}
@@ -88,7 +89,7 @@ function createWorkspaceBackups({store,directory,now=Date.now}){
  async function checkpoint(){
   if(busy)return busy;if(!dirty)return lastBackup;dirty=false;
   busy=(async()=>{const destination=path.join(folder,`workspace-${now()}-${crypto.randomUUID()}.sqlite`);
-   try{fs.mkdirSync(folder,{recursive:true,mode:0o700});if(process.platform!=="win32")fs.chmodSync(folder,0o700);lastBackup=await store.backup(destination);lastError=null;
+    try{fs.mkdirSync(folder,{recursive:true,mode:0o700});if(process.platform!=="win32")fs.chmodSync(folder,0o700);lastBackup=await store.backup(destination);lastError=null;
     const prior=fs.readdirSync(folder).filter(n=>/^workspace-\d+-[a-f0-9-]+\.sqlite$/.test(n)).sort((a,b)=>a===path.basename(destination)?-1:b===path.basename(destination)?1:Number(b.split("-")[1])-Number(a.split("-")[1]));
     for(const name of prior.slice(3))fs.unlinkSync(path.join(folder,name));return lastBackup;
    }catch(error){dirty=true;lastError=error.message;throw error;}

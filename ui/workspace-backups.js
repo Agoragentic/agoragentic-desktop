@@ -7,7 +7,7 @@ export function mountWorkspaceBackups(host, { app }) {
   const card = el("section");
   card.className = "settings-card";
   const title = el("h3", "Backups & recovery");
-  const note = el("p", "Desktop keeps three recent local snapshots. An export is a full encrypted workspace snapshot and may include sensitive connection and wallet records. Models, attached files and browser profiles are separate.");
+  const note = el("p", "Desktop keeps three recent local snapshots. New snapshots and encrypted exports omit the Google connection. Older copies may still contain it. Other connections and wallet records can be sensitive. Models, attached files and browser profiles are separate.");
   note.className = "muted";
   const guide = el("details");
   const checklist = el("ol");
