@@ -1,8 +1,13 @@
 "use strict";
 const { randomUUID } = require("node:crypto");
 
+const { googleServicesForScopes } = require("./account-oauth.cjs");
+
 // Interactive, read-only views are deliberately outside workspace persistence.
-const READS = new Set(["gmail.search", "gmail.thread", "drive.search", "calendar.list"]);
+const READS = new Map([
+  ["gmail.search", "gmail"], ["gmail.thread", "gmail"],
+  ["drive.search", "googledrive"], ["calendar.list", "googlecalendar"],
+]);
 function createGoogleWorkspaceViewer({ transport, acquireGrant, onClosed = () => {}, now = Date.now }) {
   let active = null;
   function close() {
@@ -27,11 +32,13 @@ function createGoogleWorkspaceViewer({ transport, acquireGrant, onClosed = () =>
       try {
         const grant = await acquireGrant();
         if (startRevision !== revision || grant.signal.aborted) throw Error("Google connection changed. Open a new view.");
+        const googleServices = Object.freeze(googleServicesForScopes(grant.scopes));
+        if (!googleServices.length) throw Error("Connect a Google service to use this viewer.");
         const id = randomUUID(), task = transport.createTask({ id, signal: grant.signal });
-        active = { id, task, grant, close };
+        active = { id, task, grant, close, googleServices };
         grant.signal.addEventListener("abort", close, { once: true });
         task.signal.addEventListener("abort", () => { if (active?.id === id) close(); }, { once: true });
-        return { id, expiresAt: new Date(now() + 5 * 60_000).toISOString() };
+        return { id, googleServices, expiresAt: new Date(now() + 5 * 60_000).toISOString() };
       } finally { starting = false; }
     }
     if (action === "close") {
@@ -42,6 +49,7 @@ function createGoogleWorkspaceViewer({ transport, acquireGrant, onClosed = () =>
     let result;
     if (action === "call") {
       if (!READS.has(input.operation)) throw Error("This Google view supports read-only requests.");
+      if (!view.googleServices.includes(READS.get(input.operation))) throw Error("Connect this Google service before requesting access.");
       result = await view.task.call(input.operation, input.input || {});
     } else if (action === "decide") {
       result = await view.task.decide(input.approvalId, input.choice);

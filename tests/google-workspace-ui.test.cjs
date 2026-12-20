@@ -42,7 +42,7 @@ test("actual viewer and transport accept UI Allow once, Deny and Cancel without 
         return Response.json({ jsonrpc: "2.0", id: rpc.id, result });
       },
     });
-    const service = createGoogleWorkspaceViewer({ transport, acquireGrant: async () => ({ signal: ctl.signal }), onClosed: event => listener?.(event) });
+    const service = createGoogleWorkspaceViewer({ transport, acquireGrant: async () => ({ signal: ctl.signal, scopes: ["https://www.googleapis.com/auth/gmail.readonly"] }), onClosed: event => listener?.(event) });
     const { host, view } = await setup(t, { googleWorkspace: service.rpc, onGoogleWorkspaceClosed(fn) { listener = fn; return () => { listener = null; }; } });
     await view.start();
     const form = flatten(host).find(x => x.tag === "form");
@@ -90,7 +90,7 @@ test("UI blocks concurrent requests and discards an answer after closing", async
   const calls = [];
   const { host, view } = await setup(t, { googleWorkspace: async (action, input) => {
     calls.push([action, input]);
-    if (action === "start") return { id: "view", expiresAt: Date.now() + 60_000 };
+    if (action === "start") return { id: "view", googleServices: ["gmail"], expiresAt: Date.now() + 60_000 };
     if (action === "call") return new Promise(resolve => { finish = resolve; });
     return true;
   } });
@@ -109,7 +109,7 @@ test("UI blocks concurrent requests and discards an answer after closing", async
 
 test("a failed provider request does not render a success or empty-results card", async t => {
   const { host, view } = await setup(t, { googleWorkspace: async action => {
-    if (action === "start") return { id: "view", expiresAt: Date.now() + 60000 };
+    if (action === "start") return { id: "view", googleServices: ["gmail"], expiresAt: Date.now() + 60000 };
     if (action === "call") throw Error("Google Workspace is unavailable.");
     return true;
   } });
@@ -158,4 +158,36 @@ test("Drive shows the title-prefix corpus, incomplete page and safe metadata wit
   assert.deepEqual(accountActions, []);
   await view.close();
   assert.doesNotMatch(words(host), /Roadmap/);
+});
+
+test("only authorized controls appear and Calendar opens with an editable local hour, without reading", async t => {
+  let listener;
+  const calls = [], started = { id: "viewer", expiresAt: Date.now() + 60000, googleServices: ["googlecalendar"] };
+  const { host, view } = await setup(t, {
+    googleWorkspace: async action => { calls.push(action); return started; },
+    onGoogleWorkspaceClosed: fn => { listener = fn; },
+  });
+  await view.start();
+  assert.deepEqual(calls, ["start"]);
+  assert.match(words(host), /List Calendar/);
+  assert.doesNotMatch(words(host), /Search Gmail|Search Drive|Drive matches/);
+  const fields = flatten(host).filter(x => x.type === "datetime-local");
+  assert.equal(fields.length, 2);
+  assert.ok(Date.parse(fields[1].value) > Date.parse(fields[0].value));
+  assert.ok(Math.abs(Date.parse(fields[0].value) - Date.now()) < 61000);
+  listener({ id: started.id });
+  started.googleServices = ["gmail"];
+  await view.start();
+  const search = () => flatten(host).find(x => x.type === "search");
+  search().value = "private query";
+  search().events.input();
+  listener({ id: started.id });
+  await view.start();
+  assert.equal(search().value, "");
+  assert.doesNotMatch(words(host), /List Calendar|Search Drive/);
+  listener({ id: started.id });
+  started.googleServices = [];
+  await view.start();
+  assert.match(words(host), /Connect a Google service/);
+  assert.equal(flatten(host).some(x => x.tag === "form"), false);
 });

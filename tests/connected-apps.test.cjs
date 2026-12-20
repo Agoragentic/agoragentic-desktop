@@ -48,16 +48,27 @@ test("Gmail and Calendar show the read-only viewer after direct sign-in and remo
   t.after(() => { global.document = oldDocument; global.setInterval = oldSetInterval; global.clearInterval = oldClearInterval; });
   const { mountConnectedApps } = await import(pathToFileURL(path.join(__dirname, "../ui/connected-apps.js")).href + "?connected-apps-test");
   const root = fakeNode("main"), calls = [];
+  const requested = [];
   let google = { configured: true, status: "pending" }, providers = [];
   const app = {
-    accounts: async (action, input) => action === "status" && input.provider === "google" ? google : { configured: false, connected: false },
+    accounts: async (action, input) => {
+      if (action === "connect") requested.push(input);
+      return action === "status" && input.provider === "google" ? google : { configured: false, connected: false };
+    },
     managed: async action => action === "snapshot" ? { configured: false, providers } : null,
     googleWorkspace: async (action, input) => { calls.push([action, input]); return action === "start" ? { id: "synthetic-view", expiresAt: Date.now() + 60000 } : true; },
   };
   const mounted = await mountConnectedApps(root, app, { picker: true });
   const viewer = "Open read-only Workspace";
   assert.equal(button(root, viewer), undefined, "pending consent cannot open the viewer");
-  google = { configured: true, connected: true, status: "connected" };
+  google = { configured: true, status: "ready" };
+  await mounted.refresh();
+  for (const [label, googleService] of [["Gmail", "gmail"], ["Google Calendar", "googlecalendar"], ["Google Drive", "googledrive"]]) {
+    const group = flatten(root).find(n => n.attributes?.role === "group" && n.attributes["aria-label"] === label);
+    await button(group, "Connect").events.click();
+    assert.deepEqual(requested.at(-1), { provider: "google", googleService });
+  }
+  google = { configured: true, connected: true, status: "connected", googleServices: ["gmail", "googlecalendar"] };
   poll();
   await new Promise(resolve => setImmediate(resolve));
   for (const label of ["Gmail", "Google Calendar"]) {
@@ -70,6 +81,14 @@ test("Gmail and Calendar show the read-only viewer after direct sign-in and remo
     await button(root, "Close viewer").events.click();
     assert.equal(button(root, "Start read-only Workspace view"), undefined);
   }
+  const menus = () => flatten(root).filter(n => n.attributes?.role === "dialog" && button(n, viewer)).map(n => n.attributes["aria-label"]);
+  assert.deepEqual(menus(), ["Manage Gmail", "Manage Google Calendar"]);
+  google.googleServices = ["googledrive"];
+  await mounted.refresh();
+  assert.deepEqual(menus(), ["Manage Google Drive"]);
+  delete google.googleServices;
+  await mounted.refresh();
+  assert.deepEqual(menus(), [], "account identity alone grants no viewer access");
   google = { configured: true, connected: false, status: "ready" };
   await mounted.refresh();
   assert.equal(button(root, viewer), undefined, "disconnected accounts lose the viewer");

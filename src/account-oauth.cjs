@@ -21,9 +21,31 @@ const ENDPOINTS = {
     user: "https://www.googleapis.com/oauth2/v3/userinfo",
   },
 };
-const GOOGLE_SCOPE =
-  "openid email https://www.googleapis.com/auth/gmail.readonly https://www.googleapis.com/auth/drive.metadata.readonly https://www.googleapis.com/auth/calendar.readonly";
-const GOOGLE_DRIVE_READ_SCOPE = "https://www.googleapis.com/auth/drive.readonly";
+const GOOGLE_IDENTITY_SCOPES = ["openid", "email"];
+const GOOGLE_SERVICE_SCOPES = Object.freeze({
+  gmail: ["https://www.googleapis.com/auth/gmail.readonly"],
+  googlecalendar: ["https://www.googleapis.com/auth/calendar.events.readonly"],
+  googledrive: ["https://www.googleapis.com/auth/drive.metadata.readonly"],
+});
+const GOOGLE_LEGACY_SERVICE_SCOPES = Object.freeze({
+  gmail: ["https://www.googleapis.com/auth/gmail.readonly"],
+  googlecalendar: ["https://www.googleapis.com/auth/calendar.readonly", "https://www.googleapis.com/auth/calendar.events.readonly"],
+  googledrive: ["https://www.googleapis.com/auth/drive.metadata.readonly"],
+});
+const GOOGLE_ALLOWED_SCOPES = new Set([
+  ...GOOGLE_IDENTITY_SCOPES,
+  ...Object.values(GOOGLE_LEGACY_SERVICE_SCOPES).flat(),
+]);
+function googleServicesForScopes(scopes) {
+  const values = Array.isArray(scopes) ? scopes : [];
+  return Object.keys(GOOGLE_SERVICE_SCOPES).filter(service =>
+    GOOGLE_LEGACY_SERVICE_SCOPES[service].some(scope => values.includes(scope)));
+}
+function normalizeGoogleEmail(value) {
+  if (typeof value !== "string") return "";
+  const email = value.trim().toLowerCase().replace(/^mailto:/, "");
+  return /^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email) && email.length <= 320 ? email : "";
+}
 const GITHUB_MAX_OUTPUT = 4 * 1024 * 1024;
 function isGithubReadRoute(route) {
   if (route === "user") return true;
@@ -145,6 +167,11 @@ function createAccountOAuth({
     return { accountKey: a.account.id, generation: [a.grantId, googleInstance, generations.google].join(":") };
   }
 
+  function usableGoogleGrant(account) {
+    return googleBinding(account) && (account.expiresAt == null ||
+      account.expiresAt > Date.now() + 60_000 || account.refreshToken);
+  }
+
   function isGoogleGrantCurrent(proof) {
     if (closed || sessions.has("google") || proof?.signal?.aborted) return false;
     const current = googleBinding();
@@ -182,6 +209,10 @@ function createAccountOAuth({
       pending = sessions.get(p),
       connected = p === "google" ? !pending && !!a.token : !!(a.token || a.cliLinked),
       configured = !!clientId(p, a) || (p === "github" && !!cli);
+    // A saved identity may outlive a usable grant. Keep Disconnect available
+    // even when a previous client or an expired token cannot open the viewer.
+    const googleServices = p === "google" && connected && usableGoogleGrant(a)
+      ? googleServicesForScopes(a.scopes) : [];
     return {
       provider: p,
       configured,
@@ -202,6 +233,7 @@ function createAccountOAuth({
             ? "GitHub device sign-in"
             : "Google desktop sign-in",
       account: connected ? a.account || null : null,
+      ...(p === "google" ? { googleServices } : {}),
       userCode: pending?.code || null,
       error: errors.get(p) || null,
     };
@@ -309,15 +341,48 @@ function createAccountOAuth({
   }
   function googleScopes(value, fallback = []) {
     if (value === undefined) return [...fallback];
+    if (Array.isArray(value)) {
+      if (value.length > 128 || value.some(item => typeof item !== "string" || item.length > 512))
+        throw Error("Google returned invalid access scopes.");
+      return [...new Set(value.filter(Boolean))].sort();
+    }
     if (typeof value !== "string" || value.length > 8192)
       throw Error("Google returned invalid access scopes.");
     return [...new Set(value.split(/\s+/).filter(Boolean))].sort();
   }
 
-  function googleGrantedScopes(scope, authorized = []) {
-    // Existing consent cannot add Drive content access to a narrower connection.
-    return googleScopes(scope, authorized).filter(value =>
-      value !== GOOGLE_DRIVE_READ_SCOPE || authorized.includes(value));
+  function googleGrantedScopes(scope, requested) {
+    // An omitted OAuth scope means unchanged access. An explicit subset
+    // replaces the prior grant. Never re-add a permission that was declined.
+    const allowed = new Set(googleScopes(requested));
+    const returned = googleScopes(scope, [...allowed]);
+    const effective = new Set();
+    for (const value of returned) {
+      const name = value === "https://www.googleapis.com/auth/userinfo.email" ? "email" : value;
+      if (!GOOGLE_ALLOWED_SCOPES.has(name)) continue;
+      if (allowed.has(name)) effective.add(name);
+      else if (name === "https://www.googleapis.com/auth/calendar.readonly" &&
+          allowed.has("https://www.googleapis.com/auth/calendar.events.readonly"))
+        effective.add("https://www.googleapis.com/auth/calendar.events.readonly");
+    }
+    return [...effective].sort();
+  }
+
+  function googleService(value) {
+    if (typeof value !== "string" || !Object.hasOwn(GOOGLE_SERVICE_SCOPES, value))
+      throw Error("Choose one Google service: gmail, googlecalendar or googledrive.");
+    return value;
+  }
+
+  function googleRequestedScopes(service, account = read("google")) {
+    const previous = usableGoogleGrant(account)
+      ? googleScopes(account.scopes).filter(value => GOOGLE_ALLOWED_SCOPES.has(value))
+      : [];
+    const serviceScopes = GOOGLE_SERVICE_SCOPES[service];
+    const retained = Object.keys(GOOGLE_SERVICE_SCOPES).flatMap(item =>
+      GOOGLE_LEGACY_SERVICE_SCOPES[item].some(scope => previous.includes(scope))
+        ? GOOGLE_SERVICE_SCOPES[item] : []);
+    return [...new Set([...GOOGLE_IDENTITY_SCOPES, ...retained, ...serviceScopes])].sort();
   }
 
   function googleTokenFields(token) {
@@ -352,16 +417,17 @@ function createAccountOAuth({
         scopes,
         grantId: crypto.randomUUID(),
         grantClientId: client.id,
-        account: { id: profile.sub, email: typeof profile.email === "string" ? profile.email : "" },
+        account: { id: profile.sub, email: normalizeGoogleEmail(profile.email) },
         cliLinked: false,
       });
     } catch (error) { throw googleCallbackError("persistence", error); }
   }
 
-  async function google(s, c, driveReadAccess) {
+  async function google(s, c, service) {
     s.state = crypto.randomBytes(32).toString("base64url");
     s.verifier = crypto.randomBytes(48).toString("base64url");
-    s.requestedScopes = googleScopes(driveReadAccess ? GOOGLE_SCOPE + " " + GOOGLE_DRIVE_READ_SCOPE : GOOGLE_SCOPE);
+    s.googleService = googleService(service);
+    s.requestedScopes = googleRequestedScopes(s.googleService);
     const server = http.createServer(async (req, res) => {
       const u = new URL(req.url, "http://127.0.0.1");
       const out = (n, msg) => {
@@ -413,7 +479,10 @@ function createAccountOAuth({
           );
         } catch (error) { throw googleCallbackError("profile", error); }
         saveGoogleConnection(t, profile, s, c);
-        out(200, "Google is connected. Return to Agoragentic Desktop.");
+        const granted = googleServicesForScopes(read("google").scopes);
+        out(200, granted.includes(s.googleService)
+          ? "Google is connected. Return to Agoragentic Desktop."
+          : "Google sign-in finished without the selected permission. Return to Agoragentic Desktop to review access.");
       } catch (error) {
         if (sessions.get("google") === s)
           errors.set("google", error?.googleSafe ? error.message : "Google sign-in failed.");
@@ -722,9 +791,9 @@ function createAccountOAuth({
       return status(provider);
     }
     if (action === "connect") {
-      const hasDriveOption = Object.hasOwn(p, "driveReadAccess");
-      if (hasDriveOption && (provider !== "google" || typeof p.driveReadAccess !== "boolean"))
-        throw Error("Drive read access must be a Boolean Google sign-in option.");
+      if (provider === "google" && Object.hasOwn(p, "driveReadAccess"))
+        throw Error("Use googleService for per-service Google sign-in.");
+      const selectedGoogleService = provider === "google" ? googleService(p.googleService) : null;
       if (closed) throw Error("Account sign-in is closed.");
       if (provider === "google" && revokingGoogle)
         throw Error("Wait for Google disconnect to finish before connecting again.");
@@ -743,7 +812,7 @@ function createAccountOAuth({
           });
       } else {
         try {
-          await google(s, c, hasDriveOption && p.driveReadAccess === true);
+          await google(s, c, selectedGoogleService);
         } catch (e) {
           if (sessions.get(provider) === s) end(provider);
           throw e;
@@ -798,4 +867,4 @@ function createAccountOAuth({
     },
   };
 }
-module.exports = { createAccountOAuth, ENDPOINTS, systemGh, isGithubReadRoute };
+module.exports = { createAccountOAuth, ENDPOINTS, systemGh, isGithubReadRoute, googleServicesForScopes };

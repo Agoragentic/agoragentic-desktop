@@ -52,7 +52,11 @@ test("mounted Connections observes passive Google status without rebuilding the 
   };
   const mounted = mountConnections(root, app);
   await mounted.refresh(); await new Promise(resolve => setImmediate(resolve));
-  app.accounts = async action => { if (action !== "snapshot") throw Error("unexpected account action"); accountSnapshotCalls++; return { google: { connected: googleConnected }, github: { connected: false } }; };
+  app.accounts = async action => { if (action !== "snapshot") throw Error("unexpected account action"); accountSnapshotCalls++; return { google: { connected: googleConnected, googleServices: ["gmail"] }, github: { connected: false } }; };
+  stateListener(); await new Promise(resolve => setImmediate(resolve));
+  const statusFor = id => root.querySelectorAll("[data-connector-status]").find(n => n.dataset.connectorStatus === id).textContent;
+  assert.equal(statusFor("google"), "Connected");
+  assert.equal(statusFor("drive"), "Not connected", "Gmail alone cannot authorize Drive");
   const viewer = { kind: "workspace-viewer" }; root.children.push(viewer);
   const before = root.children.slice(); googleConnected = false; stateListener(); await new Promise(resolve => setImmediate(resolve));
   assert.equal(root.children.at(-1), viewer, "passive status update preserves mounted viewer host");

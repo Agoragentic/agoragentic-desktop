@@ -107,8 +107,8 @@ function capabilityCatalog() {
     ["drive", "Google Drive", "Search by file title prefix in My Drive and files shared with you outside shared drives using the metadata-only grant.", "0.19.14 Windows source pilot returned matching file titles after additional consent. Final packaged and Mac real-account reads were not qualified."],
   ]) {
     add("connector", "viewer-" + id, label + " · read-only viewer", "pilot", "requires-setup", "read",
-      "Google Desktop OAuth; approved test user or own client; provider approval when requested", source(["account-oauth", "google-workspace-mcp", "google-workspace-viewer"]),
-      tests(["account-oauth", "google-workspace-mcp", "google-workspace-viewer", "google-workspace-ui", "google-workspace-isolation"]),
+      "Google Desktop OAuth with service-specific read-only consent for an approved tester or a user-supplied client", source(["account-oauth", "google-workspace-mcp", "google-workspace-viewer"]),
+      tests(["account-oauth", "google-per-service-consent", "google-publisher", "google-workspace-mcp", "google-workspace-viewer", "google-workspace-ui", "google-workspace-isolation"]),
       detail + " No agent access, imports, monitoring, scheduling or profile learning.", googlePilot(scope));
   }
   for (const [id, label, auth, owners, fixture, detail] of [

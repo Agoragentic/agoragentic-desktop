@@ -14,6 +14,8 @@ test("Magnitude HTTP contract: discover, test, save, restart, stream default and
   const calls = [], dir = fs.mkdtempSync(path.join(os.tmpdir(), "desktop-magnitude-flow-"));
   let store = openStore(dir);
   const server = http.createServer(async (req, res) => {
+    // Slow disk-backed saves can outlive a pooled loopback socket between test steps.
+    res.setHeader("Connection", "close");
     let raw = ""; for await (const chunk of req) raw += chunk;
     const body = raw ? JSON.parse(raw) : null;
     calls.push({ method: req.method, url: req.url, body });
@@ -106,6 +108,8 @@ test("Magnitude uses real pressure admission for scheduled work, preserves foreg
   await manager.refresh();
   manager.registerResource("external-magnitude", { activeCount: () => 0, unload: async () => { unloads++; return true; } });
   const server = http.createServer(async (req, res) => {
+    // Slow disk-backed saves can outlive a pooled loopback socket between test steps.
+    res.setHeader("Connection", "close");
     if (req.url !== "/inference/v1/chat/completions") { res.writeHead(404); return res.end(); }
     requests++;
     for await (const _ of req) { /* drain */ }

@@ -22,7 +22,8 @@ function profileSetupConnectedApps(managed = {}, direct = {}) {
   const connected = account => account?.connected || account?.status === "connected";
   if (connected(direct.google)) {
     for (const [id, label] of [["gmail", "Gmail"], ["googlecalendar", "Google Calendar"]])
-      rows.set(id, { id, label, canLearn: false });
+      if (Array.isArray(direct.google.googleServices) && direct.google.googleServices.includes(id))
+        rows.set(id, { id, label, canLearn: false });
   }
   if (connected(direct.github) && !rows.has("github"))
     rows.set("github", { id: "github", label: "GitHub", canLearn: false });
