@@ -23,35 +23,62 @@ export function createVoicePortrait(seed, playback) {
   PORTRAIT_NAMES.forEach((name, i) => option(String(i + 1), name));
   choice.value = Number.isSafeInteger(seed) && seed > 0 ? String(portraitIndex(seed) + 1) : "orb";
 
-  // A passive tap on the scheduled reply, never on the microphone. Keep the
-  // audio path independent of the meter. Discard each sample after measuring.
-  const analyser = playback.createAnalyser?.();
-  if (analyser) analyser.fftSize = 512;
-  const samples = analyser && new Float32Array(analyser.fftSize);
-  let animal, orb, pose = "idle", motion = false, frame = null, last = -Infinity;
+  // One passive tap on the scheduled reply. Visual failures must never
+  // prevent a call, change speaker routing or start a second audio session.
+  let analyser, samples, animal, orb;
+  let pose = "idle", motion = false, disposed = false, hasOutput = false;
+  let frame = null, last = -Infinity, power = 0, shown = 0;
+  function clearMeter() {
+    if (frame !== null) cancelAnimationFrame(frame);
+    frame = null;
+    last = -Infinity;
+    power = shown = 0;
+    face.style.setProperty("--voice-power", "0");
+  }
+  function detachMeter() {
+    clearMeter();
+    try { analyser?.disconnect(); } catch { /* already detached */ }
+    analyser = samples = null;
+  }
+  try {
+    analyser = playback.createAnalyser?.();
+    if (analyser) {
+      analyser.fftSize = 512;
+      samples = new Float32Array(analyser.fftSize);
+    }
+  } catch { detachMeter(); }
+
   function measure(now) {
-    if (now - last >= 50) {
+    if (disposed || !motion || pose !== "speaking" || !analyser) return;
+    const elapsed = now - last;
+    if (elapsed >= 50) {
       last = now;
-      analyser.getFloatTimeDomainData(samples);
+      try { analyser.getFloatTimeDomainData(samples); }
+      catch { detachMeter(); return; }
       let sum = 0;
       for (const sample of samples) sum += sample * sample;
-      const power = Math.min(1, 6 * Math.sqrt(sum / samples.length));
-      face.style.setProperty("--voice-power", power.toFixed(2));
+      samples.fill(0);
+      const rms = Math.sqrt(sum / samples.length);
+      const target = Number.isFinite(rms) && rms >= .006 ? Math.min(1, 6 * rms) : 0;
+      // A crisp onset and softer release, independent of display refresh rate.
+      const tau = target > power ? 28 : 95;
+      power += (target - power) * (1 - Math.exp(-elapsed / tau));
+      const level = Math.round(power * 100);
+      if (level !== shown) {
+        shown = level;
+        face.style.setProperty("--voice-power", String(level / 100));
+      }
     }
     frame = requestAnimationFrame(measure);
   }
   function updateMeter() {
-    if (analyser && motion && pose === "speaking" && animal) {
+    if (!disposed && hasOutput && analyser && motion && pose === "speaking") {
       if (frame === null) frame = requestAnimationFrame(measure);
-    } else {
-      if (frame !== null) cancelAnimationFrame(frame);
-      frame = null;
-      face.style.setProperty("--voice-power", "0");
-    }
+    } else clearMeter();
+    if (orb) orb.style.setProperty("--level", motion && pose === "speaking" ? "var(--voice-power)" : "0");
   }
   const releaseMotion = observePortraitGestures(face, allowed => {
     motion = allowed;
-    if (!motion && orb) orb.style.setProperty("--level", "0");
     updateMeter();
   });
 
@@ -77,12 +104,25 @@ export function createVoicePortrait(seed, playback) {
   show();
   return {
     face, choice,
-    connectOutput(source) { if (analyser) source.connect(analyser); },
+    connectOutput(source) {
+      if (!analyser) return;
+      try {
+        source.connect(analyser);
+        if (!hasOutput) {
+          hasOutput = true;
+          updateMeter();
+        }
+      } catch { detachMeter(); }
+    },
+    outputDrained() {
+      hasOutput = false;
+      clearMeter();
+    },
     inputLevel(level) {
-      if (orb && motion) orb.style.setProperty("--level", String(Math.min(1, level * 6)));
+      if (orb && motion && pose === "listening") orb.style.setProperty("--level", String(Math.min(1, level * 6)));
     },
     setPose(next) {
-      if (next === pose) return;
+      if (disposed || next === pose) return;
       const talking = pose === "speaking";
       face.dataset.pose = pose = next;
       if (orb) orb.dataset.state = pose;
@@ -90,13 +130,14 @@ export function createVoicePortrait(seed, playback) {
       updateMeter();
     },
     dispose() {
+      if (disposed) return;
+      disposed = true;
       choice.disabled = true;
       choice.onchange = null;
       releaseMotion?.();
       motion = false;
-      updateMeter();
+      detachMeter();
       animal?._avatarLoop?.release();
-      analyser?.disconnect();
     }
   };
 }
