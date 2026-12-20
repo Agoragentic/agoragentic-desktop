@@ -4,7 +4,7 @@
 const assert = require("node:assert/strict");
 const path = require("node:path");
 
-async function checkVoicePortraits(page, out) {
+async function checkVoicePortraits(page, out, { checkWaveform = false } = {}) {
   await page.emulateMedia({ reducedMotion:"reduce" });
   const result = await page.evaluate(async () => {
     const { startLiveCall } = await import("./voice-live.js");
@@ -62,6 +62,13 @@ async function checkVoicePortraits(page, out) {
     const interrupted = face.dataset.pose;
     window.voiceCheck = {
       speak() { audio(); emit({type:"response_done"}); },
+      pulse() {
+        // Chrome runs with --mute-audio. Send a known waveform through its real playback graph.
+        const samples = Int16Array.from({length:48000}, (_,i)=>Math.round(2000 * Math.sin(i * Math.PI / 30)));
+        emit({type:"audio", pcm:new Uint8Array(samples.buffer)});
+        emit({type:"response_done"});
+      },
+      interrupt() { emit({type:"speech_started"}); },
       async cleanup() {
         const stopped = stream.getTracks().every(track=>track.readyState==="ended");
         await input.close();
@@ -95,6 +102,19 @@ async function checkVoicePortraits(page, out) {
     assert.equal(await dialog.evaluate(el=>el.scrollWidth<=el.clientWidth && el.getBoundingClientRect().right<=innerWidth),true);
     if (out) await dialog.screenshot({path:path.join(out,"voice-portrait-"+theme+".png")});
   }
+  if (checkWaveform) {
+    await page.emulateMedia({reducedMotion:"no-preference"});
+    const face = dialog.locator(".voice-portrait");
+    await page.waitForFunction(()=>document.querySelector(".voice-portrait:not([data-still])"));
+    await page.evaluate(()=>window.voiceCheck.pulse());
+    await page.waitForFunction(()=>Number(document.querySelector(".voice-portrait").style.getPropertyValue("--voice-power")) > .1,
+      null, {timeout:5000});
+    await page.evaluate(()=>window.voiceCheck.interrupt());
+    assert.equal(await face.getAttribute("data-pose"), "listening");
+    assert.equal(await face.evaluate(el => el.style.getPropertyValue("--voice-power")), "0");
+    await page.emulateMedia({reducedMotion:"reduce"});
+    await page.waitForFunction(()=>document.querySelector(".voice-portrait[data-still]"));
+  }
   await select.press("Escape");
   await dialog.waitFor({state:"detached"});
   const cleanup = await page.evaluate(async()=>{
@@ -113,33 +133,47 @@ async function chrome() {
   const fs = require("node:fs");
   const { chromium } = require("playwright-core");
   const ui = path.resolve(__dirname, "../ui");
-  const origin = "https://desktop.invalid";
   const head = fs.readFileSync(path.join(ui,"index.html"),"utf8").split("</head>")[0];
-  const browser = await chromium.launch(process.env.DESKTOP_TEST_CHROMIUM
-    ? { executablePath:process.env.DESKTOP_TEST_CHROMIUM } : { channel:"chrome" });
+  const types = {js:"text/javascript",mjs:"text/javascript",css:"text/css",woff2:"font/woff2",
+    webp:"image/webp",png:"image/png",svg:"image/svg+xml",mp4:"video/mp4"};
+  // Chromium loads AudioWorklet modules outside Playwright's page routing.
+  // Bind the test fixture to loopback so the worklet uses the same origin and CSP as the page.
+  const server = require("node:http").createServer((req,res) => {
+    if (req.method !== "GET" || req.headers.host !== "127.0.0.1:" + server.address().port) {
+      res.writeHead(403).end(); return;
+    }
+    if (req.url === "/") {
+      res.writeHead(200, {"Content-Type":"text/html; charset=utf-8"});
+      res.end(head + '</head><body><button>Begin</button></body></html>'); return;
+    }
+    const asset = /^\/([a-z0-9-]+\.([a-z0-9]+))$/i.exec(req.url);
+    if (!asset || !Object.hasOwn(types,asset[2])) { res.writeHead(404).end(); return; }
+    fs.readFile(path.join(ui,asset[1]), (err, data) => {
+      if (err) { res.writeHead(404).end(); return; }
+      res.writeHead(200, {"Content-Type":types[asset[2]], "Content-Length":data.length});
+      res.end(data);
+    });
+  });
+  let browser;
   try {
+    await new Promise((resolve,reject)=>server.once("error",reject).listen(0,"127.0.0.1",resolve));
+    const origin = "http://127.0.0.1:" + server.address().port;
+    browser = await chromium.launch({args:["--mute-audio"], ...(process.env.DESKTOP_TEST_CHROMIUM
+      ? { executablePath:process.env.DESKTOP_TEST_CHROMIUM } : { channel:"chrome" })});
     const page = await browser.newPage({ reducedMotion:"reduce", serviceWorkers:"block" });
     const errors = [];
     page.on("pageerror", e => errors.push(e.message));
-    await page.route("**/*", route => {
-      const url = new URL(route.request().url());
-      if (url.origin !== origin) return route.abort();
-      if (url.pathname === "/") return route.fulfill({contentType:"text/html",
-        body: head + '</head><body><button>Begin</button></body></html>'});
-      if (!/^\/[a-z0-9-]+\.(?:m?js|css|woff2|webp|png|svg)$/i.test(url.pathname)) return route.abort();
-      const file = path.join(ui,url.pathname.slice(1));
-      if (!fs.existsSync(file)) return route.abort();
-      return route.fulfill({path:file, ...(/\.m?js$/.test(file) ? {contentType:"text/javascript"} : {})});
-    });
+    await page.route("**/*", route => new URL(route.request().url()).origin === origin ? route.continue() : route.abort());
     for (const width of [380,1280]) {
       await page.setViewportSize({width,height:800});
       await page.goto(origin);
       await page.getByText("Begin",{exact:true}).click();
-      await checkVoicePortraits(page);
+      await checkVoicePortraits(page, null, { checkWaveform:true });
     }
     assert.deepEqual(errors,[]);
   } finally {
-    await browser.close();
+    server.close();
+    await browser?.close();
   }
 }
 if (require.main === module) chrome().catch(e=>{ console.error(e); process.exitCode=1; });

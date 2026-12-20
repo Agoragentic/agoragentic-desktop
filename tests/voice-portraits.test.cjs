@@ -89,6 +89,8 @@ test("voice portraits reflect playback without opening another audio session", a
 
   await t.test("all 100 identities switch in place while muted, listening, playing and interrupted", async () => {
     await startLiveCall(app, "c", { avatarSeed: 7, onEnded: () => { ended++; } });
+    await startLiveCall(app, "second", { avatarSeed: 50 });
+    assert.equal(body.querySelectorAll(".voice-live").length, 1);
     const face = body.querySelector(".voice-portrait");
     const choice = body.querySelector("select.voice-portrait-choice");
     const mute = button("Mute");
@@ -190,6 +192,19 @@ test("voice portraits reflect playback without opening another audio session", a
     await stop();
     assert.ok(audio.stopped && disconnected);
     assert.equal(frames.size, 0);
+  });
+
+  await t.test("unavailable playback releases the caller without opening a session", async t => {
+    const original = globalThis.AudioContext;
+    class NoOutput { constructor() { throw Error("No output"); } }
+    Object.defineProperty(globalThis, "AudioContext", { configurable: true, value: NoOutput });
+    t.after(() => Object.defineProperty(globalThis, "AudioContext", { configurable: true, value: original }));
+    const before = actions.length, notices = [], reasons = [];
+    await startLiveCall({ ...app, notify: m => notices.push(m) }, "c", { avatarSeed: 1, onEnded: r => reasons.push(r) });
+    assert.deepEqual(reasons, ["failed"]);
+    assert.deepEqual(notices, ["No output"]);
+    assert.equal(body.querySelector(".voice-live"), undefined);
+    assert.equal(actions.length, before);
   });
 
   await t.test("a failed audio worklet stops the microphone and leaves an error cue", async t => {
