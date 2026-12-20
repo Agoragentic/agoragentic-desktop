@@ -1,4 +1,4 @@
-import {runControls} from "./run-details.js";
+import {runControls, runModelLabel} from "./run-details.js";
 // Settings → Schedules (Nod): what runs on its own, from chat. Run now, pause, remove, the projected monthly cost, and
 // ideas drawn from requests you've made on several days.
 import { mountScanSchedules } from "./scan-schedules.js";
@@ -26,10 +26,21 @@ export async function mountSchedules(host, app) {
         " · " + (s.cost.perMonth ? "about $" + s.cost.perMonth.toFixed(2) + " a month" : s.cost.runsPerMonth + " runs a month · price not estimated") +
         (s.pauseReason ? " · " + s.pauseReason : "") +
         (s.lastRun ? " · last run " + s.lastRun.result + (s.lastRun.error ? ": " + s.lastRun.error : "") : "")));
-      if (s.lastSuccessAt || s.model || s.destination) row.append(el("p", "muted", "Last success " + (s.lastSuccessAt ? new Date(s.lastSuccessAt).toLocaleString() : "not recorded") + " · destination chat · model " + (s.model || "not recorded")));
+      if (s.lastSuccessAt || s.model || s.destination) {
+        row.append(el("p", "muted", "Last success " + (s.lastSuccessAt ? new Date(s.lastSuccessAt).toLocaleString() : "not recorded") + " · destination chat"));
+        const latest = s.lastRun ? runModelLabel(s.lastRun) : s.model;
+        if (latest) row.append(el("p", "muted", "Last attempted model · " + latest));
+      }
       if ((s.history || []).length) {
         const details = el("details", "schedule-history"); details.append(el("summary", "", "Run history (" + s.history.length + ")"));
-        for (const run of s.history.slice(0, 5)) details.append(el("p", "muted", (run.result || "unknown") + " · " + (run.finishedAt || run.at || "not recorded") + (run.coverage ? " · " + run.coverage.completed + "/" + run.coverage.total + " tool results" : "") + (run.error ? " · " + run.error : "")));
+        for (const run of s.history.slice(0, 5)) {
+          const model = runModelLabel(run);
+          const at = run.finishedAt || run.at;
+          const time = at && Number.isFinite(+new Date(at)) ? new Date(at).toLocaleString() : "Time not recorded";
+          details.append(el("p", "muted", [run.result || "unknown", time,
+            run.coverage && run.coverage.completed + "/" + run.coverage.total + " tool results", model, run.error]
+            .filter(Boolean).join(" · ")));
+        }
         row.append(details);
       }
       const actions = el("div", "owner-memory-actions");

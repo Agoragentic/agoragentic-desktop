@@ -12,8 +12,11 @@ const providers = [
   ["gmail", "Gmail"], ["googlecalendar", "Google Calendar"], ["outlook", "Outlook"],
   ["calendly", "Calendly"], ["microsoft_teams", "Microsoft Teams"], ["slack", "Slack"],
   ["notion", "Notion"], ["github", "GitHub"], ["googledrive", "Google Drive"],
-  ["onedrive", "OneDrive"], ["figma", "Figma"], ["fal_ai", "fal.ai"],
-].map(([id, label]) => ({ id, label, description: "Search and review selected workspace records" }));
+  ["onedrive", "OneDrive"], ["figma", "Figma"], ["fal_ai", "fal.ai"], ["googlemeet", "Google Meet"],
+].map(([id, label]) => {
+  const item = require("../src/composio.cjs").CATALOG[id];
+  return { id, label, description: item.summary, canRead: !item.authorizationOnly && id !== "googlemeet" };
+});
 
 async function check() {
   const browser = await chromium.launch(process.env.DESKTOP_TEST_CHROMIUM
@@ -39,11 +42,23 @@ async function check() {
     await page.evaluate(async providers => {
       const { openAppPicker } = await import("./welcome.js");
       const { mountConnectedApps } = await import("./connected-apps.js");
+      window.lowContrast = panel => [...panel.querySelectorAll(".connector-access, .app-info h3, .mcp-card .mcp-state.is-ok")].filter(node => {
+        function luminance(rgb) {
+          const [r,g,b] = rgb.match(/[\d.]+/g).map(Number).map(n => n/255)
+            .map(n => n <= 0.04045 ? n/12.92 : ((n+0.055)/1.055)**2.4);
+          return 0.2126*r + 0.7152*g + 0.0722*b;
+        }
+        const fg = luminance(getComputedStyle(node).color);
+        const surface = node.matches("h3") ? node.closest(".managed-provider-card") : node;
+        const bg = luminance(getComputedStyle(surface).backgroundColor);
+        return (Math.max(fg,bg)+0.05)/(Math.min(fg,bg)+0.05) < 4.5;
+      }).map(node => node.textContent);
       window.actions = [];
       window.notices = [];
       let failCancel = true;
       const app = {
         notify: message => window.notices.push(message),
+        googleWorkspace: async () => { throw Error("Layout checks never start a Google task"); },
         managed: async (action, input) => {
           if (action === "cancel" && failCancel) {
             failCancel = false;
@@ -74,7 +89,8 @@ async function check() {
           el.clientWidth && el.scrollWidth > el.clientWidth + 1).map(el => el.className);
         return {
           count: cards.length, horizontal: panel.scrollWidth - panel.clientWidth,
-          overflow: overflow(".managed-provider-card, .app-info, .app-actions, .app-actions button, .managed-provider-top, .app-catalog-toolbar"),
+          overflow: overflow(".managed-provider-card, .app-info, .app-actions, .app-actions button, .managed-provider-top, .app-catalog-toolbar, .connector-access, .app-capabilities li"),
+          lowContrast: window.lowContrast(panel),
           tallestName: Math.max(...cards.map(c => c.querySelector(".app-info h3").offsetHeight)),
           narrowestInfo: Math.min(...cards.map(c => c.querySelector(".app-info").clientWidth)),
           hiddenActions: cards.filter(c => {
@@ -92,6 +108,7 @@ async function check() {
       assert.equal(metrics.count, providers.length);
       assert.ok(metrics.horizontal <= 1 && !metrics.hiddenActions);
       assert.deepEqual(metrics.overflow, []);
+      assert.deepEqual(metrics.lowContrast, []);
       assert.ok(metrics.tallestName <= 54 && metrics.narrowestInfo >= 110, "Names must fit in two lines");
     }
     // Effective CSS viewports for 1280x720 at 150% and 200% browser zoom.
@@ -109,8 +126,26 @@ async function check() {
     assert.equal(await page.locator(".managed-provider-card").count(), 4);
     await category.selectOption("all");
     const search = page.getByRole("searchbox");
+    await search.fill("approval");
+    const review = page.locator(".managed-provider-card");
+    assert.deepEqual((await review.locator("h3").allTextContents()).sort(), ["GitHub", "Notion"]);
+    const notion = review.filter({ has: page.getByRole("heading", { name: "Notion" }) });
+    assert.match(await notion.locator(".connector-access-unavailable").locator("..").innerText(), /hosted sign-in/);
+    assert.match(await notion.locator(".connector-access-approval").locator("..").innerText(), /separate integration/);
+    await page.setViewportSize({ width: 900, height: 710 });
+    await search.fill("comment on an issue");
+    assert.equal(await review.locator("h3").textContent(), "GitHub");
+    assert.equal(await review.locator(".connector-access-approval").textContent(), "Supported with approval");
+    await page.locator(".managed-provider-card").first().scrollIntoViewIfNeeded();
+    if (process.env.DESKTOP_LAYOUT_OUTPUT) await page.screenshot({ path: path.join(process.env.DESKTOP_LAYOUT_OUTPUT, "approval.png") });
+    await search.fill("");
+    await page.setViewportSize({ width: 340, height: 710 });
+    await search.fill("Google Meet");
+    assert.ok(await page.getByRole("button", { name: "Connect", exact: true }).isDisabled());
     await search.fill("calendar");
     assert.equal(await page.locator(".managed-provider-card").count(), 1);
+    assert.equal(await page.locator(".connector-access-required").textContent(), "Access required");
+    assert.equal(await page.locator(".connector-access-unavailable").textContent(), "Unavailable");
     await page.getByRole("button", { name: "Connect", exact: true }).click();
     await search.fill("");
     const cancel = page.getByRole("button", { name: "Cancel", exact: true });
@@ -135,6 +170,47 @@ async function check() {
     // Dialog closed while its first status read is still in flight.
     await page.evaluate(() => { window.openPicker(); document.querySelector("dialog").close(); });
     await page.locator("dialog").waitFor({ state: "detached" });
+    await page.evaluate(async () => {
+      const { mountCustomConnectors } = await import("./mcp-connectors.js");
+      const main = document.querySelector("main");
+      main.replaceChildren();
+      const demo = {
+        id: "test-only", name: "Workspace tools", status: "connected", transport: "http", url: "https://desktop.invalid",
+        tools: [{ name: "list_documents", policy: "allow", readOnly: true },
+          { name: "append_to_document", policy: "ask" }, { name: "remove_document", policy: "off" }],
+      };
+      window.savedPolicies = [];
+      await mountCustomConnectors(main, { mcpConnectors: async (action, input) => {
+        if (action === "snapshot") return { servers: [demo], log: [] };
+        if (action !== "setPolicy" || input.id !== demo.id) throw Error("Unexpected test action");
+        window.savedPolicies.push({ ...input });
+        demo.tools.find(t => t.name === input.tool).policy = input.policy;
+        return demo;
+      }});
+    });
+    const list = page.locator(".mcp-tools");
+    const tool = list.getByRole("combobox", { name: "Policy for list_documents" });
+    assert.equal(await tool.inputValue(), "allow");
+    await tool.focus();
+    // ArrowDown opens the native menu on macOS without committing a value.
+    await tool.selectOption("ask");
+    await list.locator("li").first().locator(".connector-access-approval").waitFor();
+    assert.equal(await tool.inputValue(), "ask");
+    assert.equal(await tool.evaluate(el => el === document.activeElement), true);
+    assert.deepEqual(await page.evaluate(() => window.savedPolicies), [
+      { id: "test-only", tool: "list_documents", policy: "ask" },
+    ]);
+    assert.deepEqual(await list.locator(".connector-access").allTextContents(), ["Supported with approval", "Supported with approval", "Unavailable"]);
+    assert.ok(await list.evaluate(el => el.scrollWidth <= el.clientWidth + 1));
+    const checkTools = async () => {
+      assert.equal(await page.locator(".mcp-card .mcp-state.is-ok").count(), 1);
+      assert.deepEqual(await page.evaluate(() => window.lowContrast(document.querySelector(".mcp-connectors"))), []);
+    };
+    await checkTools();
+    await page.setViewportSize({ width: 940, height: 760 });
+    await page.evaluate(() => { document.documentElement.dataset.theme = "light"; });
+    await checkTools();
+    if (process.env.DESKTOP_LAYOUT_OUTPUT) await list.locator("..").screenshot({ path: path.join(process.env.DESKTOP_LAYOUT_OUTPUT, "tool-policies.png") });
     assert.deepEqual(errors, []);
   } finally {
     await browser.close();

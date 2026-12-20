@@ -1,3 +1,4 @@
+import { appBlocked, appCapabilities, supportLabel, titles } from "./connector-support.js";
 import { mountGoogleWorkspace } from "./google-workspace.js";
 
 const PROVIDERS = [
@@ -72,7 +73,7 @@ export async function mountConnectedApps(root, app, { continueToLocal, picker = 
     make(
       "p",
       "muted",
-      "Choose an app and review its available access. Google is a temporary read-only viewer during the pilot; agent imports and automation are unavailable.",
+      "Connect an account to use the actions shown. Your permissions still apply. Google is read-only and its results stay out of agent chats.",
     ),
   );
   const keyDetails = make("details", "managed-key");
@@ -103,7 +104,7 @@ export async function mountConnectedApps(root, app, { continueToLocal, picker = 
   chips.setAttribute("aria-label", "App categories");
   const catalogSearch = make("input", "field managed-catalog-search");
   catalogSearch.type = "search";
-  catalogSearch.placeholder = "Search apps";
+  catalogSearch.placeholder = "Search apps or actions";
   catalogSearch.setAttribute("aria-label", "Search apps");
   const onlyLabel = make("label", "app-only-toggle");
   const onlyConnected = make("input");
@@ -121,7 +122,10 @@ export async function mountConnectedApps(root, app, { continueToLocal, picker = 
   const cards = make("div", "app-catalog");
   const workspaceHost = make("div", "connected-google-workspace");
   workspaceHost.hidden = true;
-  panel.append(toolbar, hint, cards, workspaceHost);
+  const notice = make("p", "status error");
+  notice.setAttribute("role", "status");
+  notice.hidden = true;
+  panel.append(toolbar, notice, hint, cards, workspaceHost);
 
   const footer = make("div", "row connected-apps-footer");
   const refresh = make("button", "btn", "Refresh connections");
@@ -152,23 +156,43 @@ export async function mountConnectedApps(root, app, { continueToLocal, picker = 
   // needs a project key) is used only for the other apps, or when direct sign-in isn't set up in this build.
   const DIRECT = { gmail: "google", googlecalendar: "google", googledrive: "google", github: "github", notion: "notion" };
   const SIGN_IN = { google: "Google", github: "GitHub", notion: "Notion" };
-  let direct = {};
-  async function loadDirect() {
-    if (typeof app.accounts !== "function") return;
-    for (const p of ["google", "github", "notion"]) { try { direct[p] = await app.accounts("status", { provider: p }); } catch { direct[p] = null; } }
+  const direct = {};
+  let generation = 0, closed = false, refreshing = false;
+
+  // Only read local snapshots. A slow or unavailable source must not preserve
+  // a previous grant or imply that the publisher is missing.
+  async function check(read) {
+    let deadline;
+    try {
+      return await Promise.race([
+        read(),
+        new Promise(resolve => { deadline = setTimeout(() => resolve(null), 8000); }),
+      ]);
+    } catch { return null; }
+    finally { clearTimeout(deadline); }
+  }
+  async function account(provider) {
+    if (typeof app.accounts !== "function") return provider === "google" ? null : undefined;
+    const value = await check(() => app.accounts("status", { provider }));
+    return typeof value?.configured === "boolean" ? value : null;
   }
   function directState(id) {
     const p = DIRECT[id], d = p && direct[p];
     if (!d || (!d.configured && !d.connected)) return null;
-    const connected = d.connected === true && (p !== "google" ||
+    // A declined sign-in can return an error alongside an older valid grant.
+    // OAuth lists only usable services. A failed status read returns no grant.
+    const connected = d.status !== "pending" && d.connected === true && (p !== "google" ||
       (Array.isArray(d.googleServices) && d.googleServices.includes(id)));
     return { id, direct: p, connected, status: d.status === "pending" ? "pending" : connected ? "connected" : "ready", error: d.error || null, canRead: false };
   }
   function providerState(id) {
     const viaComposio = state.providers.find((item) => item.id === id);
     // An older managed Google link is not a grant for the native Workspace viewer.
-    if (DIRECT[id] === "google") return directState(id) || { id, connected: false, status: "not_configured" };
+    const unknown = { id, unverified: true };
+    if (DIRECT[id] === "google") return direct.google === null ? unknown : directState(id) || { id, connected: false, status: "not_configured" };
     if (viaComposio && isConnected(viaComposio)) return viaComposio;
+    if (direct[DIRECT[id]] === null) return unknown;
+    if (state.unverified) return directState(id) || unknown;
     return (
       directState(id) || viaComposio || {
         id,
@@ -226,6 +250,7 @@ export async function mountConnectedApps(root, app, { continueToLocal, picker = 
     const current = providerState(id),
       connected = isConnected(current),
       pending = isPending(current);
+    const unavailable = appBlocked(current);
     const card = make("article", "card managed-provider-card" + (connected ? " is-connected" : ""));
     const info = make("div", "app-info");
     const top = make("div", "managed-provider-top");
@@ -234,16 +259,26 @@ export async function mountConnectedApps(root, app, { continueToLocal, picker = 
       make(
         "span",
         `status managed-status ${connected ? "success" : pending ? "pending" : ""}`,
-        connected ? "Connected" : pending ? "Waiting for approval" : "",
+        connected ? (unavailable ? "Previously linked" : "Connected") : pending ? "Awaiting sign-in" : "",
       ),
     );
-    info.append(top, make("p", "muted app-desc", description));
-    if (connected && current.evidence) {
+    info.append(top);
+    const capabilities = make("ul", "app-capabilities");
+    capabilities.setAttribute("aria-label", label + " actions");
+    for (const [kind, text] of appCapabilities(current, description, typeof app.googleWorkspace === "function")) {
+      const row = make("li");
+      row.append(supportLabel(kind), make("span", "muted app-desc", text));
+      capabilities.append(row);
+    }
+    info.append(capabilities);
+    if (!unavailable && connected && current.evidence) {
       const { source, scope, lastReadAt } = current.evidence;
       const proof = lastReadAt ? "Last successful read " + new Date(lastReadAt).toLocaleString() : "No successful read recorded";
       info.append(make("p", "muted", [source, scope, current.canRead && proof].filter(Boolean).join(" · ")));
     } else if (connected && current.direct === "google") {
       info.append(make("p", "muted", "Read-only viewer · No agent access"));
+    } else if (connected && current.direct === "notion") {
+      info.append(make("p", "muted", "Hosted sign-in · Read-only"));
     } else if (connected && current.direct) {
       info.append(make("p", "muted", "Direct sign-in · Access depends on the permissions you granted for this service."));
     } else if (current.evidence?.previousReadAt) {
@@ -253,13 +288,13 @@ export async function mountConnectedApps(root, app, { continueToLocal, picker = 
       info.append(make("p", "status", "Connection " + current.evidence.connection + ". Reconnect to use this account."));
     }
     if (id === "slack" || id === "discordbot") info.append(make("p", "muted", "Bot replies in channels are configured separately."));
-    const missingGoogle = DIRECT[id] === "google" && !direct.google?.configured && !connected;
+    const missingGoogle = !current.unverified && DIRECT[id] === "google" && !direct.google?.configured && !connected;
     if (missingGoogle) info.append(make("p","app-signin is-advanced","Google sign-in is unavailable in this build because publisher setup is not configured. You can use Advanced account setup with your own Google Desktop OAuth client."));
     if (current.direct === "google" && !connected) {
       const detail = id === "gmail" ? "Read messages and settings" : id === "googledrive" ? "Search file names and metadata" : "View calendar events";
       info.append(make("p", "app-signin", detail + (direct.google.connected ? ". Review existing permissions again in Google." : ". Sign in with Google.")));
     } else if (current.direct && !connected) info.append(make("p", "app-signin", "Sign in with " + SIGN_IN[current.direct] + " in your browser"));
-    else if (!missingGoogle && !connected && !current.direct && !state.configured) info.append(make("p", "app-signin is-advanced", "Connects through Composio (needs a key)"));
+    else if (!unavailable && !missingGoogle && !connected && !current.direct && !state.configured) info.append(make("p", "app-signin is-advanced", "Connects through Composio (needs a key)"));
     if (current.error) info.append(make("p", "status error", current.error));
     card.append(brandTile(id, label), info);
 
@@ -282,7 +317,8 @@ export async function mountConnectedApps(root, app, { continueToLocal, picker = 
     if (!connected) {
       const connect = make("button", "btn app-connect", pending ? "Waiting…" : "Connect");
       connect.type = "button";
-      connect.disabled = pending || missingGoogle;
+      connect.disabled = pending || missingGoogle || unavailable;
+      if (current.unverified) connect.textContent = "Unavailable";
       if (missingGoogle) connect.textContent = "Publisher setup needed";
       if (current.direct === "google" && direct.google.connected && !direct.google.googleServices?.length) {
         const reset = make("button", "btn", "Disconnect Google");
@@ -291,6 +327,7 @@ export async function mountConnectedApps(root, app, { continueToLocal, picker = 
         actions.append(reset);
       }
       connect.addEventListener("click", async () => {
+        if (unavailable || pending || missingGoogle) return;
         connect.disabled = true;
         try {
           if (current.direct) {
@@ -311,7 +348,7 @@ export async function mountConnectedApps(root, app, { continueToLocal, picker = 
         } catch (error) {
           app.notify?.(error.message);
         } finally {
-          connect.disabled = pending || missingGoogle;
+          connect.disabled = pending || missingGoogle || unavailable;
         }
       });
       actions.append(connect);
@@ -357,7 +394,7 @@ export async function mountConnectedApps(root, app, { continueToLocal, picker = 
           toggle.focus();
         }
       });
-      if (current.canRead !== false) {
+      if (!unavailable && current.canRead === true) {
         const read = make("button", "btn", "Refresh data");
         read.type = "button";
         read.addEventListener("click", async () => {
@@ -370,7 +407,7 @@ export async function mountConnectedApps(root, app, { continueToLocal, picker = 
         });
         pop.append(read);
       }
-      if (!picker && current.canRead && current.sharingRef && app.delegationPolicy) {
+      if (!unavailable && !picker && current.canRead && current.sharingRef && sharing && app.delegationPolicy) {
         const scope = make("label", "app-share");
         const allow = make("input");
         allow.type = "checkbox";
@@ -394,6 +431,11 @@ export async function mountConnectedApps(root, app, { continueToLocal, picker = 
         pop.append(scope);
       }
       if (current.direct === "google" && typeof app.googleWorkspace === "function") {
+        const shortcut = make("button", "btn app-connect", "Open viewer");
+        shortcut.type = "button";
+        shortcut.setAttribute("aria-label", "Open viewer for " + label);
+        shortcut.addEventListener("click", openWorkspace);
+        actions.append(shortcut);
         const workspace = make("button", "btn", "Open read-only Workspace");
         workspace.type = "button";
         workspace.title = "Temporary Gmail, Drive metadata and Calendar view; no agent imports or automations.";
@@ -422,10 +464,14 @@ export async function mountConnectedApps(root, app, { continueToLocal, picker = 
     const entries = state.providers?.length
       ? state.providers.map((item) => [item.id, item.label || item.id, item.description || "Read-only workspace context"])
       : PROVIDERS;
-    const connectedCount = entries.filter(([id]) => isConnected(providerState(id))).length;
+    const connectedCount = entries.filter(([id]) => {
+      const current = providerState(id);
+      return isConnected(current) && !appBlocked(current);
+    }).length;
     hint.replaceChildren();
     hint.classList.remove("profile-nudge");
     hint.hidden = picker || (connectedCount > 0 && !(profileEmpty && app.openProfile));
+    if (connectedCount === 0 && !notice.hidden) hint.hidden = true;
     if (!hint.hidden && connectedCount === 0)
       hint.append(
         make("h3", "section-title", "No apps connected"),
@@ -449,8 +495,11 @@ export async function mountConnectedApps(root, app, { continueToLocal, picker = 
     const sections = new Map();
     for (const [id, label, description] of entries) {
       const current = providerState(id);
-      if (term && !`${id} ${label} ${description}`.toLowerCase().includes(term)) continue;
-      if (onlyConnected.checked && !isConnected(current) && !isPending(current)) continue;
+      if (term) {
+        const actions = appCapabilities(current, description, typeof app.googleWorkspace === "function");
+        if (![id, label, ...actions.flatMap(([kind, text]) => [titles[kind], text])].join(" ").toLowerCase().includes(term)) continue;
+      }
+      if (onlyConnected.checked && (appBlocked(current) || (!isConnected(current) && !isPending(current)))) continue;
       const cat = categoryOf(id);
       if (category !== "all" && cat !== category) continue;
       if (!sections.has(cat)) sections.set(cat, []);
@@ -472,11 +521,48 @@ export async function mountConnectedApps(root, app, { continueToLocal, picker = 
       cards.append(make("p", "muted app-none", onlyConnected.checked ? "No connected apps match." : "No apps match your search."));
   }
 
-  async function refreshState() {
-    await loadDirect();
-    state = await call("snapshot");
-    if (app.delegationPolicy && !picker) sharing = (await app.delegationPolicy("snapshot")).connectionReports;
+  function showStatus() {
+    const missed = Object.keys(SIGN_IN).filter(key => direct[key] === null).map(key => SIGN_IN[key]);
+    if (state.unverified) missed.push("managed apps");
+    if (!sharing) missed.push("sharing settings");
+    const message = missed.length ? "Could not check " + missed.join(", ") + ". Use Refresh connections to try again." : "";
+    if (notice.textContent !== message) notice.textContent = message;
+    notice.hidden = !message;
     render();
+  }
+
+  async function refreshState() {
+    if (closed) return;
+    const request = ++generation;
+    refreshing = true;
+    // Apply Google changes immediately, even if a different connector is busy.
+    const google = account("google").then(next => {
+      if (request !== generation) return;
+      const previous = direct.google;
+      if (workspaceViewer && (!next?.connected || next.status === "pending" ||
+          next.account?.id !== previous?.account?.id || !Array.isArray(next.googleServices) ||
+          previous?.googleServices?.some(id => !next.googleServices.includes(id)))) closeWorkspace();
+      direct.google = next;
+      if (lastView) showStatus();
+    });
+    try {
+      const [github, notion, snapshot, reports] = await Promise.all([
+        account("github"), account("notion"), check(() => call("snapshot")),
+        app.delegationPolicy && !picker ? check(() => app.delegationPolicy("snapshot")) : { connectionReports: {} },
+        google,
+      ]);
+      if (request !== generation) return;
+      direct.github = github;
+      direct.notion = notion;
+      state = Array.isArray(snapshot?.providers) ? snapshot : {
+        configured: false, unverified: true,
+        providers: state.providers.map(({ id, label }) => ({ id, label })),
+      };
+      sharing = reports?.connectionReports || null;
+      showStatus();
+    } finally {
+      if (request === generation) refreshing = false;
+    }
   }
   keyForm.addEventListener("submit", async (event) => {
     event.preventDefault();
@@ -504,6 +590,9 @@ export async function mountConnectedApps(root, app, { continueToLocal, picker = 
     if (root.isConnected && openMenuId && !event.target.closest(".app-menu")) closeMenus();
   };
   const close = () => {
+    if (closed) return;
+    closed = true;
+    generation++;
     clearInterval(timer);
     document.removeEventListener("click", outsideClick);
     closeWorkspace();
@@ -528,7 +617,7 @@ export async function mountConnectedApps(root, app, { continueToLocal, picker = 
   }
   timer = setInterval(() => {
     if (!root.isConnected) { close(); return; }
-    refreshState().catch(() => {});
+    if (!refreshing) refreshState().catch(() => {});
   }, 4000);
   return { refresh: refreshState, close };
 }

@@ -999,9 +999,38 @@ input[type="radio"] {
 .settings-card h3 { margin:0; font:600 14.5px Inter,sans-serif; color:#eef3fa; }
 .settings-card p { margin:0; font-size:13px; line-height:1.5; }
 .settings-card input[type="password"] { width:100%; }
+.settings-card.backup-card { grid-template-columns:minmax(0,1fr); overflow-wrap:anywhere; }
+.backup-card > *, .backup-card .row, .backup-card input { min-width:0; }
+.backup-card .btn { max-width:100%; white-space:normal; padding-block:8px; }
+.backup-card .backup-preview:not(:empty) { display:grid; gap:10px; padding-block:12px; border-block:1px solid var(--btn-border); }
+.backup-card .backup-preview > * { min-width:0; }
+.backup-card .backup-preview .btn { justify-self:start; }
+.backup-card summary { cursor:pointer; }
+.backup-card details li + li { margin-top:8px; }
+.backup-card .backup-preview strong { display:block; margin-bottom:4px; }
+.backup-card p:empty, .backup-card .backup-preview:empty { display:none; }
 .settings-pill { justify-self:start; font:600 11.5px Inter,sans-serif; padding:3px 9px; border-radius:999px; background:#22314a; color:#c3cfdf; }
 .settings-pill.is-ok { background:#173327; color:#9fe3b4; }
 .settings-kv { display:grid; gap:3px; }
+.work-models .work-model-row {
+  grid-template-columns:minmax(0,1fr) auto;
+  align-items:center;
+  column-gap:12px;
+}
+.work-model-row strong { grid-column:1; }
+.work-models .work-model-row .btn {
+  grid-column:2;
+  grid-row:1/3;
+  border-color:currentColor;
+  min-height:36px;
+}
+.schedules-card .owner-memory-note p, .chat-work-list p { overflow-wrap:anywhere; }
+.schedules-card .schedule-history { margin:8px 0; }
+.schedules-card .schedule-history summary { cursor:pointer; padding:5px 0; }
+.schedules-card .schedule-history p {
+  padding:8px 0;
+  border-top:1px solid color-mix(in srgb, currentColor 22%, transparent);
+}
 .settings-kv span { font-size:12px; }
 .settings-kv strong { font-size:14px; color:#eef3fa; overflow-wrap:anywhere; }
 .settings-path { display:block; padding:7px 10px; background:#0e1626; border:1px solid #233149; border-radius:8px; font-size:12px; color:#c1cddd; overflow-wrap:anywhere; }

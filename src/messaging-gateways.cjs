@@ -15,6 +15,17 @@ function commandText(message, gateway) {
   const prefix = COMMAND_PREFIXES.find(prefix => message.text.startsWith(prefix));
   return prefix ? message.text.slice(prefix.length).trim() : null;
 }
+function readFailure(error) {
+  switch (error?.botAccess) {
+    case "token_revoked": return "The bot token was revoked. Stop replies and enable them with a valid token.";
+    case "token_expired": return "The bot token expired. Stop replies and enable them with a valid token.";
+    case "invalid_auth": return "The provider rejected the bot token. Check the token and enable replies again.";
+    case "not_in_channel":
+    case "missing_scope": return "The bot lacks permission to read this channel. Check its membership and permissions.";
+    default: return "The gateway check did not complete. Review the connection and try again.";
+  }
+}
+
 function resourceReasonCode(details) {
   const reason = String(details?.reason || "").toLowerCase();
   if (/busy|active|engine/.test(reason)) return "engine-busy";
@@ -44,7 +55,7 @@ function createMessagingGateways({ getState, updateState, encrypt, decrypt, send
       const current = config(platform);
       if (closed || enableIntent.get(platform) !== intent || !current || current.revision !== revision || current.enabling !== true) throw Error("Gateway configuration changed during baseline.");
       const newest = (result.messages || []).map(m => m.id).filter(Boolean).sort(compareMessageId).at(-1) || null;
-      write(s => { const row = s.configs[platform]; if (!row || row.revision !== revision || row.enabling !== true) throw Error("Gateway configuration changed during baseline."); row.enabled = true; row.enabling = false; row.baselineMessageId = newest; row.checkpointMessageId = newest; row.baselineInitialized = true; row.lastError = null; });
+      write(s => { const row = s.configs[platform]; if (!row || row.revision !== revision || row.enabling !== true) throw Error("Gateway configuration changed during baseline."); row.enabled = true; row.enabling = false; row.baselineMessageId = newest; row.checkpointMessageId = newest; row.baselineInitialized = true; row.lastReadAt = now(); row.lastReadKind = "baseline"; row.lastError = null; });
       return { enabled: true, status: "baseline_set", ignored: (result.messages || []).length };
     } catch (error) {
       write(s => { const row = s.configs[platform]; if (row?.revision === revision && row.enabling === true) delete s.configs[platform]; });
@@ -70,7 +81,7 @@ function createMessagingGateways({ getState, updateState, encrypt, decrypt, send
     if (c.nextPollAt && now() < c.nextPollAt) return { status: "backoff", retryAt: c.nextPollAt };
     active.set(runKey, controller);
     try {
-      write(s => { const row=s.configs[platform];if(row?.revision===epoch){row.nextPollAt=now()+60000;row.lastCheckedAt=now();row.lastError=null;} });
+      write(s => { const row=s.configs[platform];if(row?.revision===epoch){row.nextPollAt=now()+60000;row.lastCheckedAt=now();} });
       const adapter = await adapterFor(platform, c);
       let messages;
       if (platform === "slack" && c.baselineInitialized) {
@@ -88,11 +99,21 @@ function createMessagingGateways({ getState, updateState, encrypt, decrypt, send
         if(combined.length>MAX_PAGES*100)throw Error("Messaging history exceeded the bounded page limit; no messages were skipped.");
         if(result.nextCursor){write(s=>{const row=s.configs[platform];if(row?.revision===epoch)row.pendingHistory={messages:combined,cursor:result.nextCursor,pages:pending.pages+1};});return {status:"collecting",count:combined.length};}
         messages=[...new Map(combined.map(message=>[message.id,message])).values()];
-        write(s=>{if(s.configs[platform]?.revision===epoch)delete s.configs[platform].pendingHistory;});
       } else messages=await pages(adapter,c.channelId,controller.signal,c.checkpointMessageId||null,!c.baselineInitialized);
+      controller.signal.throwIfAborted();
       messages.sort((a,b)=>compareMessageId(a.id,b.id));
       const fresh = config(platform); if (!fresh || fresh.revision !== epoch || !fresh.enabled) throw Error("Gateway configuration changed.");
-      if (!fresh.baselineInitialized) { const newest = messages.at(-1)?.id || null; write(s => { const row = s.configs[platform]; if (row?.revision === epoch) { row.baselineMessageId = newest; row.checkpointMessageId = newest; row.baselineInitialized = true; } }); return { status: "baseline_set", ignored: messages.length }; }
+      if (!fresh.baselineInitialized) { const newest = messages.at(-1)?.id || null; write(s => { const row = s.configs[platform]; if (row?.revision === epoch) { row.baselineMessageId = newest; row.checkpointMessageId = newest; row.baselineInitialized = true; row.lastReadAt = now(); row.lastReadKind = "baseline"; row.lastError = null; } }); return { status: "baseline_set", ignored: messages.length }; }
+      // Commit only after the complete range is available, independently of
+      // whether any reply is subsequently requested, generated or delivered.
+      write(s => {
+        const row = s.configs[platform];
+        if (!row?.enabled || row.revision !== epoch) throw Error("Gateway configuration changed.");
+        delete row.pendingHistory;
+        row.lastReadAt = now();
+        row.lastReadKind = "history";
+        row.lastError = null;
+      });
       const after = messages.filter(m => !fresh.checkpointMessageId || compareMessageId(m.id, fresh.checkpointMessageId) > 0);
       for (const message of after) {
         if (controller.signal.aborted || config(platform)?.revision !== epoch) return { status: "unknown", reason: "Gateway changed during processing." };
@@ -126,20 +147,42 @@ function createMessagingGateways({ getState, updateState, encrypt, decrypt, send
         if (controller.signal.aborted || config(platform)?.revision !== epoch) { terminal = true; write(s => { const item=s.ledger[id]; if (item) { item.state = "unknown"; item.failureStage = phase; } }); return { status: "unknown", runId }; }
         progress({ type:"sending" });
         try { const sent = await adapter.send({ channelId: fresh.channelId, text, threadId: platform === "slack" ? message.threadId || message.id : undefined, signal: controller.signal });
-          write(s => { s.ledger[id].providerMessageId = sent?.id || null; });
+          if (!safeId(sent?.id)) throw Error("The provider did not confirm the reply.");
+          write(s => { s.ledger[id].providerMessageId = sent.id; });
         }
         catch { terminal = true; write(s => { const item=s.ledger[id]; if (item) { item.state = "unknown"; item.failureStage = phase; } const row = s.configs[platform]; if (row?.revision === epoch) row.paused = true; }); return { status: "unknown", runId }; }
         terminal = true;
         write(s => { s.ledger[id].state = "completed"; s.ledger[id].receiptProjected = false; s.ledger[id].completedAt = now(); const row = s.configs[platform]; if (row?.revision === epoch) row.checkpointMessageId = message.id; trimLedger(s); });
       }
       return { status: "idle" };
-    } catch (error) { write(s=>{const row=s.configs[platform];if(row?.revision===epoch){row.lastError="The gateway check did not complete. Review the connection and try again.";if(error.retryAfterMs)row.nextPollAt=now()+Math.max(60000,error.retryAfterMs);}});if(error.retryAfterMs)return {status:"backoff"};throw error; }
+    } catch (error) { write(s=>{const row=s.configs[platform];if(row?.revision===epoch){row.lastError=readFailure(error);if(error.retryAfterMs)row.nextPollAt=now()+Math.max(60000,error.retryAfterMs);}});if(error.retryAfterMs)return {status:"backoff"};throw error; }
     finally { active.delete(runKey); }
   }
   async function rpc(action, input = {}) {
     if (closed) throw Error("Messaging gateways are closed.");
     const platform = String(input.platform || ""); if (!PLATFORMS.has(platform) && !["snapshot", "tick", "recover", "reconcile", "projectReceipt"].includes(action)) throw Error("Choose Slack or Discord.");
-    if (action === "snapshot") return { gateways: Object.fromEntries(Object.entries(readState(getState).configs || {}).map(([id, c]) => [id, { enabled:Boolean(c.enabled),paused:Boolean(c.paused),channelId:c.channelId,ownerId:c.ownerId,agentId:c.agentId,replyModel:c.replyModel,lastCheckedAt:c.lastCheckedAt,nextPollAt:c.nextPollAt,lastError:c.lastError,pendingHistory:c.pendingHistory?{count:c.pendingHistory.messages.length}:null }])), receipts: Object.values(readState(getState).ledger || {}).map(({ id, runId, state, at, platform: p, messageId, providerMessageId, completedAt, receiptProjected, progress, failureStage }) => ({ id, runId, state, at, platform: p, messageId, ...(providerMessageId ? { providerMessageId } : {}), ...(completedAt ? { completedAt } : {}), ...(progress ? { progress } : {}), ...(failureStage ? { failureStage } : {}), receiptProjected: receiptProjected === true })) };
+    if (action === "snapshot") {
+      // Derive the configuration match from one snapshot. A re-enabled bot
+      // may share a channel with a prior grant but has a different revision.
+      const { configs = {}, ledger = {} } = readState(getState);
+      const gateways = Object.fromEntries(Object.entries(configs).map(([platform, c]) => [platform, {
+        enabled:Boolean(c.enabled), paused:Boolean(c.paused), channelId:c.channelId, ownerId:c.ownerId,
+        agentId:c.agentId, replyModel:c.replyModel, lastCheckedAt:c.lastCheckedAt, nextPollAt:c.nextPollAt,
+        lastReadAt:c.enabled ? c.lastReadAt : undefined, lastReadKind:c.enabled ? c.lastReadKind : undefined,
+        lastError:c.lastError, pendingHistory:c.pendingHistory ? { count:c.pendingHistory.messages.length } : null,
+      }]));
+      const receipts = Object.values(ledger).map(item => {
+        const { id, runId, state, at, platform, channelId, messageId, providerMessageId, completedAt, progress, failureStage } = item;
+        const c = configs[platform];
+        const currentConfiguration = Boolean(c?.enabled && c.revision && c.revision === item.revision &&
+          channelId === c.channelId && item.ownerId === c.ownerId);
+        return { id, runId, state, at, platform, channelId, currentConfiguration, messageId,
+          ...(providerMessageId ? { providerMessageId } : {}), ...(completedAt != null ? { completedAt } : {}),
+          ...(progress ? { progress } : {}), ...(failureStage ? { failureStage } : {}),
+          receiptProjected:item.receiptProjected === true };
+      });
+      return { gateways, receipts };
+    }
     if (action === "enable") {
       const channelId = safeId(input.channelId), ownerId = safeId(input.ownerId), agentId = safeId(input.agentId), token = String(input.token || "");
       if (!channelId || !ownerId || !agentId) throw Error("Choose a valid channel, owner and agent before enabling replies.");

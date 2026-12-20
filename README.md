@@ -259,6 +259,8 @@ A reply can also contain an interactive table, comparison chart or calculator. I
 
 **Screen sharing and control.** Dry-run is the default and previews actions. Guide shows the steps. Background can change data in another app. Freefall keeps the selected session mode until it changes again. This preset omits raw screenshots, individual input commands, Drive mode, provider overrides and direct mode switching. Freefall handles voice and OS permissions separately. A hosted Freefall model may receive screen content and incur costs even in dry-run. Without the companion, the CLI can capture the whole screen for a dry run. Task details you approve will appear in chat.
 
+**Google Workspace and screen sharing.** Close the read-only Google viewer before starting Freefall. If a Freefall task is running, finish it and check its status in Desktop before opening Google. Stop other screen-sharing apps yourself. Desktop cannot control captures started outside this connector.
+
 **Stopping and recovery.** In the Freefall app, press Esc twice to stop. Stopping affects the current shared session, including work started outside Desktop. Removing the connector revokes agent access but may leave an app task running. A standalone CLI session can end after three minutes without a connector call. If a task ID becomes unknown after a disconnect, check the actual outcome before trying again.
 
 ## Updates and troubleshooting

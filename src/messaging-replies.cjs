@@ -91,9 +91,9 @@ function syncMessagingReceipts({ getState, readState = pick => pick(getState()),
       for (const message of [...chat.messages]) {
         const row = byRun.get(message.gatewayRunId);
         if (message.kind !== "gateway-reply" || !terminal.has(row?.state) || message.gatewayReceiptState === row.state) continue;
-        const confirmed = row.state === "completed";
-        const text = confirmed ? "Reply delivery confirmed by " + row.platform + (row.providerMessageId ? ". Provider message: " + row.providerMessageId : ".") : row.state === "skipped" ? "This uncertain gateway run was reconciled without resending." : "Reply delivery is unconfirmed. The gateway is paused; check the channel before deciding what to do. Desktop will not resend it automatically.";
-        message.gatewayDelivery = confirmed ? "confirmed" : row.state;
+        const confirmed = row.state === "completed" && Boolean(row.providerMessageId);
+        const text = confirmed ? "Reply delivery confirmed by " + row.platform + ". Provider message: " + row.providerMessageId + ". Answer accuracy was not verified." : row.state === "skipped" ? "This uncertain gateway run was reconciled without resending." : "Reply delivery is unconfirmed. Check the channel before deciding what to do. Desktop will not resend it automatically.";
+        message.gatewayDelivery = confirmed ? "confirmed" : row.state === "skipped" ? "skipped" : "unknown";
         message.gatewayReceiptState = row.state;
         chat.messages.push({ role:"assistant", kind:"gateway-receipt", content:text, privateWork:true, privateMemory:true, created:new Date(row.completedAt || row.at || Date.now()).toISOString(), gatewayRunId:row.runId });
       }

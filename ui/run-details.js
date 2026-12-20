@@ -13,10 +13,30 @@ export function activeRun(job, scan) {
   return scan ? job.heartbeat?.activeRunId : job.lastRun?.result==="running" ? job.lastRun.runId : null;
 }
 
+// Older runs can have just a model name. Only show local details that
+// agree with the saved answer. Never infer them from today's settings.
+export function runModelLabel(run) {
+  const model = typeof run?.model === "string" ? run.model : "";
+  const used = run?.localExecution;
+  if (!model || !used || used.model !== model || typeof used.requested !== "string" ||
+      !used.requested.trim() || typeof used.gameMode !== "boolean") return model;
+  const backend = used.backend === "cpu" ? "CPU" : used.backend === "metal" ? "Metal" :
+    used.backend === "vulkan" ? "Vulkan" : null;
+  if (!backend) return model;
+  const details = [model, backend, used.gameMode ? "Game Mode on" : "Game Mode off"];
+  if (used.fallback === "starter") details.push("Starter fallback from " + used.requested);
+  else {
+    if (used.requested !== model) details.push("Requested " + used.requested);
+    if (used.fallback === "cpu") details.push("CPU fallback");
+  }
+  return details.join(" · ");
+}
+
 export function receiptLines(job,scan) {
+  const latest = job.lastRun ? job.lastRun.model : job.model;
   const lines=[
     (job.ended ? (job.endReason==="time-limit"?"Time limit reached":"Ended after first verified change") : job.enabled ? "Next "+when(job.nextAt) : "Paused")+" · Last success "+when(job.lastSuccessAt),
-    "Destination · This conversation"+(scan?" · Web sources":job.model?" · "+job.model:" · Model not recorded"),
+    "Destination · This conversation"+(scan?" · Web sources":latest?" · Last attempted model · "+latest:" · Model not recorded"),
   ];
   if (scan) {
     const sources = job.sources || [];
@@ -36,7 +56,7 @@ export function receiptLines(job,scan) {
   for(const r of previous){
     const c=r.coverage;
     lines.push([(r.status||r.result||"unknown").replaceAll("-"," "),when(r.finishedAt||r.completedAt||r.at||r.startedAt),
-      c && (scan?c.checked:c.completed)+" of "+c.total+(scan?" sources checked":" tool results completed"),r.model,r.error,r.delayNote].filter(Boolean).join(" · "));
+      c && (scan?c.checked:c.completed)+" of "+c.total+(scan?" sources checked":" tool results completed"),scan ? r.model : runModelLabel(r),r.error,r.delayNote].filter(Boolean).join(" · "));
     for(const source of r.sources||[])lines.push((source.status||"unknown")+" · "+(source.url||source.query||"Selected source"));
   }
   return lines;

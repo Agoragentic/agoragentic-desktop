@@ -62,3 +62,46 @@ test("a rerun cannot overwrite an existing receipt", (t) => {
   assert.match(again.stderr, /EEXIST/);
   assert.equal(fs.readFileSync(out, "utf8"), first.stdout);
 });
+
+test("version agreement requires real version strings", () => {
+  for (const bad of [true, 10, " ", "0.1.10 "]) {
+    assert.throws(() => checkGoldenLoopVersion(bad, bad), /version mismatch/);
+  }
+});
+
+test("the proof identifies the resolved core even for builds with an identical version", async () => {
+  const entry = require.resolve("agoragentic-premortem-golden-loop/src/core.mjs", {
+    paths: [path.dirname(require.resolve("../src/premortem.cjs"))],
+  });
+  const expected = require("node:crypto").createHash("sha256").update(fs.readFileSync(entry)).digest("hex");
+  const receipt = await runProof();
+  assert.equal(receipt.goldenLoopCoreSha256, expected);
+  assert.equal(JSON.stringify(receipt).includes(JSON.stringify(entry).slice(1, -1)), false);
+});
+
+test("the proof distinguishes a reference from a new payment requirement", async () => {
+  const { referenceScoring } = await runProof();
+  assert.ok(Number.isFinite(referenceScoring.plain));
+  assert.equal(referenceScoring.reference, referenceScoring.plain);
+  assert.notEqual(referenceScoring.requirement, referenceScoring.plain);
+});
+
+test("the proof rejects dependency drift in either component list", () => {
+  const { verifyGoldenLoopRecords } = require("../scripts/prove-local.cjs");
+  const name = "agoragentic-premortem-golden-loop";
+  const lock = require("../package-lock.json").packages;
+  const declared = require("../package.json").dependencies[name];
+  const original = require("../src/component-manifest.json");
+  const check = inventory => verifyGoldenLoopRecords(name, declared, declared, lock, inventory);
+  check(original);
+  for (const list of ["directDependencies", "productionPackages"]) {
+    for (const field of ["version", "integrity", "name", "duplicate", "absent"]) {
+      const inventory = structuredClone(original);
+      const row = inventory[list].find(item => item.name === name);
+      if (field === "duplicate") inventory[list].push({ ...row });
+      else if (field === "absent") inventory[list].splice(inventory[list].indexOf(row), 1);
+      else row[field] = "changed";
+      assert.throws(() => check(inventory), /dependency records disagree/);
+    }
+  }
+});
