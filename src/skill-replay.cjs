@@ -2,6 +2,7 @@
 const {repeatsPassage}=require("./skill-output-quality.cjs");
 const {roomSynthesisMessages}=require("./room-synthesis.cjs");
 
+const {checkCriticalFacts}=require("./factual-answers.cjs");
 const tokenize=text=>text.normalize("NFKC").toLowerCase().match(/[\p{L}\p{N}]+/gu)||[];
 const average=values=>values.length?values.reduce((a,b)=>a+b,0)/values.length:0;
 const percent=n=>Math.round(n*10000)/100;
@@ -59,14 +60,15 @@ function editAlignment(actual,original,approved,fallback){
 function dimensions(answer,item){
   const empty=typeof answer!=="string" || !answer.trim();
   const repetition=!empty && repeatsPassage(answer);
-  if(empty || repetition)return {reference:0,editAlignment:0,structure:0,score:0,empty,repetition};
+  const factual=checkCriticalFacts(answer,item.approved);
+  if(empty || repetition)return {reference:0,editAlignment:0,structure:0,score:0,empty,repetition,factual};
   const tokens=tokenize(answer),ref=tokenize(item.approved),original=tokenize(item.original);
   const pairs=words=>words.slice(1).map((word,i)=>words[i]+"\u0000"+word);
   const reference=0.75*similarity(tokens,ref)+0.25*similarity(pairs(tokens),pairs(ref));
   const edits=editAlignment(tokens,original,ref,reference);
   const requested=preferences.filter(p=>p.pattern.test(item.approved)!==p.pattern.test(item.original));
   const structure=average((requested.length?requested:preferences).map(p=>Number(p.pattern.test(answer)===p.pattern.test(item.approved))));
-  return {reference,editAlignment:edits,structure,score:0.5*reference+0.3*edits+0.2*structure,empty,repetition};
+  return {reference,editAlignment:edits,structure,score:0.5*reference+0.3*edits+0.2*structure,empty,repetition,factual};
 }
 
 // Independent implementation of the numerical decision boundary in the pinned Loopers release.
@@ -121,16 +123,18 @@ function scoreComparison(results){
   }
   const providerNoRegression=Object.keys(providers.baseline).every(p=>providers.candidate[p]>=providers.baseline[p]);
   const valid=results.every(r=>!r.candidate.empty && !r.candidate.repetition);
+  const factualGate=results.every(r=>r.candidate.factual?.pass===true);
   const fresh=results.filter(r=>!r.regressionOnly);
   const freshGain=average(fresh.map(r=>r.candidate.score-r.baseline.score))>=0.01;
-  const accepted=valid && perCaseNoRegression && providerNoRegression && freshGain && loopersGate;
+  const accepted=valid && factualGate && perCaseNoRegression && providerNoRegression && freshGain && loopersGate;
   const reason=accepted?"The proposed method improved fresh runs and preserved the checked historical results.":
-    !valid?"A proposed draft was empty or repeated a passage.":!perCaseNoRegression?"The proposed method regressed on a past run.":
+    !valid?"A proposed draft was empty or repeated a passage.":!factualGate?"A proposed draft failed an explicit critical-fact check.":!perCaseNoRegression?"The proposed method regressed on a past run.":
     !freshGain?"The proposed method did not improve the fresh test average by one point.":"The proposed method did not pass the three-part Loopers comparison.";
   const scores={baseline:percent(average(results.map(r=>r.baseline.score))),candidate:percent(average(results.map(r=>r.candidate.score))),
     cases:results.map(r=>({id:r.id,provider:r.provider,regressionOnly:r.regressionOnly,baseline:percent(r.baseline.score),candidate:percent(r.candidate.score),
+      factual:{baseline:{pass:r.baseline.factual?.pass===true,reason:r.baseline.factual?.reason||null},candidate:{pass:r.candidate.factual?.pass===true,reason:r.candidate.factual?.reason||null}},
       dimensions:Object.fromEntries(["reference","editAlignment","structure"].map(m=>[m,[percent(r.baseline[m]),percent(r.candidate[m])]]))})),
-    providers,gate:{valid,perCaseNoRegression,providerNoRegression,freshGain,loopersGate,baseline:oldGate,candidate:newGate}};
+    providers,gate:{valid,factualGate,perCaseNoRegression,providerNoRegression,freshGain,loopersGate,baseline:oldGate,candidate:newGate}};
   return {accepted,scores,reason};
 }
 module.exports={evaluateSkillReplay,acceptLoopersStep,scoreComparison,dimensions};

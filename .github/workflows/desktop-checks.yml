@@ -28,6 +28,8 @@ jobs:
       - run: npm ci --ignore-scripts
       - name: Check connector layouts and controls in Chrome with synthetic accounts
         run: node scripts/smoke-connected-apps-layout.cjs
+      - name: Check Lab review and rollback with synthetic answers in Chrome
+        run: node scripts/smoke-lab.cjs
       - name: Verify macOS platform behavior and interface wording
         if: runner.os == 'macOS'
         run: node --test tests/mac-platform.test.cjs
@@ -48,6 +50,8 @@ jobs:
           tests/scan-draft.test.cjs tests/tool-discovery.test.cjs tests/usage-task-limit.test.cjs
           tests/worker-brief.test.cjs tests/room-team.test.cjs tests/skill-learning-service.test.cjs
           tests/owner-memory.test.cjs tests/usage.test.cjs
+      - name: Check guidance adoption and factual replay
+        run: node --test tests/lab.test.cjs tests/lab-autopilot.test.cjs tests/skill-replay.test.cjs tests/skill-replay-facts.test.cjs tests/room-workflow.test.cjs tests/autopilot.test.cjs tests/loopers-gate.test.cjs
       - name: Check main process and UI syntax
         run: node scripts/check-source-syntax.cjs
       - name: Check PTC V2 boundary and renderer integration
