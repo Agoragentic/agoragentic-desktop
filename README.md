@@ -133,7 +133,9 @@ The **Change model** button beside the chat composer lists local models, install
 
 *“Find the release blockers, identify who can resolve each one and draft the handoff.”* Give one agent responsibility for evidence and another for the handoff. The plan names an owner and destination for each step. Change the assignments or order in chat and approve the revision you want to run. **Room activity** shows who is working, what is queued and which decisions need you.
 
-All 100 animal portraits have distinct idle and working animations, played locally without hover or a media subscription. The gallery above uses six of those loops. Desktop normally plays up to six loops. Low memory limits playback to the active agent at up to 8 fps. Critical memory pressure, hidden windows and reduced motion pause playback. [Portrait motion and controls](docs/AVATAR-LOOPS.md)
+All 100 animal portraits have distinct idle and working animations, played locally without hover or a media subscription. The gallery above uses six of those loops. Desktop normally plays up to six loops. Low memory gives the call portrait or active agent one playback slot at up to 8 fps. Critical memory pressure, hidden windows and reduced motion pause playback. [Portrait motion and controls](docs/AVATAR-LOOPS.md)
+
+During a live voice call, the agent’s animal listens and reacts to its reply. Use **Call portrait** to switch to any of the 100 animals, the voice orb or a paper owl for this call. Portraits run locally. Live voice still sends audio to xAI and saves the transcript in the conversation. In rooms, an animal nods once when its active task completes. Tasks that stop or need review have separate indicators.
 
 <picture>
   <source media="(prefers-reduced-motion: reduce)" srcset="assets/readme/studio/mention-still.webp">

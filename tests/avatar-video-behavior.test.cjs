@@ -438,3 +438,20 @@ test("RAF fallback cancellation removes its pending callback", async () => {
 test("unavailable identities stay on the original portrait with no media request", async () => {
   const h = harness(); assert.equal(h.controller.attach(h.add().c, 999), null); await h.flush(); assert.equal(h.videos.length, 0); h.controller.dispose();
 });
+
+test("the live call has first use of the playback budget and releases it on hang-up", async () => {
+  const h = harness(), chat = h.add(3, "working"), call = h.add(100);
+  const busy = Array.from({length: 6}, (_, i) => h.add(10+i, "working"));
+  chat.c.closest = selector => selector === ".agent-chat-face";
+  call.c.closest = selector => selector === ".voice-portrait";
+  h.visible([chat, ...busy, call].map(item => item.c)); await h.flush();
+  assert.equal(h.controller.snapshot().streams, 6);
+  assert.ok(h.controller.snapshot().keys.includes("100:idle"));
+  h.controller.setResourceState({level:"constrained"}); await h.flush();
+  assert.deepEqual(h.controller.snapshot().keys, ["100:idle"]);
+  call.handle.setVariant("working"); await h.flush();
+  assert.deepEqual(h.controller.snapshot().keys, ["100:working"]);
+  call.handle.release(); await h.flush();
+  assert.deepEqual(h.controller.snapshot().keys, ["3:working"]);
+  h.controller.dispose();
+});

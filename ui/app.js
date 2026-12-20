@@ -1536,8 +1536,10 @@ function renderChat(root, chat, settings, { historyScroll } = {}) {
   // Live voice: talk with this conversation's agent hands-free.
   if (chat && !chat.roomId && !chat.agentInbox && typeof api.voiceLive === "function") {
     const talk = button("", "btn conversation-action voice-talk", () => {
+      const activeCall = document.querySelector(".voice-live");
+      if (activeCall) { activeCall.querySelector(".voice-portrait-choice")?.focus(); return; }
       talk.disabled = true;
-      void startLiveCall(app, id, { onEnded: () => { talk.disabled = false; if (page === "chat" && activeId === id) navigate("chat"); } });
+      void startLiveCall(app, id, { avatarSeed: chatAgent?.avatarSeed, onEnded: () => { talk.disabled = false; if (page === "chat" && activeId === id) navigate("chat"); } });
     });
     talk.append(controlIcon("mic"), el("span", "", "Talk"));
     talk.title = "Talk live with " + (chat.agentId ? chat.title : "the assistant");

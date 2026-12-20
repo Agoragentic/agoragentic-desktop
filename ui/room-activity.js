@@ -1,7 +1,6 @@
 import {agentAvatar} from "./agent-avatar.js";
-import {cheerAvatars} from "./avatar-gen.js";
-// Each task's last status, so a task that just finished can make its agent's portrait cheer.
-const lastStatus=new Map();
+import {roomCue,trackCompletions} from "./agent-cues.mjs";
+import {allowPortraitGesture} from "./avatar-video.js";
 import {controlIcon} from "./control-icon.js";
 
 function el(tag,cls,text) {
@@ -23,20 +22,33 @@ export function mountRoomActivity({host,api,conversationId,roomId}) {
   const key="room-activity/"+roomId;
   panel.open=sessionStorage.getItem(key)==="open";
   let disposed=false, running=false, again=false, last;
-  function section(title,rows,activeAgentId) {
+  const advance = trackCompletions();
+  function section(title,rows,completed,activeAgentId) {
     const part=el("section");
     part.append(el("h3","",title));
     for (const item of rows) {
       const row=el("div","room-task-row");
-      const avatar=item.agentId ? agentAvatar({working:item.status==="Working"||item.status==="Sending",name:item.owner,portrait:item.portrait,avatarSerial:item.avatarSerial,avatarSeed:item.avatarSeed}) : controlIcon("goal");
+      const cue=roomCue(item.status), busy=cue==="working";
+      const avatar=item.agentId ? agentAvatar({working:busy,name:item.owner,portrait:item.portrait,avatarSerial:item.avatarSerial,avatarSeed:item.avatarSeed}) : controlIcon("goal");
       avatar.setAttribute("aria-hidden","true");
-      const busy=item.status==="Working"||item.status==="Sending", was=lastStatus.get(item.key);
+      avatar.dataset.pose=cue;
       if (busy && activeAgentId && item.agentId===activeAgentId) avatar.dataset.activeRoomAgent=activeAgentId;
-      if (item.key) { if ((was==="Working"||was==="Sending") && !busy && item.agentId) cheerAvatars(avatar); lastStatus.set(item.key,item.status); }
+      // Animate the wrapper once. Video frames keep their existing owner.
+      if (completed.has(item) && panel.open && allowPortraitGesture()) {
+        avatar.animate?.([{transform:"translateY(0)"},{transform:"translateY(3px) rotate(5deg)"},{transform:"translateY(0)"}],
+          {duration:360,easing:"ease-in-out"});
+      }
       const copy=el("div","room-task-copy");
       copy.append(el("b","",item.owner),el("span","room-task-type",item.type+(item.target?" · "+item.target:"")),el("p","",item.task));
       const state=el("span","room-task-state",item.status);
-      state.dataset.active=String(item.status==="Working" || item.status==="Sending");
+      state.dataset.active=String(busy);
+      state.dataset.cue=cue;
+      const mark={review:"◇",complete:"✓",error:"!",uncertain:"?",stopped:"–",waiting:"Ⅱ"}[cue];
+      if (mark) {
+        const icon=el("span","room-cue",mark);
+        icon.setAttribute("aria-hidden","true");
+        state.prepend(icon);
+      }
       row.append(avatar,copy,state); part.append(row);
     }
     return part;
@@ -47,39 +59,41 @@ export function mountRoomActivity({host,api,conversationId,roomId}) {
     running=true;
     try {
       const view=await api.roomActivity("snapshot",{conversationId});
-      if (disposed || !panel.isConnected) return;
+      if (disposed || document.hidden || !panel.isConnected) return;
       const next=JSON.stringify(view);
       if (next===last) return;
       last=next;
       // The activity snapshot orders live tasks first, newest first within that
       // group. Bind the animation to the same owner the summary actually shows.
       const first=view.tasks[0];
-      const active=first?.status==="Working" || first?.status==="Sending";
+      const active=roomCue(first?.status)==="working";
       const glance=first ? first.status+" · "+first.owner : "Idle";
       indicator.textContent=active ? "" : glance;
       live.replaceChildren();
       if (active) {
         if (first.agentId) {
           const avatar=agentAvatar({name:first.owner,portrait:first.portrait,avatarSerial:first.avatarSerial,avatarSeed:first.avatarSeed,working:true});
+          avatar.dataset.pose="working";
           avatar.dataset.activeRoomAgent=first.agentId;
           avatar.classList.add("is-working"); live.append(avatar);
         }
         live.append(document.createTextNode(glance));
       }
       summary.title=first ? first.task : "Show recent room work";
+      const completed=advance([...view.tasks,...view.recent]);
       body.replaceChildren();
-      if (view.tasks.length) body.append(section("Current work",view.tasks,active && first.agentId));
+      if (view.tasks.length) body.append(section("Current work",view.tasks,completed,active && first.agentId));
       else body.append(el("p","room-activity-empty","No work in progress."));
-      if (view.recent.length) body.append(section("Recent work",view.recent));
+      if (view.recent.length) body.append(section("Recent work",view.recent,completed));
     } catch(error) {
-      if (!disposed) { last=undefined; indicator.textContent="Unavailable";live.replaceChildren();body.replaceChildren(el("p","room-activity-empty",error.message)); }
+      if (!disposed) { advance([]); last=undefined; indicator.textContent="Unavailable";live.replaceChildren();body.replaceChildren(el("p","room-activity-empty",error.message)); }
     } finally {
       running=false;
       if (again && !disposed) { again=false; void refresh(); }
     }
   }
   const removeListener=api.onBrief(()=>void refresh());
-  const visible=()=>{if(!document.hidden)void refresh();};
+  const visible=()=>{if(document.hidden){advance([]);last=undefined;}else void refresh();};
   document.addEventListener("visibilitychange",visible);
   panel.ontoggle=()=>{sessionStorage.setItem(key,panel.open?"open":"closed");if(panel.open)void refresh();};
   const timer=setInterval(()=>{if(panel.open)void refresh();},5000);
