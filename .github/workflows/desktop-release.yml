@@ -270,13 +270,13 @@ jobs:
           tests/messaging-gateways.test.cjs tests/messaging-gateways-ui.test.cjs tests/messaging-replies.test.cjs tests/messaging-service.test.cjs tests/messaging-progress.test.cjs
           tests/room-agents.test.cjs tests/room-activity.test.cjs tests/chat-managed-resources.test.cjs tests/chat-schedules.test.cjs tests/scan-scheduler.test.cjs tests/ptc-v2.test.cjs
           tests/scheduled-specialist-reliability.test.cjs tests/github-repo-watch.test.cjs tests/conversation-work-sources.test.cjs tests/trust-check.test.cjs tests/prime-turn-progress.test.cjs tests/scheduled-chat.test.cjs tests/chat-reliability.test.cjs tests/personal-agents.test.cjs tests/inference-stream.test.cjs
-          tests/workspace-transactions.test.cjs tests/workspace-backups.test.cjs tests/workspace-recovery.test.cjs
+          tests/workspace-transactions.test.cjs tests/workspace-backups.test.cjs tests/work-backup.test.cjs tests/recovery-settings.test.cjs tests/workspace-recovery.test.cjs
           tests/profile-local.test.cjs tests/release-oauth.test.cjs tests/work-overview.test.cjs
-          tests/freefall.test.cjs tests/freefall-ui.test.cjs
+          tests/freefall.test.cjs tests/freefall-ui.test.cjs tests/connected-apps.test.cjs tests/google-workspace-ui.test.cjs tests/google-workspace-viewer.test.cjs tests/google-workspace-isolation.test.cjs tests/google-per-service-consent.test.cjs tests/premortem.test.cjs tests/local-proof.test.cjs
           tests/updater.test.cjs tests/updates-from-releases.test.cjs tests/usage-reporting.test.cjs
           tests/wallet-connect.test.cjs tests/wallet-funding.test.cjs tests/wallet-ui.test.cjs tests/x402-pay.test.cjs tests/x402-budget.test.cjs
           tests/ecosystem.test.cjs tests/ecosystem-mutation.test.cjs tests/component-manifest.test.cjs
-          tests/mac-minimum-os.test.cjs tests/setup-managed-resources.test.cjs tests/resource-telemetry.test.cjs tests/resource-plan.test.cjs
+          tests/mac-minimum-os.test.cjs tests/setup-managed-resources.test.cjs tests/resource-telemetry.test.cjs tests/resource-plan.test.cjs tests/foreground-impact.test.cjs tests/game-mode-scheduled.test.cjs tests/local-speech.test.cjs
       - name: Native wallet pairing, funding, encryption and restart fixture
         run: |
           AG_SETUP_RECOVERY_SMOKE_DIR="$PWD/.smoke-setup-recovery" node scripts/smoke-setup-recovery.cjs

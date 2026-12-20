@@ -6,7 +6,7 @@ const { createMessagingService } = require("../src/messaging-service.cjs");
 const { createProviders } = require("../src/providers.cjs");
 const { createSlackAdapter, createDiscordAdapter } = require("../src/messaging-adapters.cjs");
 
-function fixture(t, platform, hosted = false, slackHistory = null) {
+function fixture(t, platform, hosted = false, slackHistory = null, localResponse = null) {
   const directory = fs.mkdtempSync(path.join(os.tmpdir(), "ag-messaging-composition-"));
   let store = openStore(directory), service, clock = 1000000, failSend = false, hold = null;
   const inbound = [], posts = [], prompts = [], routes = [];
@@ -21,7 +21,7 @@ function fixture(t, platform, hosted = false, slackHistory = null) {
     if (platform === "slack" && slackHistory) return slackHistory(new URL(url));
     return Response.json(platform==="slack"?{ok:true,messages:inbound,response_metadata:{next_cursor:""}}:inbound);
   };
-  const localRunner = async (...args) => { routes.push(args);return {model:"test-local",complete:async messages=>{prompts.push({messages});if(hold)await hold;return "First line\n"+"x".repeat(2300);}}; };
+  const localRunner = async (...args) => { routes.push(args);return {model:"test-local",complete:async messages=>{prompts.push({messages});if(hold)await hold;return localResponse ?? ("First line\n"+"x".repeat(2300));}}; };
   function create() {
     service=createMessagingService({...store,encrypt:v=>"encrypted:"+v,decrypt:v=>v.slice(10),localRunner,
       providers:createProviders({getKey:()=>"synthetic-api-key",setKey:()=>{},fetchImpl}),now:()=>clock,
@@ -151,4 +151,24 @@ test("disabled tick uses selected state without reading any conversation history
  const state={messagingGateways:{configs:{},ledger:{}}};Object.defineProperty(state,"conversations",{get(){throw Error("Idle history read");}});
  const service=createMessagingService({getState:()=>{throw Error("Full idle workspace clone");},readState:pick=>pick(state),updateState:fn=>fn(state),encrypt:x=>x,decrypt:x=>x,localRunner:()=>{throw Error("No inference");},providers:{}});
  await service.rpc("tick");await service.close();
+});
+
+for(const platform of ["slack","discord"]) test(platform+" wrong answer stays unverified through delivery and restart",async t=>{
+  const f=fixture(t,platform,false,null,"DOKOKOK");
+  await f.enable();
+  f.add("2","Reply with exactly OK","!agora ");
+  await f.service().rpc("poll",{platform});
+  assert.equal(f.posts[0][platform==="slack"?"text":"content"],"DOKOKOK");
+  await f.restart();await f.service().rpc("poll",{platform});
+  assert.equal(f.posts.length,1);
+  const snapshot=await f.service().rpc("snapshot");
+  assert.equal(snapshot.receipts[0].state,"completed");
+  assert.equal(snapshot.receipts[0].currentConfiguration,true);
+  const chat=f.state().conversations.find(c=>c.messagingContext);
+  const answer=chat.messages.find(m=>m.kind==="gateway-reply");
+  assert.equal(answer.gatewayDelivery,"confirmed");
+  assert.equal(chat.messages.filter(m=>m.kind==="gateway-receipt").length,1);
+  assert.match(chat.messages.at(-1).content,/Answer accuracy was not verified/);
+  assert.equal(snapshot.gateways[platform].lastReadAt,1122000);
+  assert.doesNotMatch(JSON.stringify(snapshot),/DOKOKOK|PRIVATE|encrypted:/);
 });

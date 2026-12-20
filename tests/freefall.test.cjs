@@ -257,6 +257,44 @@ test("Freefall persists an in-flight screen reservation, accepts only matching t
   assert.equal(f.state.freefallScreenTasks.length, 0);
 });
 
+test("a question ends the Freefall run only when done, and the viewer blocks the next run", async t => {
+  const f = fixture();
+  await f.add();
+  t.after(() => f.host.close());
+  const request = await f.call(run, { text: "Find Print", mode: "background" });
+  assert.equal((await f.approve(request.pendingId)).status, "completed");
+  // Freefall 0.3.0 reports a run that ended by asking the user as done.
+  // The question describes the outcome and cannot independently end capture.
+  for (const state of ["active", "queued", "done"]) {
+    f.result = { structuredContent: { ...task, state, outcome: state === "done" ? "needs_input" : null, notes: state === "done" ? ["Which printer?"] : [] } };
+    const receipt = await f.approve((await f.call(status, { id: task.task_id })).pendingId);
+    assert.equal(receipt.status, "completed");
+    if (state !== "done") await assert.rejects(f.viewer.rpc("start"), /Freefall/);
+  }
+  const { id } = await f.viewer.rpc("start");
+  const count = f.calls.length;
+  await assert.rejects(f.call(run, { text: "Use the office printer" }), /Close the Google/);
+  assert.equal(f.calls.length, count);
+  await f.viewer.rpc("close", { id });
+  assert.equal(f.confirmations, 0);
+});
+
+for (const state of ["active", "queued"]) {
+  test("a malformed " + state + " outcome keeps the screen task uncertain", async t => {
+    const f = fixture();
+    await f.add();
+    t.after(() => f.host.close());
+    const requested = await f.call(run, { text: "Find Print", mode: "background" });
+    assert.equal((await f.approve(requested.pendingId)).status, "completed");
+    f.result = { structuredContent: { ...task, state, outcome: "needs_input" } };
+    const poll = await f.call(status, { id: task.task_id });
+    assert.equal((await f.approve(poll.pendingId)).status, "unknown");
+    assert.equal(f.state.freefallScreenTasks[0].taskId, task.task_id);
+    await assert.rejects(f.viewer.rpc("start"), /Freefall/);
+    assert.equal(f.confirmations, 0);
+  });
+}
+
 test("Freefall malformed task receipts remain uncertain across removal and require an explicit check", async t => {
   const f = fixture();
   await f.add();

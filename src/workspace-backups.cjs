@@ -108,7 +108,14 @@ function createWorkspaceBackups({store,directory,now=Date.now}){
   async preview(file,passphrase){
    if(closed)throw Error("The workspace backup manager is closed.");
    const revision=++previewRevision;
-   pending=null;if(fs.statSync(file).size>MAX)throw Error("Backup file exceeds the supported size.");
+   pending=null;
+   // Supersede the old preview before opening the chooser, even if the user cancels.
+   if(typeof file==="function"){
+    file=await file();
+    if(revision!==previewRevision)throw Error("This backup preview was replaced. Preview the backup again.");
+    if(!file)return null;
+   }
+   if(fs.statSync(file).size>MAX)throw Error("Backup file exceeds the supported size.");
    const bytes=fs.readFileSync(file),archive=await unseal(bytes,passphrase);
    if(revision!==previewRevision)throw Error("This backup preview was replaced. Preview the backup again.");
    historyArchive(archive);
@@ -118,11 +125,17 @@ function createWorkspaceBackups({store,directory,now=Date.now}){
     messages:archive.workspace.conversations.reduce((n,c)=>n+(c.messages?.length||0),0),
     actionReceipts:archive.workspace.conversations.reduce((n,c)=>n+(c.actionReceipts?.length||0),0),
    };
-   const receipt={id:crypto.randomUUID(),outcome:"previewed",at:new Date(at).toISOString(),created:archive.created,provenance,...counts};
+   const scope=restoreScope(archive.workspace,counts);
+   const previousRestoreAt=store.readState(state=>{
+    const rows=state.backupProvenanceReceipts;
+    if(!Array.isArray(rows))return null;
+    return rows.find(row=>row?.outcome==="restored" && row.provenance?.sha256===provenance.sha256)?.at ?? null;
+   });
+   const receipt={id:crypto.randomUUID(),skipped:scope.skipped,outcome:"previewed",at:new Date(at).toISOString(),created:archive.created,provenance,...counts};
    store.updateState(state=>appendReceipt(state,receipt));
    pending={archive,token,expires:at+PREVIEW_LIFETIME_MS,receipt};
-   return {token,created:archive.created,provenance,receipt,...counts,restoreScope:restoreScope(archive.workspace,counts),
-    explanation:"Restores chat history and receipts as read-only records. Existing work stays intact. Connections, wallets, approvals, schedules and running jobs are not activated. Reconnect accounts on a different computer. Models and attached files are not in this backup."};
+   return {token,created:archive.created,provenance,receipt,...counts,previousRestoreAt,restoreScope:scope,
+    explanation:"Adds history as read-only records. Your settings, accounts, wallets and approvals stay as they are. No job starts. Models and attached files are not in this backup."};
   },
   restore(token){
    const at=now();
@@ -141,4 +154,22 @@ function createWorkspaceBackups({store,directory,now=Date.now}){
   close(){unsubscribe?.();closed=true;previewRevision++;pending=null;},
  };
 }
-module.exports={createWorkspaceBackups,seal,unseal,historyArchive,importHistory};
+// The same four Settings actions serve the app and disposable-profile tests.
+function createBackupActions({workspaceBackups,dialog,getWindow}){
+ const filters=[{name:"Encrypted Desktop backup",extensions:["agbackup"]}];
+ return Object.freeze({
+  backupStatus:()=>workspaceBackups.status(),
+  async exportBackup(input){
+   const chosen=await dialog.showSaveDialog(getWindow(),{title:"Save encrypted workspace backup",defaultPath:"Agoragentic-backup.agbackup",filters});
+   return chosen.canceled?{saved:false}:workspaceBackups.exportTo(chosen.filePath,input?.passphrase);
+  },
+  previewBackup(input){
+   return workspaceBackups.preview(async()=>{
+    const chosen=await dialog.showOpenDialog(getWindow(),{title:"Preview encrypted workspace backup",properties:["openFile"],filters});
+    return chosen.canceled?null:chosen.filePaths?.[0];
+   },input?.passphrase);
+  },
+  restoreBackupHistory:input=>workspaceBackups.restore(input?.token),
+ });
+}
+module.exports={createBackupActions,createWorkspaceBackups,seal,unseal,historyArchive,importHistory};

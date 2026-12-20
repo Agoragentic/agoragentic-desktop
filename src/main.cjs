@@ -585,24 +585,10 @@ async function start() {
     } };
     return runner;
   }
-  async function runnerForKind(kind, signal) {
-    const wm = store.getState().workModels || {};
-    const admissionKind = ["background", "subagents", "selfStarted", "schedules"].includes(kind) ? "background" : "foreground";
-    return withBackup(await runnerFor(signal, wm[kind] || null, admissionKind), kind, admissionKind);
-  }
-  function withBackup(runner, kind, admissionKind = "foreground") {
-    const backup = store.getState().workModels?.backup;
-    if (!backup) return runner;
-    return { ...runner, async complete(messages, signal) {
-      try { signal?.throwIfAborted(); return await runner.complete(messages, signal); }
-      catch (e) {
-        if (signal?.aborted) throw e;
-        const b = await runnerFor(signal, backup, admissionKind);
-        usage.record({ type: "fallback", kind, from: runner.model || "", to: b.model || "", reason: String(e.message || e).slice(0, 200) });
-        return b.complete(messages, signal);
-      }
-    } };
-  }
+  const runnerForKind = require("./work-backup.cjs").createWorkRunner({
+    getState: store.getState, runnerFor, providers: PROVIDERS,
+    shutdownSignal: resourceShutdown.signal, record: event => usage.record(event),
+  });
   lab = createLab({
     ...store,
     getRunner: (signal) => getLocalRunner(signal, true),
@@ -1794,18 +1780,10 @@ async function start() {
     onState: () => sendModelState(),
   });
   app.once("before-quit", () => { void openset.stop().catch(() => {}); });
+  const backupActions = require("./workspace-backups.cjs").createBackupActions({workspaceBackups,dialog,getWindow:()=>mainWindow});
   function settings(action, input) {
     if (action === "capabilityInventory") return require("./capability-inventory.json");
-    if (action === "backupStatus") return workspaceBackups.status();
-    if (action === "exportBackup") return (async()=>{
-      const chosen=await dialog.showSaveDialog(mainWindow,{title:"Save encrypted workspace backup",defaultPath:"Agoragentic-backup.agbackup",filters:[{name:"Encrypted Desktop backup",extensions:["agbackup"]}]});
-      return chosen.canceled?{saved:false}:workspaceBackups.exportTo(chosen.filePath,input?.passphrase);
-    })();
-    if (action === "previewBackup") return (async()=>{
-      const chosen=await dialog.showOpenDialog(mainWindow,{title:"Preview encrypted workspace backup",properties:["openFile"],filters:[{name:"Encrypted Desktop backup",extensions:["agbackup"]}]});
-      return chosen.canceled?null:workspaceBackups.preview(chosen.filePaths[0],input?.passphrase);
-    })();
-    if (action === "restoreBackupHistory") return workspaceBackups.restore(input?.token);
+    if (Object.hasOwn(backupActions, action)) return backupActions[action](input);
     if (action === "get") return publicSettings();
     if (action === "usageReporting") return usageReporting.snapshot();
     if (action === "setUsageReporting") {

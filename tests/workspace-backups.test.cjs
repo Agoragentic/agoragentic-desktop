@@ -14,7 +14,7 @@ const digest=bytes=>crypto.createHash("sha256").update(bytes).digest("hex");
 
 test("new automatic and portable backups omit Google connection material",async t=>{
  const f=fixture(t);
- const google={token:"encrypted-google-token",refreshToken:"encrypted-google-refresh",account:{id:"sub-1",email:"person@example.test"},scopes:["gmail.readonly"]};
+ const google={token:crypto.randomUUID(),refreshToken:crypto.randomUUID(),account:{id:"sub-1",email:"person@example.test"},scopes:["gmail.readonly"]};
  f.store.updateState(state=>{
    state.accounts={google};
    state.connectorKeys={google:"encrypted-manual",notion:"keep"};
@@ -35,7 +35,7 @@ test("new automatic and portable backups omit Google connection material",async 
  assert.equal(snapshot.desktopProfile.id,before.desktopProfile.id);
  assert.deepEqual(snapshot,sanitizeWorkspaceForBackup(before));
  const raw=fs.readFileSync(sqlite.path);
- for(const marker of ["encrypted-google","google-secret","person@example.test","encrypted-manual","encrypted-provider"]) assert.equal(raw.includes(marker),false);
+ for(const marker of [google.token,google.refreshToken,"google-secret","person@example.test","encrypted-manual","encrypted-provider"]) assert.equal(raw.includes(marker),false);
  assert.equal(snapshot.accounts?.google,undefined);
  assert.deepEqual(snapshot.connectorKeys,{notion:"keep"});
  assert.deepEqual(snapshot.providerKeys,{gemini:"unrelated-model-key",openai:"keep"});
@@ -46,7 +46,7 @@ test("new automatic and portable backups omit Google connection material",async 
  const portable=(await unseal(fs.readFileSync(file),passphrase)).workspace;
  assert.deepEqual(portable,snapshot);
  assert.equal(portable.accounts?.google,undefined);
- assert.equal(JSON.stringify(portable).includes("encrypted-google"),false);
+ for(const marker of [google.token,google.refreshToken]) assert.equal(JSON.stringify(portable).includes(marker),false);
  assert.equal(JSON.stringify(portable).includes("google-secret"),false);
  assert.deepEqual(f.store.getState(),before);
 });
@@ -54,7 +54,7 @@ test("new automatic and portable backups omit Google connection material",async 
 test("migration and JSON snapshots omit Google without changing the original or active session",t=>{
  const dir=fs.mkdtempSync(path.join(os.tmpdir(),"backup # % local-"));
  const legacy=path.join(dir,"workspace.json"),exported=path.join(dir,"snapshot.json");
- const state={version:1,conversations:[{id:"x",messages:[]}],settings:{uiScale:1.25},accounts:{google:{token:"test-only-private"},github:{id:"keep"}}};
+ const state={version:1,conversations:[{id:"x",messages:[]}],settings:{uiScale:1.25},accounts:{google:{token:crypto.randomUUID()},github:{id:"keep"}}};
  const bytes=JSON.stringify(state,null,2);
  fs.writeFileSync(legacy,bytes);
  const store=openStore(dir,{persistent:true});

@@ -1,16 +1,18 @@
-# Agoragentic Desktop 0.19.32
+# Agoragentic Desktop 0.19.33
 
-## Choose which Google services to connect
+## See what a connected app can do
 
-In **Connect an app**, choose Gmail, Google Calendar or Google Drive. Desktop asks for the read access needed by that service. When adding another service, review the permissions you want to keep. You can connect Gmail without giving Desktop access to your Drive files or calendar.
+Open **Connect an app** to see which actions you can use, which need approval and which require more access. Use **Refresh connections** if Desktop cannot confirm an account. Signing in alone does not give agents permission to act.
 
-The app now shows which services Google actually authorized. If you decline a permission, the corresponding service stays disconnected. New Calendar connections request event access only. Existing read-only Calendar connections continue to work.
+## Keep Google access private
 
-## Look up information on demand
+Gmail, Calendar and Drive metadata remain optional and read-only. Close the Workspace viewer before starting a Freefall screen task. Desktop also checks for outstanding screen tasks before displaying Google results.
 
-Choose **Open read-only Workspace** on a connected service to start a five-minute session. Calendar starts with an editable one-hour range. You choose when to run a search. Closing the viewer clears its results. **Disconnect Google** removes the linked services together and requests revocation at Google.
+New snapshots, migration backups and encrypted exports omit the Google connection. Older backups are unchanged and may still contain account records. Keep them private. You can preview a backup and review recent receipts before restoring history as new conversations.
 
-Google sign-in is optional and remains limited to eligible pilot accounts while verification is pending. The viewer cannot send mail, edit events, download Drive file contents or pass results to agents. Local chat works without signing in.
+## Resume scheduled work safely
+
+When a local job waits for memory, Desktop checks its original model and destination before resuming. A change that needs your attention pauses the job. Choosing a hosted backup model for other work does not send local tasks to that service.
 
 ## Updating
 

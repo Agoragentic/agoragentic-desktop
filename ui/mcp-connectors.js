@@ -1,5 +1,7 @@
 // Custom connectors: add any MCP server by URL or by the command that starts it, choose Allow / Ask first / Off
 // for each tool, and give it to agents on the Agents page.
+import { supportLabel, toolCapability } from "./connector-support.js";
+
 const el = (tag, cls, text) => {
   const n = document.createElement(tag);
   if (cls) n.className = cls;
@@ -32,8 +34,20 @@ export async function mountCustomConnectors(root, app) {
     catch (e) { status.textContent = e.message; }
   };
 
+  let view = 0, request = 0;
   async function render(adding = false) {
-    const snap = await app.mcpConnectors("snapshot");
+    const ticket = ++request;
+    let snap;
+    try {
+      snap = await app.mcpConnectors("snapshot");
+    } catch (error) {
+      if (ticket !== request) return;
+      if (!view) throw error;
+      status.textContent = error.message;
+      return;
+    }
+    if (ticket !== request) return;
+    const generation = ++view;
     section.replaceChildren();
     const head = el("div", "mcp-head");
     const t = el("div");
@@ -47,46 +61,7 @@ export async function mountCustomConnectors(root, app) {
     section.append(githubCard(gh));
     if (!snap.servers.some(s => s.freefall)) section.append(freefallCard());
 
-    for (const s of snap.servers) {
-      const card = el("article", "mcp-card");
-      card.dataset.serverId = s.id;
-      const top = el("div", "mcp-card-top");
-      const where = s.transport === "http" ? s.url : [s.command, ...(s.args || [])].join(" ");
-      const name = el("div");
-      name.append(el("strong", "", s.name), el("span", "muted mcp-where", where));
-      const badge = el("span", "mcp-state " + (s.status === "error" ? "is-error" : "is-ok"), s.status === "error" ? "Can't connect" : (s.tools || []).length + " tools");
-      top.append(name, badge);
-      card.append(top);
-      if (s.error) card.append(el("p", "mcp-error", s.error));
-      if (s.freefall) {
-        card.className += " mcp-freefall";
-        card.append(el("p", "muted", "Start a task, check its status, list tasks or stop the current task. Desktop asks each time. Press Esc twice in Freefall to stop."));
-      }
-      if (s.envNames?.length) card.append(el("p", "muted", "Environment: " + s.envNames.join(", ") + " (stored encrypted)"));
-      if (s.hasToken) card.append(el("p", "muted", "Access token stored encrypted."));
-      const list = el("ul", "mcp-tools");
-      for (const tool of s.tools || []) {
-        const li = el("li");
-        const label = el("div");
-        label.append(el("code", "", tool.name), tool.readOnly ? el("span", "mcp-ro", "read-only") : "", el("span", "muted", tool.description || ""));
-        const sel = el("select");
-        sel.setAttribute("aria-label", "Policy for " + tool.name);
-        for (const [v, l] of Object.entries(POLICY)) {
-          if (s.freefall && v === "allow") continue;
-          const o = el("option", "", l); o.value = v; sel.append(o);
-        }
-        sel.value = tool.policy;
-        sel.onchange = () => run(() => app.mcpConnectors("setPolicy", { id: s.id, tool: tool.name, policy: sel.value }), tool.name + ": " + POLICY[sel.value] + ".");
-        li.append(label, sel);
-        list.append(li);
-      }
-      card.append(list);
-      const actions = el("div", "agent-card-actions");
-      actions.append(button("Refresh", async () => { await run(() => app.mcpConnectors("refresh", { id: s.id }), "Refreshed."); await render(); }),
-        button("Remove", async () => { if (!confirm("Remove " + s.name + "? Agents lose access to its tools." + (s.freefall ? " Stop active work in Freefall first. Removing the connector may leave app tasks running." : ""))) return; await run(() => app.mcpConnectors("remove", { id: s.id }), "Removed."); await render(); }, "btn ghost"));
-      card.append(actions);
-      section.append(card);
-    }
+    for (const s of snap.servers) mountServer(s, generation);
     if (snap.log?.length) {
       const d = el("details", "mcp-log");
       d.append(el("summary", "", "Recent tool calls"));
@@ -97,14 +72,132 @@ export async function mountCustomConnectors(root, app) {
     }
   }
 
+  // Replace just this server's controls. Other connector forms may contain unsaved input.
+  function mountServer(server, generation) {
+    const card = el("article", "mcp-card");
+    card.dataset.serverId = server.id;
+    section.append(card);
+    let busy = false;
+    function draw(s, focusTool) {
+      card.replaceChildren();
+      card.className = "mcp-card";
+      if (!s) {
+        card.append(el("p", "muted", server.name + " was removed."));
+        return;
+      }
+      const update = async (work, focus, operation) => {
+        if (busy || generation !== view) return;
+        busy = true;
+        const controls = [...card.querySelectorAll("select"), ...card.querySelectorAll("button")];
+        controls.forEach(control => { control.disabled = true; });
+        let latest, message, removed;
+        try {
+          const result = await work();
+          latest = result.server;
+          removed = result.removed;
+          message = result.message;
+        } catch (error) {
+          message = error.message;
+          // A lost acknowledgement may follow a committed change. Read local state
+          // once without resubmitting the policy or invoking a tool.
+          const unverified = { ...s, status: "error", tools: [], error: "Could not verify the saved tools. Refresh this connector." };
+          try {
+            if (operation !== "refresh") {
+              const snap = await app.mcpConnectors("snapshot");
+              latest = snap.servers.find(row => row.id === s.id);
+            } else latest = unverified;
+          } catch {
+            latest = unverified;
+          }
+        } finally {
+          busy = false;
+          controls.forEach(control => { control.disabled = false; });
+        }
+        if (generation !== view) return;
+        status.textContent = message;
+        draw(latest, focus);
+        if (removed) await render();
+      };
+      const top = el("div", "mcp-card-top");
+      const where = s.transport === "http" ? s.url : [s.command, ...(s.args || [])].join(" ");
+      const name = el("div");
+      name.append(el("strong", "", s.name), el("span", "muted mcp-where", where));
+      const count = (s.tools || []).length;
+      const badge = s.status === "connected"
+        ? el("span", "mcp-state is-ok", count + (count === 1 ? " tool" : " tools"))
+        : el("span", "mcp-state is-error", "Can’t connect");
+      top.append(name, badge);
+      card.append(top);
+      if (s.error) card.append(el("p", "mcp-error", s.error));
+      if (s.freefall) {
+        card.className += " mcp-freefall";
+        card.append(el("p", "muted", "Start a task, check its status, list tasks or stop the current task. Desktop asks each time. Press Esc twice in Freefall to stop."));
+      }
+      if (s.envNames?.length) card.append(el("p", "muted", "Environment: " + s.envNames.join(", ") + " (stored encrypted)"));
+      if (s.hasToken) card.append(el("p", "muted", "Access token stored encrypted."));
+      if (!s.freefall && s.tools?.length)
+        card.append(el("p", "muted", "Labels follow your saved tool policy. With Ask first, an explicit request in chat can count as approval. Agent access and other limits still apply."));
+      const list = el("ul", "mcp-tools");
+      let selected;
+      for (const tool of s.tools || []) {
+        const li = el("li");
+        const label = el("div");
+        label.append(el("code", "", tool.name), tool.readOnly ? el("span", "mcp-ro", "read-only") : "", el("span", "muted", tool.description || ""));
+        const policy = tool.policy;
+        const badge = supportLabel(toolCapability(s, policy));
+        label.append(badge);
+        const sel = el("select");
+        sel.setAttribute("aria-label", "Policy for " + tool.name);
+        for (const [v, l] of Object.entries(POLICY)) {
+          if (s.freefall && v === "allow") continue;
+          const o = el("option", "", l); o.value = v; sel.append(o);
+        }
+        sel.value = policy;
+        sel.onchange = async () => {
+          const requested = sel.value;
+          const focused = document.activeElement === sel;
+          return update(async () => {
+            const saved = await app.mcpConnectors("setPolicy", { id: s.id, tool: tool.name, policy: requested });
+            const confirmed = saved?.id === s.id && saved.tools?.find(row => row.name === tool.name)?.policy;
+            if (confirmed !== requested) throw Error("Policy change could not be confirmed. Check the current selection.");
+            return { server: saved, message: tool.name + " · " + POLICY[confirmed] };
+          }, focused ? tool.name : undefined);
+        };
+        if (focusTool === tool.name) selected = sel;
+        li.append(label, sel);
+        list.append(li);
+      }
+      card.append(list);
+      const actions = el("div", "agent-card-actions");
+      const refresh = button("Refresh", () => update(async () => {
+        const saved = await app.mcpConnectors("refresh", { id: s.id });
+        if (saved?.id !== s.id) throw Error("Could not verify the refreshed connector.");
+        return { server: saved, message: saved.status === "connected" ? "Refreshed." : "Could not refresh " + s.name + "." };
+      }, undefined, "refresh"));
+      const remove = button("Remove", async () => {
+        if (busy || generation !== view) return;
+        if (!confirm("Remove " + s.name + "? Agents lose access to its tools." + (s.freefall ? " Stop active work in Freefall first. Removing the connector may leave app tasks running." : ""))) return;
+        await update(async () => {
+          const removed = await app.mcpConnectors("remove", { id: s.id });
+          if (removed !== true) throw Error("Could not confirm removal.");
+          return { removed, message: "Removed." };
+        });
+      }, "btn ghost");
+      actions.append(refresh, remove);
+      card.append(actions);
+      if (focusTool) (selected || refresh).focus();
+    }
+    draw(server);
+  }
+
   // Guided GitHub setup: GitHub's token page opens pre-filled; the person creates the token there and pastes it here.
   function githubCard(existing) {
     const card = el("article", "mcp-github");
     card.setAttribute("aria-label", "GitHub for Prime");
-    card.append(el("strong", "", existing ? "GitHub is connected for Prime" : "Connect GitHub for Prime"));
+    card.append(el("strong", "", existing ? "GitHub settings for Prime" : "Connect GitHub for Prime"));
     card.append(el("p", "muted", existing
-      ? "Prime can read repositories, issues and pull requests. Creating or changing anything asks you first. Paste a new token below to replace it."
-      : "Lets Prime read and write your repositories, issues and pull requests. Reading runs on its own; anything that writes asks you first."));
+      ? "Check the tool policies below for access to repositories, issues and pull requests. Paste a new token below to replace it."
+      : "Choose repositories for Prime. Review the tool policies after connecting to see which actions need approval."));
     const steps = el("ol", "mcp-steps");
     const s1 = el("li");
     const owner = Object.assign(el("input"), { placeholder: "Your username or an organization (optional)", maxLength: 39 });

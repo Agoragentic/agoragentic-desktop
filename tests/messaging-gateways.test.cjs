@@ -290,3 +290,121 @@ test("recovery of a previous grant does not pause or advance its replacement",as
  await f.g.rpc("recover");assert.equal(f.state().messagingGateways.configs.slack.paused,false);
  await f.g.rpc("reconcile",{id:"slack:C1:2",decision:"accept-unknown"});assert.equal(f.state().messagingGateways.configs.slack.checkpointMessageId,null);
 });
+
+// Read evidence, delivery and account replacement for both platforms.
+function botEvidenceRig(platform) {
+  let clock = 100000, posts = 0, pending, sent = {id:"42"};
+  const state = {};
+  const input = { platform, channelId:"123", ownerId:"77", agentId:"a", token:"t".repeat(20),
+    confirmOwnerChannel:true, replyModel:{provider:"starter",model:"test"} };
+  const options = { getState:()=>structuredClone(state), updateState:f=>f(state), now:()=>clock,
+    encrypt:()=> "encrypted", decrypt:()=>input.token, send:async()=>({text:"DOKOKOK"}),
+    adapters:{ [platform]:token=>{
+      const create = platform==="slack" ? createSlackAdapter : createDiscordAdapter;
+      const http = create({ token, fetchImpl:async()=>pending() });
+      return {history:args=>http.history(args), send:async()=>{posts++;return sent;}};
+    } } };
+  let g=createMessagingGateways(options);
+  const self = {
+    history:fn=>{ pending=fn; },
+    data:(rows=[],cursor="")=>self.history(()=>Response.json(platform==="slack"
+      ? {ok:true, messages:rows, response_metadata:{next_cursor:cursor}}:rows)),
+    ask:()=>self.data([platform==="slack"?{ts:"3",user:"77",text:"!agora reply OK"}:
+      {id:"3",channel_id:"123",author:{id:"77"},content:"!agora reply OK"}]),
+    enable:(patch={})=>g.rpc("enable",{...input,...patch}), stop:()=>g.rpc("stop",{platform}),
+    poll:()=>{ clock+=61000; return g.rpc("poll",{platform}); },
+    snapshot:()=>g.rpc("snapshot"), bot:async()=>(await self.snapshot()).gateways[platform],
+    restart:async()=>{await g.close();g=createMessagingGateways(options);await g.rpc("recover");},
+    setSent:v=>{sent=v;}, postCount:()=>posts, close:()=>g.close()
+  };
+  self.data();
+  return self;
+}
+
+for (const platform of ["slack","discord"]) {
+  test(platform+" attempts, access denial and recovery preserve only successful history reads", async t=>{
+    const f=botEvidenceRig(platform); t.after(f.close); await f.enable();
+    assert.equal((await f.bot()).lastReadAt,100000);
+    assert.equal((await f.bot()).lastReadKind,"baseline");
+    await f.poll(); await f.restart();
+    assert.equal((await f.bot()).lastReadAt,161000);
+    assert.equal((await f.bot()).lastReadKind,"history");
+    f.history(()=>Response.json({sensitive:"private sample"},{status:403}));
+    await assert.rejects(f.poll());
+    const failed=await f.bot();
+    assert.equal(failed.lastCheckedAt,222000);
+    assert.equal(failed.lastReadAt,161000);
+    assert.match(failed.lastError,/permission/i);
+    f.history(()=>Response.json(platform==="slack"
+      ? {ok:false,error:"token_expired",detail:"private sample"}:{detail:"private sample"},
+      {status:platform==="slack"?200:401}));
+    await assert.rejects(f.poll());
+    assert.match((await f.bot()).lastError,platform==="slack"?/expired/i:/token/i);
+    assert.doesNotMatch(JSON.stringify(await f.snapshot()),/private sample|encrypted|tttttt/);
+    f.data(); await f.poll();
+    assert.equal((await f.bot()).lastError,null);
+    assert.equal((await f.bot()).lastReadAt,344000);
+    assert.equal(f.postCount(),0);
+  });
+
+  test(platform+" stopped and replaced configurations cannot inherit a delivery",async t=>{
+    const f=botEvidenceRig(platform); t.after(f.close); await f.enable(); f.ask(); await f.poll();
+    assert.equal(f.postCount(),1);
+    const receipt=async()=>(await f.snapshot()).receipts[0];
+    assert.equal((await receipt()).currentConfiguration,true);
+    assert.equal((await receipt()).channelId,"123");
+    await f.stop();
+    assert.equal((await receipt()).currentConfiguration,false);
+    assert.ok(!(await f.bot()).lastReadAt);
+    f.data();await f.enable();
+    assert.equal((await receipt()).currentConfiguration,false,"same destination, new configuration");
+    await f.stop();await f.enable({channelId:"999"});
+    assert.equal((await receipt()).currentConfiguration,false);
+    assert.equal((await receipt()).channelId,"123");
+    assert.equal(f.postCount(),1);
+  });
+
+  test(platform+" late result after stop cannot certify the replacement channel",async t=>{
+    const f=botEvidenceRig(platform); t.after(f.close); await f.enable();
+    let started,finish;
+    const began=new Promise(r=>{started=r;});
+    f.history(()=>new Promise(r=>{finish=r;started();}));
+    const pending=assert.rejects(f.poll());await began;
+    await f.stop();f.data();await f.enable({channelId:"999"});
+    finish(Response.json(platform==="slack"?{ok:true,messages:[]}:[]));await pending;
+    assert.equal((await f.bot()).lastReadKind,"baseline");
+    assert.equal((await f.bot()).channelId,"999");
+    assert.equal((await f.bot()).lastError,null);
+  });
+
+  test(platform+" missing send acknowledgement stays uncertain and does not retry",async t=>{
+    const f=botEvidenceRig(platform);t.after(f.close);await f.enable();f.ask();f.setSent({});
+    const result=await f.poll();assert.equal(result.status,"unknown");
+    await f.restart();assert.equal((await f.poll()).status,"paused");
+    assert.equal(f.postCount(),1);assert.equal((await f.snapshot()).receipts[0].state,"unknown");
+    assert.equal((await f.bot()).lastReadAt,161000);
+  });
+}
+
+test("partial Slack reads and revoked access never advance the last complete check",async t=>{
+  const f=botEvidenceRig("slack");t.after(f.close);await f.enable();f.data([],"more");
+  assert.equal((await f.poll()).status,"collecting");await f.restart();
+  assert.equal((await f.bot()).lastReadKind,"baseline");
+  f.history(()=>Response.json({ok:false,error:"token_revoked"}));await assert.rejects(f.poll());
+  assert.match((await f.bot()).lastError,/revoked/i);assert.equal((await f.bot()).lastReadAt,100000);
+  f.data();await f.poll();assert.equal((await f.bot()).lastReadAt,283000);
+  assert.equal((await f.bot()).pendingHistory,null);
+});
+
+for (const platform of ["slack","discord"]) {
+  test(platform+" adapter requires a well-formed acknowledgement for the requested channel", async()=>{
+    const create=platform==="slack"?createSlackAdapter:createDiscordAdapter;
+    const envelope=(id,channel)=>platform==="slack"?{ok:true,ts:id,channel}:{id,channel_id:channel};
+    for (const body of [envelope("3","456"),envelope(" ","123"),envelope({},"123")]) {
+      const adapter=create({token:"t".repeat(20),fetchImpl:async()=>Response.json(body)});
+      await assert.rejects(adapter.send({channelId:"123",text:"test"}),/did not confirm/);
+    }
+    const ok=create({token:"t".repeat(20),fetchImpl:async()=>Response.json(envelope("3","123"))});
+    assert.deepEqual(await ok.send({channelId:"123",text:"test"}),{id:"3"});
+  });
+}

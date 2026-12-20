@@ -86,19 +86,27 @@ function declaredUpstreamRefs(notices) {
     });
 }
 
+function dependencyInventory(lock, pkg) {
+  if (lock.name !== pkg.name || lock.version !== pkg.version) throw new Error("package.json and package-lock.json root identity mismatch");
+  const packages = productionPackages(lock);
+  return {
+    productionPackageCount: packages.length,
+    productionPackages: packages,
+    directDependencies: directDependencies(lock, pkg),
+  };
+}
+
 function generate(repoRoot = defaultRoot) {
   const lock = JSON.parse(fs.readFileSync(path.join(repoRoot, "package-lock.json"), "utf8"));
   const pkg = JSON.parse(fs.readFileSync(path.join(repoRoot, "package.json"), "utf8"));
-  if (lock.name !== pkg.name || lock.version !== pkg.version) throw new Error("package.json and package-lock.json root identity mismatch");
+  const dependencies = dependencyInventory(lock, pkg);
   const notices = fs.readFileSync(path.join(repoRoot, "THIRD-PARTY-NOTICES.txt"), "utf8");
   const catalog = JSON.parse(fs.readFileSync(path.join(repoRoot, "src", "upstream-integrations.json"), "utf8"));
   const manifest = {
     schema: "agoragentic.desktop.component-manifest.v1",
     generatedFrom: { packageLock: "package-lock.json", lockfileVersion: lock.lockfileVersion, package: "package.json" },
     normalization: "UTF-8 text with CRLF/CR converted to LF before hashing; paths sorted with ordinal code-unit comparison.",
-    productionPackageCount: productionPackages(lock).length,
-    productionPackages: productionPackages(lock),
-    directDependencies: directDependencies(lock, pkg),
+    ...dependencies,
     vendored: [
       { root: "src/official-memory", upstream: "declared in THIRD-PARTY-NOTICES.txt", files: vendoredTree(repoRoot, "src/official-memory") },
       { root: "src/risk-fork", upstream: "declared in THIRD-PARTY-NOTICES.txt", files: vendoredTree(repoRoot, "src/risk-fork") },
@@ -135,4 +143,4 @@ if (require.main === module) {
   }
 }
 
-module.exports = { generate, normalizedText, sha256Text, verify };
+module.exports = { dependencyInventory, generate, normalizedText, sha256Text, verify };

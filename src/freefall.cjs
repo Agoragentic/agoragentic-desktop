@@ -80,7 +80,7 @@ function task(value, detail = true) {
   const { task_id, state, title, notes, outcome } = value || {};
   if (!Number.isSafeInteger(task_id) || task_id <= 0 || !["active", "queued", "done", "stopped"].includes(state) ||
       typeof title !== "string" || !Array.isArray(notes) || !notes.every(n => typeof n === "string") ||
-      (outcome != null && !["stopped", "completed", "needs_input"].includes(outcome)))
+      (outcome != null && (state === "active" || state === "queued" || !["stopped", "completed", "needs_input"].includes(outcome))))
     throw Error("Freefall returned an incomplete task. Check the app before retrying.");
   const label = outcome === "needs_input" ? "needs your input" : outcome || state;
   const heading = "Task " + task_id + " · " + label + " · " + title;

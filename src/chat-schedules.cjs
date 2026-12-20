@@ -108,7 +108,12 @@ function createChatSchedules({ getState, readState = select => select(getState()
       }
       const conversation = st.conversations?.find((item) => item.id === s.conversationId);
       const answer = runAnswer(conversation, s.id, s.lastRun.runId);
-      if (answer) settle(s, s.lastRun, responseOutcome({ message: answer, status: answer.tool ? "responded" : "unverified" }));
+      if (answer) {
+        // Build the recovered receipt outside the live workspace draft.
+        const recovered = { ...s.lastRun };
+        recordModel(recovered, answer);
+        settle(s, recovered, responseOutcome({ message: answer, status: answer.tool ? "responded" : "unverified" }));
+      }
       else settle(s, s.lastRun, "interrupted", "Desktop stopped before the scheduled outcome was recorded.");
     }
   });
@@ -185,10 +190,16 @@ function createChatSchedules({ getState, readState = select => select(getState()
     return ["verified", "responded", "unverified", "failed", "unconfirmed", "waiting-approval"].includes(direct) ? direct : "responded";
   }
 
+  function recordModel(run, answer, response) {
+    run.model = answer?.model || response?.model || response?.runtime?.model || null;
+    if (answer?.localExecution) run.localExecution = { ...answer.localExecution };
+  }
+
   function settle(schedule, run, result, error) {
     const { resourceWait, controller, ...identity } = run;
-    schedule.lastRun = { ...identity, result, finishedAt: iso(), ...(error ? { error } : {}) };
-    schedule.history = [schedule.lastRun, ...(schedule.history || [])].slice(0, HISTORY);
+    const entry = { ...identity, result, finishedAt: iso(), ...(error ? { error } : {}) };
+    schedule.lastRun = entry;
+    schedule.history = [entry, ...(schedule.history || [])].slice(0, HISTORY);
     schedule.revision = (Number.isInteger(schedule.revision) ? schedule.revision : 1) + 1;
     if (["interrupted", "unconfirmed", "waiting-approval", "unsupported"].includes(result)) {
       schedule.enabled = false;
@@ -224,6 +235,14 @@ function createChatSchedules({ getState, readState = select => select(getState()
       return { result: "paused", error: s.pauseReason || "Review the previous run before starting another." };
     if (runningConversations.has(s.conversationId) || runningJobs.size >= MAX_PARALLEL_RUNS)
       return { result: "busy", error: "Scheduled work for this chat is already in progress or all run slots are occupied." };
+    if (s.lastRun?.result === "waiting-memory" && (!resuming || !s.lastRun.runId)) {
+      const error = "Cannot confirm the waiting run. Review the schedule before resuming.";
+      updateState(state => {
+        const row = state.chatSchedules.find(item => item.id === id);
+        if (row?.lastRun?.result === "waiting-memory") settle(row, row.lastRun, "unsupported", error);
+      });
+      return { result: "unsupported", error };
+    }
     runningJobs.add(id);
     runningConversations.add(s.conversationId);
     const controller = new AbortController();
@@ -245,7 +264,7 @@ function createChatSchedules({ getState, readState = select => select(getState()
       try {
         const response = await send(s.conversationId, s.prompt, s.id, { runId: run.runId, slot: run.slot, requestId: run.requestId, signal: controller.signal });
         const answer = response?.message || response?.messages?.at?.(-1);
-        run.model = answer?.model || response?.model || response?.runtime?.model || null;
+        recordModel(run, answer, response);
         const receipts = response?.toolReceipts || answer?.toolReceipts || [];
         if (Array.isArray(receipts) && receipts.length) run.coverage = { total: receipts.length, completed: receipts.filter((r) => ["completed", "verified", "responded"].includes(String(r.status || r.state || "").toLowerCase())).length, failed: receipts.filter((r) => ["failed", "error"].includes(String(r.status || r.state || "").toLowerCase())).length };
         result = responseOutcome(response);

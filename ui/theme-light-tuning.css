@@ -8,3 +8,10 @@
 /* Primary buttons keep their orange fill and white label everywhere. */
 :root[data-theme="light"] .btn.primary { background: var(--accent); border-color: var(--accent); color: #ffffff; }
 :root[data-theme="light"] .wallet-qr svg { background: #fff; }
+
+/* Paired label colors keep approval and access states legible in both themes. */
+.connected-apps .app-info h3 { color: light-dark(#172940, #f0f3f8); }
+.connector-access { color: light-dark(#45546a, #d4dded); background: light-dark(#edf1f7, #29374b); }
+:root[data-theme="light"] .mcp-connectors .mcp-state.is-ok { color: #075e48; background: #dff5ec; }
+.connector-access-supported { color: light-dark(#075e48, #91edce); background: light-dark(#dff5ec, #123b35); }
+.connector-access-approval { color: light-dark(#794304, #ffdb92); background: light-dark(#ffefd0, #493418); }

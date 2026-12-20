@@ -7,7 +7,17 @@ const clean = (v, n = 240) => String(v ?? "").replace(/[\r\n]+/g, " ").trim().sl
 function normalizeIncoming(value) { return String(value ?? "").replace(/\r\n?/g, "\n").trim().slice(0, MAX_COMMAND_CHARS).trimEnd(); }
 function normalizeReply(platform, value) { const max = platform === "discord" ? 2000 : 4000; return String(value ?? "").replace(/\r\n?/g, "\n").trim().slice(0, max).trimEnd(); }
 function safeToken(value) { return typeof value === "string" && value.length >= 16 && value.length <= 4096 && !/[\r\n]/.test(value); }
-function boundedError(platform, status) { return Error(`${platform} gateway returned HTTP ${Number(status) || 0}.`); }
+function boundedError(platform, status) {
+  if (status === 401) return accessError("invalid_auth");
+  if (status === 403) return accessError("missing_scope");
+  return Error(`${platform} gateway returned HTTP ${Number(status) || 0}.`);
+}
+// Keep the provider payload out of both the workspace and the renderer.
+function accessError(code, message = "The messaging provider denied this request.") {
+  const error = Error(message);
+  if (["token_expired", "token_revoked", "invalid_auth", "missing_scope", "not_in_channel"].includes(code)) error.botAccess = code;
+  return error;
+}
 function normalize(platform, row, channelId) {
   if (!row || typeof row !== "object" || Array.isArray(row) || typeof (platform === "slack" ? row.ts : row.id) !== "string" || !/^\d+(?:\.\d+)?$/.test(platform === "slack" ? row.ts : row.id)) throw Error(`${platform} returned an invalid message identity.`);
   const content = platform === "slack" ? row.text : row.content;
@@ -31,7 +41,7 @@ function createHttp({ platform, token, fetchImpl = fetch }) {
     const raw = Buffer.concat(chunks).toString("utf8");
     if (!response.ok) { const error = boundedError(platform, response.status); if (response.status === 429) { const retry = Number(response.headers.get("retry-after")); error.retryAfterMs = Number.isFinite(retry) ? Math.max(1000, retry * 1000) : platform === "slack" ? 60000 : 30000; } throw error; }
     let data; try { data = raw ? JSON.parse(raw) : {}; } catch { throw Error(`${platform} gateway returned invalid JSON.`); }
-    if (platform === "slack" && data.ok === false) throw Error("Slack rejected the gateway request.");
+    if (platform === "slack" && data.ok === false) throw accessError(data.error, "Slack rejected the gateway request.");
     return data;
   }
   return { request };
@@ -49,7 +59,7 @@ function createSlackAdapter({ token, fetchImpl } = {}) {
     },
     async send({ channelId, text, threadId, signal } = {}) {
       const data = await request("https://slack.com/api/chat.postMessage", { method: "POST", signal, body: JSON.stringify({ channel: channelId, text: normalizeReply("slack", text), unfurl_links: false, unfurl_media: false, link_names: false, ...(threadId ? { thread_ts: threadId } : {}) }) });
-      if (data.ok !== true || typeof data.ts !== "string" || !data.ts) throw Error("Slack did not confirm the reply.");
+      if (data.ok !== true || typeof data.ts !== "string" || !/^\d+(?:\.\d+)?$/.test(data.ts) || data.ts.length > 80 || (data.channel != null && data.channel !== channelId)) throw Error("Slack did not confirm the reply.");
       return { id: clean(data.ts, 80) };
     },
   };
@@ -67,7 +77,7 @@ function createDiscordAdapter({ token, fetchImpl } = {}) {
     },
     async send({ channelId, text, signal } = {}) {
       const data = await request(`https://discord.com/api/v10/channels/${encodeURIComponent(channelId)}/messages`, { method: "POST", signal, body: JSON.stringify({ content: normalizeReply("discord", text), allowed_mentions: { parse: [] } }) });
-      if (!data.id) throw Error("Discord did not confirm the reply.");
+      if (typeof data.id !== "string" || !/^\d{1,100}$/.test(data.id) || (data.channel_id != null && data.channel_id !== channelId)) throw Error("Discord did not confirm the reply.");
       return { id: clean(data.id, 100) };
     },
   };
