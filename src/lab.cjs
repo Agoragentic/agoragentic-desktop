@@ -1,19 +1,33 @@
 "use strict";
 const { randomUUID } = require("node:crypto");
+const { matches } = require("./factual-answers.cjs");
 const stamp = () => new Date().toISOString();
 function bounded(value, label, max) {
   if (typeof value !== "string" || !value.trim() || value.length > max)
     throw new Error(label + " must contain 1–" + max + " characters.");
   return value.trim();
 }
-function suite(input) {
-  if (!Array.isArray(input) || !input.length || input.length > 4)
-    throw new Error("Provide one to four test examples.");
-  return input.map((x) => ({
-    prompt: bounded(x?.prompt, "Example prompt", 500),
-    expected: bounded(x?.expected, "Expected phrase", 120),
-  }));
+function splitExamples({ examples, holdout = [], protectedExamples = [] }) {
+  const seen = new Set();
+  function suite(input, required = false) {
+    if (!Array.isArray(input) || (required && !input.length) || input.length > 4)
+      throw new Error("Provide at least one development example and up to four examples per group.");
+    return Array.from(input, (x) => {
+      const prompt = bounded(x?.prompt, "Example prompt", 500);
+      const key = prompt.normalize("NFKC").toLowerCase().replace(/\s+/gu, " ").replace(/[.!?]+$/u, "").trim();
+      if (!key || seen.has(key))
+        throw new Error("Use a distinct request for every example, including the final checks.");
+      seen.add(key);
+      return { prompt, expected: bounded(x?.expected, "Expected answer", 120) };
+    });
+  }
+  return {
+    examples: suite(examples, true),
+    holdout: suite(holdout),
+    protectedExamples: suite(protectedExamples),
+  };
 }
+
 function improved(previous, next) {
   return (
     next.length === previous.length &&
@@ -21,6 +35,50 @@ function improved(previous, next) {
     previous.every((x, i) => !x.pass || next[i].pass)
   );
 }
+// Recompute the decision from the recorded answers, including on adoption after restart.
+// Legacy trials and partial development wins have no independent evidence.
+function validationIssue(run) {
+  const trial = run.trials.at(-1);
+  const check = run.validation;
+  if (!check || !trial?.accepted || trial.instruction !== check.instruction ||
+      check.baseline !== run.baseline || check.instruction === run.baseline)
+    return "A completed comparison against the current instruction is required.";
+  const groups = splitExamples(run);
+  for (const [label, examples, before, after] of [
+    ["Development", groups.examples, run.baselineResults, trial.results],
+    ["Held-out", groups.holdout, check.holdout.baseline, check.holdout.candidate],
+    ["Protected", groups.protectedExamples, check.protected.baseline, check.protected.candidate],
+  ]) {
+    if (!examples.length || !Array.isArray(before) || !Array.isArray(after) ||
+        before.length !== examples.length || after.length !== examples.length)
+      return label + " evidence is incomplete.";
+    for (const [i, {prompt, expected}] of examples.entries()) {
+      for (const row of [before[i], after[i]]) {
+        if (row?.prompt !== prompt || row.expected !== expected ||
+            typeof row.output !== "string" || !row.output.trim() ||
+            row.pass !== matches(row.output, expected))
+          return label + " evidence does not match the test.";
+      }
+      if (!after[i].pass) return label + " example " + (i + 1) + " failed.";
+    }
+    if (label !== "Protected" && !improved(before, after))
+      return label + " answers did not improve on the baseline.";
+  }
+  return null;
+}
+
+function canAdopt(run, active) {
+  if (run?.status !== "passed" || run.adoptedAt || !run.candidate ||
+      run.candidate !== run.validation?.instruction ||
+      run.baseVersion !== (active?.id || null) ||
+      (active && active.instruction !== run.baseline)) return false;
+  try {
+    return validationIssue(run) === null;
+  } catch {
+    return false;
+  }
+}
+
 function createLab({
   getState,
   updateState,
@@ -71,9 +129,9 @@ function createLab({
       changeRun(id, (r) => {
         r.model = runner.model;
       });
-      async function assess(instruction) {
+      async function assess(instruction, examples = run.examples) {
         const results = [];
-        for (const example of run.examples) {
+        for (const example of examples) {
           const output = await generate([
             { role: "system", content: instruction },
             { role: "user", content: example.prompt },
@@ -81,7 +139,7 @@ function createLab({
           results.push({
             ...example,
             output,
-            pass: output.toLowerCase().includes(example.expected.toLowerCase()),
+            pass: matches(output, example.expected),
           });
         }
         return results;
@@ -105,7 +163,8 @@ function createLab({
               goal: run.goal,
               current: instruction,
               evidence: best.map((x) => ({
-                ...x,
+                prompt: x.prompt,
+                pass: x.pass,
                 output: x.output.slice(0, 1000),
               })),
             }),
@@ -113,7 +172,7 @@ function createLab({
         ]);
         const proposal = candidate.slice(0, 1200);
         const results = await assess(proposal);
-        const accepted = improved(best, results);
+        const accepted = proposal !== instruction && improved(best, results);
         changeRun(id, (r) => {
           r.trials.push({
             instruction: proposal,
@@ -128,12 +187,38 @@ function createLab({
         }
         best = results;
         instruction = proposal;
-        changeRun(id, (r) => {
-          r.candidate = proposal;
-        });
         status = best.every((x) => x.pass) ? "passed" : "iteration-limit";
       }
+
+      // Freeze one revision before opening either final set. Never feed their
+      // prompts, reference answers or outcomes back into the revision loop.
+      let validation;
+      if (status === "passed") {
+        if (!run.holdout.length || !run.protectedExamples.length) {
+          status = "unvalidated";
+        } else {
+          const compare = async (examples) => ({
+            baseline: await assess(run.baseline, examples),
+            candidate: await assess(instruction, examples),
+          });
+          validation = {
+            baseline: run.baseline,
+            instruction,
+            holdout: await compare(run.holdout),
+            protected: await compare(run.protectedExamples),
+          };
+        }
+      }
+      controller.signal.throwIfAborted();
       changeRun(id, (r) => {
+        if (validation) {
+          r.validation = validation;
+          r.reason = validationIssue(r);
+          if (r.reason) status = "validation-failed";
+          else r.candidate = instruction;
+        } else if (status === "unvalidated") {
+          r.reason = "Add a held-out example and a protected example before adoption.";
+        }
         r.status = status;
         r.endedAt = stamp();
       });
@@ -152,7 +237,13 @@ function createLab({
     }
   }
   async function rpc(action, p = {}) {
-    if (action === "snapshot") return read();
+    if (action === "snapshot") {
+      const lab = read();
+      return {
+        ...lab,
+        runs: lab.runs.map((run) => ({ ...run, canAdopt: canAdopt(run, lab.active) })),
+      };
+    }
     if (action === "cancel") {
       if (working?.id === p.id)
         working.controller.abort(new Error("Stopped by operator."));
@@ -164,14 +255,17 @@ function createLab({
       const limit = Number(p.limit ?? 2);
       if (!Number.isInteger(limit) || limit < 1 || limit > 3)
         throw new Error("Select one to three revisions.");
+      const baseline = bounded(p.baseline, "Baseline instruction", 1200);
+      if (lab.active && baseline !== lab.active.instruction)
+        throw new Error("Use the active instruction as the baseline. Refresh the lab and try again.");
       const run = {
         id: randomUUID(),
         ...(p.agentKey
           ? { agentKey: bounded(p.agentKey, "Agent run", 100) }
           : {}),
         goal: bounded(p.goal, "Goal", 500),
-        baseline: bounded(p.baseline, "Baseline instruction", 1200),
-        examples: suite(p.examples),
+        baseline,
+        ...splitExamples(p),
         limit,
         status: "running",
         startedAt: stamp(),
@@ -186,28 +280,20 @@ function createLab({
       const controller = new AbortController();
       working = { id: run.id, controller };
       void execute(run, controller);
-      return run;
+      return structuredClone(run);
     }
     if (action === "adopt")
       return change((lab) => {
         const run = lab.runs.find((x) => x.id === p.id);
-        if (
-          !run?.candidate ||
-          !["passed", "no-improvement", "iteration-limit"].includes(run.status)
-        )
-          throw new Error(
-            "Choose a completed run with a measured improvement.",
-          );
-        if ((lab.active?.id || null) !== run.baseVersion)
-          throw new Error(
-            "Active guidance has changed. Evaluate a new run before adoption.",
-          );
+        if (!canAdopt(run, lab.active))
+          throw new Error("Choose a validated improvement for the current instruction.");
+        run.adoptedAt = stamp();
         lab.history.push(lab.active);
         lab.active = {
           id: randomUUID(),
           runId: run.id,
           instruction: run.candidate,
-          adoptedAt: stamp(),
+          adoptedAt: run.adoptedAt,
         };
         return lab.active;
       });
