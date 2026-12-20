@@ -179,18 +179,27 @@ async function check() {
         tools: [{ name: "list_documents", policy: "allow", readOnly: true },
           { name: "append_to_document", policy: "ask" }, { name: "remove_document", policy: "off" }],
       };
+      window.savedPolicies = [];
       await mountCustomConnectors(main, { mcpConnectors: async (action, input) => {
         if (action === "snapshot") return { servers: [demo], log: [] };
         if (action !== "setPolicy" || input.id !== demo.id) throw Error("Unexpected test action");
+        window.savedPolicies.push({ ...input });
         demo.tools.find(t => t.name === input.tool).policy = input.policy;
         return demo;
       }});
     });
     const list = page.locator(".mcp-tools");
     const tool = list.getByRole("combobox", { name: "Policy for list_documents" });
+    assert.equal(await tool.inputValue(), "allow");
     await tool.focus();
-    await page.keyboard.press("ArrowDown");
+    // ArrowDown opens the native menu on macOS without committing a value.
+    await tool.selectOption("ask");
     await list.locator("li").first().locator(".connector-access-approval").waitFor();
+    assert.equal(await tool.inputValue(), "ask");
+    assert.equal(await tool.evaluate(el => el === document.activeElement), true);
+    assert.deepEqual(await page.evaluate(() => window.savedPolicies), [
+      { id: "test-only", tool: "list_documents", policy: "ask" },
+    ]);
     assert.deepEqual(await list.locator(".connector-access").allTextContents(), ["Supported with approval", "Supported with approval", "Unavailable"]);
     assert.ok(await list.evaluate(el => el.scrollWidth <= el.clientWidth + 1));
     const checkTools = async () => {

@@ -30,16 +30,16 @@ async function click(p,name){await (name==="Messages"?p.locator('button[data-pag
   await p.getByText(/^Pinned model: Included Qwen starter\. Destination: This computer\./).waitFor();
   assert.equal(await p.getByLabel("Discord channel ID",{exact:true}).inputValue(),"123");
   await p.getByRole("button",{name:"Acknowledge without retry",exact:true}).waitFor();
-  await p.getByText("Unconfirmed · source message 1 · Waiting for resources (memory headroom)",{exact:true}).waitFor();
+  await p.getByText("Unconfirmed · Earlier setup · Channel unknown · source message 1 · Waiting for resources (memory headroom)",{exact:true}).waitFor();
   // Leave a real connector form focused while a separate ledger write reaches
   // the main process through IPC. Do not remount or manually refresh the panel.
   const slackChannel=p.getByLabel("Slack channel ID",{exact:true}),slackOwner=p.getByLabel("Slack owner ID",{exact:true}),slackToken=p.getByLabel("Slack bot token",{exact:true});
   await slackChannel.fill("synthetic-unsaved-channel");await slackOwner.fill("synthetic-unsaved-owner");await slackToken.fill("synthetic-unsaved-token");
   await slackToken.focus();await slackToken.evaluate(node=>node.setSelectionRange(3,8));
   const panelStore=require("../src/store.cjs").openStore(profile);
-  panelStore.updateState(s=>{s.messagingGateways.ledger.panel={id:"panel",runId:"native-panel",platform:"discord",messageId:"native-panel-source",providerMessageId:"synthetic-panel-provider",state:"completed",receiptProjected:false};});panelStore.close();
+  panelStore.updateState(s=>{s.messagingGateways.ledger.panel={id:"panel",runId:"native-panel",platform:"discord",channelId:"123",ownerId:"77",revision:"synthetic-grant",completedAt:Date.now(),messageId:"native-panel-source",providerMessageId:"synthetic-panel-provider",state:"completed",receiptProjected:false};});panelStore.close();
   await p.evaluate(async()=>{await window.workspace.chat("pin",{id:"local-test",on:true});await window.workspace.messagingGateways("tick");});
-  await p.getByRole("article").filter({has:p.getByLabel("Discord channel ID",{exact:true})}).getByText(/completed · native-panel-source/).waitFor();
+  await p.getByRole("article").filter({has:p.getByLabel("Discord channel ID",{exact:true})}).getByText(/^Channel 123 · source message native-panel-source · Delivered · answer unverified · /).waitFor();
   assert.equal(await slackChannel.inputValue(),"synthetic-unsaved-channel");assert.equal(await slackOwner.inputValue(),"synthetic-unsaved-owner");
   assert.deepEqual(await slackToken.evaluate(node=>({value:node.value,focused:document.activeElement===node,start:node.selectionStart,end:node.selectionEnd})),{value:"synthetic-unsaved-token",focused:true,start:3,end:8});
   receipt.checks.push("open messaging panel receives a completed ledger receipt through real IPC without replacing an unsaved form or its caret");
