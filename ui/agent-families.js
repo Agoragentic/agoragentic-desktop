@@ -45,6 +45,10 @@ export async function mountAgentFamilies(root, app) {
     if (supervisorInfo) {
       const age = supervisorInfo.observedAt && Number.isFinite(Date.parse(supervisorInfo.observedAt)) ? Math.max(0, Math.floor((Date.now() - Date.parse(supervisorInfo.observedAt)) / 1000)) : null;
       service.append(make("p", `${supervisorInfo.authority || "legacy"} · ${supervisorInfo.transport === "mtls" ? "worker mTLS" : supervisorInfo.transport || "unknown"} · pool ${supervisorInfo.workerPool || "unknown"}`, "muted"));
+      if (supervisorInfo.authority === "postgresql") {
+        const epoch = supervisorInfo.writerEpoch;
+        service.append(make("p", epoch ? "Writer epoch · " + epoch : "No independent writer fence reported", "muted"));
+      }
       service.append(make("p", `Workers ${supervisorInfo.activeWorkers ?? "?"}/${supervisorInfo.maxWorkers ?? "?"} · families ${supervisorInfo.families ?? "?"} · unavailable ${supervisorInfo.unavailable ?? "?"}`, "muted"));
       service.append(make("p", `Observed ${age === null ? "unknown" : age + "s ago"} · ${supervisorInfo.accepting ? "accepting" : "not accepting"}`, "muted"));
     }
@@ -259,7 +263,10 @@ export async function mountAgentFamilies(root, app) {
     let message, failed = false;
     try {
       const expectedRevision = selectedData?.authority === "postgresql" && action !== "revoke" ? selectedData.revision : undefined;
-      const result = await app.agentFamilies("control", { rootId, target, action, ...(expectedRevision === undefined ? {} : { expectedRevision }) });
+      const writer = expectedRevision === undefined ? undefined : selectedData.writerEpoch;
+      const result = await app.agentFamilies("control", { rootId, target, action,
+        ...(expectedRevision === undefined ? {} : { expectedRevision }),
+        ...(writer ? { expectedWriter: writer } : {}) });
       message = result?.reason || result?.message || `${action} completed.`;
     } catch (e) {
       message = e.message === "stale_revision" ? "The family changed. Review the latest state before trying again." : e.message;
@@ -304,7 +311,10 @@ export async function mountAgentFamilies(root, app) {
     } catch (e) {
       if (serial !== refreshSerial) return;
       setStatus(e.message, true);
+      supervisorInfo = null;
+      selectedData = null;
       canDeploy = false;
+      renderService();
       deploy.disabled = true;
       list.replaceChildren();
       if (!editing) renderDetail(null);

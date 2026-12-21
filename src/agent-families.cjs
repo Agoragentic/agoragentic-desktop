@@ -12,6 +12,11 @@ function isIsoDate(value) {
   return typeof value === "string" && Number.isFinite(Date.parse(value)) && new Date(value).toISOString() === value;
 }
 
+function checkWriter(value) {
+  if (value !== undefined && (typeof value !== "string" || !UUID_RE.test(value) || value.toLowerCase() !== value))
+    throw Error("Invalid family writer identity.");
+}
+
 function validatePgSupervisor(supervisor) {
   if (!supervisor || typeof supervisor !== "object" || Array.isArray(supervisor)) throw Error("Family control supervisor metadata is required.");
   if (supervisor.authority !== "postgresql" || supervisor.transport !== "mtls" || supervisor.workerPlacement !== "attached") throw Error("Family control backend changed or is not PostgreSQL attached-worker mode.");
@@ -19,6 +24,7 @@ function validatePgSupervisor(supervisor) {
   for (const key of ["activeWorkers", "maxWorkers", "unavailable", "families"])
     if (!Number.isSafeInteger(supervisor[key]) || supervisor[key] < 0) throw Error("Family control supervisor worker counts are invalid.");
   if (supervisor.maxWorkers < 1 || supervisor.maxWorkers > 2 || supervisor.activeWorkers > supervisor.maxWorkers || typeof supervisor.accepting !== "boolean" || !isIsoDate(supervisor.observedAt)) throw Error("Family control supervisor status is invalid.");
+  checkWriter(supervisor.writerEpoch);
   return supervisor;
 }
 
@@ -26,12 +32,15 @@ function validatePgDetail(body) {
   if (!body || typeof body !== "object" || Array.isArray(body)) throw Error("Invalid family control response.");
   if (body.authority !== "postgresql" || body.transport !== "mtls" || body.workerPlacement !== "attached" || typeof body.workerPool !== "string" || !WORKER_POOL_RE.test(body.workerPool) || !isIsoDate(body.observedAt) || !Number.isSafeInteger(body.revision) || body.revision < 1)
     throw Error("Family detail is missing valid PostgreSQL identity or revision metadata.");
+  checkWriter(body.writerEpoch);
   return body;
 }
 
 function validatePgPreview(preview, supervisor) {
   if (!preview || typeof preview !== "object" || Array.isArray(preview) || !WORKER_POOL_RE.test(String(preview.workerPool || "")) || preview.workerPool !== supervisor?.workerPool || preview.expiresInSeconds !== 120 || typeof preview.digest !== "string" || !/^sha256:[a-f0-9]{64}$/.test(preview.digest))
     throw Error("The PostgreSQL deployment preview is missing or changed its worker pool, expiry or digest.");
+  checkWriter(preview.writerEpoch);
+  if (preview.writerEpoch !== supervisor?.writerEpoch) throw Error("The deployment preview changed writer identity.");
   return preview;
 }
 
@@ -49,15 +58,15 @@ function createAgentFamilies({
   const base = parsed.toString().replace(/\/+$/, "");
   let backendIdentity = null;
 
-  function rememberIdentity(authority, transport, workerPool) {
-    const next = { authority, transport, workerPool };
+  function rememberIdentity(authority, transport, workerPool, writerEpoch) {
+    const next = { authority, transport, workerPool, writerEpoch };
     if (backendIdentity && JSON.stringify(backendIdentity) !== JSON.stringify(next)) throw Error("Family control backend identity changed.");
     backendIdentity = next;
   }
 
   function checkLocal(value) {
     if (backendIdentity?.authority === "postgresql" || (value?.authority != null && value.authority !== "sqlite") ||
-        value?.workerPool != null || value?.transport === "mtls")
+        value?.workerPool != null || value?.writerEpoch !== undefined || value?.transport === "mtls")
       throw Error("Family control backend identity changed.");
     rememberIdentity("sqlite", null, null);
   }
@@ -66,7 +75,7 @@ function createAgentFamilies({
     if (requirePostgres || body.authority === "postgresql") {
       const detail = validatePgDetail(body);
       if (detail.rootId !== rootId) throw Error("Family control response has a different root.");
-      rememberIdentity(detail.authority, detail.transport, detail.workerPool);
+      rememberIdentity(detail.authority, detail.transport, detail.workerPool, detail.writerEpoch);
     } else checkLocal(body);
     return body;
   }
@@ -114,7 +123,7 @@ function createAgentFamilies({
       if (!Array.isArray(body.families)) throw Error("Family control response is missing a family list.");
       if (requirePostgres || body.supervisor?.authority === "postgresql") {
         const supervisor = validatePgSupervisor(body.supervisor);
-        rememberIdentity(supervisor.authority, supervisor.transport, supervisor.workerPool);
+        rememberIdentity(supervisor.authority, supervisor.transport, supervisor.workerPool, supervisor.writerEpoch);
         if (body.families.length !== supervisor.families) throw Error("Family count changed.");
       } else checkLocal(body.supervisor);
       return body;
@@ -127,11 +136,16 @@ function createAgentFamilies({
     }
     if (action === "preview") {
       if (!input.mandate || typeof input.mandate !== "object" || Array.isArray(input.mandate)) throw Error("A family mandate is required.");
-      return request("/v1/families/preview", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ mandate: input.mandate }) });
+      const preview = await request("/v1/families/preview", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ mandate: input.mandate }) });
+      if (backendIdentity?.authority === "postgresql") validatePgPreview(preview, backendIdentity);
+      return preview;
     }
     if (action === "deploy") {
       if (!input.mandate || typeof input.mandate !== "object" || Array.isArray(input.mandate) || typeof input.digest !== "string") throw Error("A family mandate and preview digest are required.");
-      return request("/v1/families", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ mandate: input.mandate, digest: input.digest }) });
+      const result = await request("/v1/families", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ mandate: input.mandate, digest: input.digest }) });
+      if (result.writerEpoch !== backendIdentity?.writerEpoch)
+        throw Error("Unconfirmed family deployment. Check the writer and inspect the family before retrying.");
+      return result;
     }
     if (action === "snapshot") {
       if (!UUID_RE.test(String(input.rootId || ""))) throw Error("A valid family root ID is required.");
@@ -144,6 +158,10 @@ function createAgentFamilies({
       if (!ACTIONS.has(command)) throw Error("Unsupported family control action.");
       if ((requirePostgres || backendIdentity?.authority === "postgresql") && command !== "revoke" && (!Number.isSafeInteger(input.expectedRevision) || input.expectedRevision < 1)) throw Error("A fresh family revision is required for this control.");
       const body = { action: command, target };
+      if (command !== "revoke") {
+        if (input.expectedWriter !== backendIdentity?.writerEpoch) throw Error("Family writer changed. Review the new supervisor before continuing.");
+        if (backendIdentity?.writerEpoch) body.expectedWriter = backendIdentity.writerEpoch;
+      }
       if ((requirePostgres || backendIdentity?.authority === "postgresql") && command !== "revoke") body.expectedRevision = input.expectedRevision;
       const response = await request("/v1/families/" + encodeURIComponent(rootId) + "/actions", {
         method: "POST",

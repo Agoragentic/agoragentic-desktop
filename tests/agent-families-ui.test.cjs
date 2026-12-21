@@ -123,15 +123,22 @@ test("renders multi-family service controls and the governed deployment form", a
   try {
     await page.setContent("<main id='root'></main>");
     await page.evaluate(async code => { const url = URL.createObjectURL(new Blob([code], { type: "text/javascript" })); window.mountAgentFamilies = (await import(url)).mountAgentFamilies; URL.revokeObjectURL(url); }, source);
-    const deployments = [];
+    const deployments = [], controls = [];
+    const writerEpoch = "33333333-3333-4333-8333-333333333333";
     await page.exposeFunction("familyRpc", async (action, input) => {
       if (action === "supervisorStatus") return { mode: "external", state: "running", active: true, runtimeConfigured: false };
-      if (action === "list") return { supervisor: { authority: "postgresql", transport: "mtls", workerPool: "0123456789abcdef0123456789abcdef", workerPlacement: "attached", activeWorkers: 1, maxWorkers: 2, unavailable: 0, families: 2, accepting: true, observedAt: "2026-12-21T18:00:00.000Z" }, families: [{ rootId: root, goal: "A", state: "active" }, { rootId: child, goal: "B", state: "paused" }] };
-      if (action === "snapshot") return { rootId: root, ownerId: "owner", workerPlacement: "attached", authority: "postgresql", transport: "mtls", workerPool: "0123456789abcdef0123456789abcdef", observedAt: "2026-12-21T18:00:00.000Z", revision: 9, agents: [{ id: root, state: "active", depth: 0, goal: "A", tools: ["read"], scopes: ["source"], permissions: { tools: ["read"] } }], receipts: [] };
+      if (action === "list") return { supervisor: { writerEpoch, authority: "postgresql", transport: "mtls", workerPool: "0123456789abcdef0123456789abcdef", workerPlacement: "attached", activeWorkers: 1, maxWorkers: 2, unavailable: 0, families: 2, accepting: true, observedAt: "2026-12-21T18:00:00.000Z" }, families: [{ rootId: root, goal: "A", state: "active" }, { rootId: child, goal: "B", state: "paused" }] };
+      if (action === "snapshot") return { writerEpoch, rootId: root, ownerId: "owner", workerPlacement: "attached", authority: "postgresql", transport: "mtls", workerPool: "0123456789abcdef0123456789abcdef", observedAt: "2026-12-21T18:00:00.000Z", revision: 9, agents: [{ id: root, state: "active", depth: 0, goal: "A", tools: ["read"], scopes: ["source"], permissions: { tools: ["read"] } }], receipts: [] };
+      if (action === "control") { controls.push(input); return { reason: "Recorded pause" }; }
       if (action === "deploy") { deployments.push(input.mandate); return { cancelled: true }; }
       throw Error("unexpected");
     });
     await page.evaluate(async () => { const app = { agentFamilies: (op, input) => window.familyRpc(op, input) }; window.familyCleanup = await window.mountAgentFamilies(document.querySelector("#root"), app); });
+    await page.getByText("Writer epoch · " + writerEpoch, { exact: true }).waitFor();
+    await page.getByRole("button", { name: "Inspect" }).first().click();
+    await page.getByRole("button", { name: "Pause" }).click();
+    await page.getByText("Recorded pause", { exact: true }).waitFor();
+    assert.deepEqual(controls, [{ rootId: root, target: root, action: "pause", expectedRevision: 9, expectedWriter: writerEpoch }]);
     await page.getByRole("button", { name: "Deploy family" }).click();
     await page.getByRole("heading", { name: "Deploy a governed family" }).waitFor();
     await page.getByRole("textbox", { name: "Goal", exact: true }).fill("sum these sources");
