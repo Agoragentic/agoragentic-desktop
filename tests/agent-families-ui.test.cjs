@@ -108,7 +108,96 @@ test("rendered Agent families navigation uses the synthetic bridge and loopback 
   await page.waitForFunction(() => !document.querySelector("[data-family-control]").disabled);
   assert.equal(await page.locator("h2").innerText(), "Family B");
   assert.doesNotMatch(await page.getByRole("status").innerText(), /A paused/);
+
+  // The old response must be checked against A, even while B is on screen.
+  page.on("dialog", dialog => dialog.accept());
+  await page.evaluate(() => {
+    window.familyCleanup();
+    window.mode = "active";
+    window.commands = 0;
+    const app = { async agentFamilies(op, input) {
+      if (op === "list") return { families: [{ rootId: "A" }, { rootId: "B" }] };
+      if (op === "control") {
+        window.commands++;
+        return new Promise(resolve => { window.resolveRevoke = resolve; });
+      }
+      if (op === "supervisorStatus") return { active: true };
+      const member = { state: window.mode === "active" ? "active" : "revoked", remaining: 0, deploymentState: "stopped", workerId: null };
+      const agents = [{ ...member, id: input.rootId }];
+      if (input.rootId === "A" && window.mode !== "missing") agents.push({ ...member, id: "C", parent: "A", workerId: window.mode === "worker" ? "working" : null });
+      return { rootId: input.rootId, ownerId: window.mode === "owner" ? "unrelated" : "owner", agents };
+    } };
+    return window.mountAgentFamilies(document.querySelector("#root"), app).then(stop => { window.familyCleanup = stop; });
+  });
+  await inspect.first().click();
+  await page.getByRole("button", { name: "Revoke" }).first().click();
+  await page.waitForFunction(() => !!window.resolveRevoke);
+  await inspect.nth(1).click();
+  await page.getByRole("heading", {name: "Family B"}).waitFor();
+  await page.evaluate(() => window.resolveRevoke({ rootId: "A", ownerId: "owner", agents: [
+    { id: "A", state: "revoked", remaining: 0, deploymentState: "stopped", workerId: null }
+  ] }));
+  const warning = page.getByText("Revoke outcome unresolved", { exact: true });
+  await warning.waitFor();
+  await page.getByRole("heading", {name: "Family B"}).waitFor();
+  for (const mode of ["missing", "worker", "owner", "complete"]) {
+    await page.evaluate(value => { window.mode = value; }, mode);
+    await page.getByRole("button", { name: "Read-only reconcile" }).click();
+    if (mode === "complete") await warning.waitFor({ state: "hidden" });
+    else {
+      await page.getByRole("status").filter({ hasText: "Revocation remains unresolved" }).waitFor();
+      assert.equal(await warning.count(), 1);
+    }
+  }
+  assert.equal(await page.evaluate(() => window.commands), 1);
   await page.evaluate(() => window.familyCleanup());
+});
+
+test("keeps an interrupted revoke unresolved until a read-only exact-branch check confirms it", async (t) => {
+  const source = fs.readFileSync(require.resolve("../ui/agent-families.js"), "utf8");
+  const chrome = [chromium.executablePath(), "/usr/bin/google-chrome", "/usr/bin/chromium",
+    "/Applications/Google Chrome.app/Contents/MacOS/Google Chrome",
+    "C:/Program Files/Google/Chrome/Application/chrome.exe",
+    "C:/Program Files (x86)/Microsoft/Edge/Application/msedge.exe"].find(fs.existsSync);
+  assert.ok(chrome, "Chrome or Edge is required for the rendered UI test");
+  const browser = await chromium.launch({ headless: true, executablePath: chrome });
+  const page = await browser.newPage();
+  let phase = "active";
+  let controlCalls = 0;
+  page.on("dialog", dialog => dialog.accept());
+  try {
+    await page.setContent("<main id='root'></main>");
+    await page.evaluate(async code => { const url = URL.createObjectURL(new Blob([code], { type: "text/javascript" })); window.mountAgentFamilies = (await import(url)).mountAgentFamilies; URL.revokeObjectURL(url); }, source);
+    await page.exposeFunction("familyRpc", async (action, input) => {
+      if (action === "supervisorStatus") return { mode: "external", state: "running", active: true };
+      if (action === "list") return { supervisor: { authority: "sqlite", accepting: true }, families: [{ rootId: root, goal: "A", state: phase }] };
+      if (action === "snapshot") return { rootId: root, ownerId: "owner", agents: [{ id: root, state: phase, depth: 0, goal: "A", deploymentState: phase === "revoked" ? "stopped" : "running", workerId: null, remaining: phase === "revoked" ? 0 : 2 }], receipts: [] };
+      if (action === "control") { controlCalls++; throw Error("Family revoke outcome is unresolved. Do not retry."); }
+      throw Error("unexpected");
+    });
+    await page.evaluate(async () => { const app = { agentFamilies: (op, input) => window.familyRpc(op, input) }; window.familyCleanup = await window.mountAgentFamilies(document.querySelector("#root"), app); });
+    await page.getByRole("button", { name: "Inspect" }).click();
+    await page.getByRole("button", { name: "Revoke" }).click();
+    await page.getByText("Revoke outcome unresolved", { exact: true }).waitFor();
+    assert.equal(await page.getByRole("button", { name: "Revoke" }).isDisabled(), true);
+    await page.getByRole("button", { name: "Read-only reconcile" }).click();
+    await page.getByText(/Revocation remains unresolved/, { exact: false }).waitFor();
+    assert.equal(await page.getByRole("button", { name: "Revoke" }).isEnabled(), true, "a fresh read enables an explicitly confirmed emergency revoke");
+    await page.getByRole("button", { name: "Revoke" }).click();
+    await page.getByText(/Revocation remains unresolved/, { exact: false }).waitFor();
+    assert.equal(controlCalls, 2, "the explicitly confirmed retry makes one new revoke request");
+    await page.evaluate(async () => {
+      window.familyCleanup();
+      document.body.innerHTML = "<main id='root'></main>";
+      const app = { agentFamilies: (op, input) => window.familyRpc(op, input) };
+      window.familyCleanup = await window.mountAgentFamilies(document.querySelector("#root"), app);
+    });
+    await page.getByText("Revoke outcome unresolved", { exact: true }).waitFor();
+    phase = "revoked";
+    await page.getByRole("button", { name: "Read-only reconcile" }).click();
+    await page.getByText(/Revocation confirmed for the exact branch/, { exact: false }).waitFor();
+    assert.equal(await page.getByText("Revoke outcome unresolved", { exact: true }).count(), 0);
+  } finally { await page.evaluate(() => window.familyCleanup?.()); await browser.close(); }
 });
 
 test("renders multi-family service controls and the governed deployment form", async () => {

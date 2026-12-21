@@ -2,6 +2,10 @@ const make = (tag, text = "", cls = "") => { const e = document.createElement(ta
 const button = (text, handler, cls = "btn") => { const e = make("button", text, cls); e.type = "button"; e.addEventListener("click", handler); return e; };
 const esc = value => String(value ?? "");
 
+// Navigation replaces the entire page root. Keep unresolved IDs in this
+// renderer session only. Never save bearer tokens, replies or family goals.
+const unresolved = new Map();
+
 export async function mountAgentFamilies(root, app) {
   const page = make("div", "", "agent-families-page");
   const hero = make("section", "", "agent-families-hero");
@@ -13,7 +17,84 @@ export async function mountAgentFamilies(root, app) {
   page.append(hero, status, service, list, detail); root.replaceChildren(page);
   let selected = null, selectedData = null, busy = false, editing = false, refreshSerial = 0, refreshing = false;
   let supervisor = null, supervisorInfo = null, canDeploy = false, changing = false;
+  let stale = false;
   deploy.disabled = true;
+  const identityKey = value => JSON.stringify([value?.authority || "sqlite", value?.transport || null, value?.workerPool || null, value?.writerEpoch || null, value?.ownerId || null]);
+  const pendingKey = (data, target) => JSON.stringify([identityKey(data), data.rootId, target]);
+  const pendingFor = rootId => [...unresolved.values()].some(item => item.rootId === rootId);
+  function markStale() {
+    stale = true;
+    for (const item of unresolved.values()) item.readyToConfirm = false;
+  }
+  function branchFor(data, target) {
+    const agents = Array.isArray(data?.agents) ? data.agents : [];
+    const byId = new Map(agents.filter(agent => typeof agent?.id === "string").map(agent => [agent.id, agent]));
+    if (!byId.has(target)) return [];
+    return agents.filter(agent => {
+      let current = agent?.id, seen = new Set();
+      while (current && !seen.has(current)) {
+        if (current === target) return true;
+        seen.add(current);
+        current = byId.get(current)?.parent || null;
+      }
+      return false;
+    });
+  }
+  function exactRevocation(data, pending) {
+    if (!Array.isArray(data?.agents) || !pending || data?.rootId !== pending.rootId || identityKey(data) !== pending.identity) return false;
+    const branch = branchFor(data, pending.target);
+    const ids = (data.agents || []).map(agent => agent?.id).filter(Boolean);
+    if (ids.length !== data.agents.length || new Set(ids).size !== ids.length || !pending.knownIds.length || !pending.knownIds?.every(id => branch.some(agent => agent.id === id))) return false;
+    return branch.length > 0 && branch.every(agent => {
+      return agent.state === "revoked" && agent.deploymentState === "stopped" &&
+        agent.workerId === null && agent.remaining === 0;
+    });
+  }
+  function unresolvedError(error) {
+    return error?.code === "FAMILY_ACTION_UNRESOLVED" || error?.effectStatus === "unknown" || /revoke outcome is unresolved/i.test(String(error?.message || ""));
+  }
+  function freshRevokeInspection(data, pending) {
+    if (!data || stale || !pending?.readyToConfirm || identityKey(data) !== pending.identity) return false;
+    if ((data.revision ?? null) !== (pending.inspectedRevision ?? null)) return false;
+    const ids = (data.agents || []).map(agent => agent?.id).filter(Boolean).sort();
+    return JSON.stringify(ids) === JSON.stringify([...(pending.inspectedIds || [])].sort());
+  }
+  async function reconcileUnresolved(pending) {
+    if (!pending || pending.sending || busy || editing || changing || unresolved.get(pending.key) !== pending) return;
+    busy = true;
+    refreshSerial++;
+    setStatus("Inspecting the owner service without retrying…");
+    renderService();
+    try {
+      const data = await app.agentFamilies("snapshot", { rootId: pending.rootId });
+      if (data?.rootId !== pending.rootId || identityKey(data) !== pending.identity || !Array.isArray(data.agents)) {
+        throw Error("Owner or family identity changed. Verify the original service.");
+      }
+      stale = false;
+      selected = pending.rootId;
+      selectedData = data;
+      if (exactRevocation(data, pending)) {
+        if (unresolved.get(pending.key) === pending) unresolved.delete(pending.key);
+        setStatus("Revocation confirmed for the exact branch under the pinned owner identity.");
+      } else {
+        const ids = data.agents.map(agent => agent?.id).filter(Boolean);
+        pending.readyToConfirm = ids.length === data.agents.length && new Set(ids).size === ids.length &&
+          pending.knownIds.length > 0 && pending.knownIds.every(id => ids.includes(id));
+        pending.inspectedRevision = data.revision ?? null;
+        pending.inspectedIds = ids;
+        setStatus("Revocation remains unresolved. Do not retry. Inspect the owner receipts and stop affected workers manually if needed.", true);
+      }
+      renderDetail(data);
+    } catch (error) {
+      markStale();
+      setStatus("Revocation remains unresolved. Read-only reconciliation failed. " + error.message, true);
+      if (selectedData) renderDetail(selectedData);
+    } finally {
+      busy = false;
+      renderService();
+      if (selectedData) renderDetail(selectedData);
+    }
+  }
   async function changeService(start) {
     if (changing || busy) return;
     changing = true;
@@ -39,6 +120,14 @@ export async function mountAgentFamilies(root, app) {
   function setStatus(text, error = false) { status.textContent = text; status.className = error ? "status chat-error" : "status"; }
   function renderService() {
     service.replaceChildren();
+    for (const pending of unresolved.values()) {
+      if (pending.sending) continue;
+      const warning = make("div", "", "agent-family-alert");
+      warning.append(make("strong", "Revoke outcome unresolved"), make("p", `Root ${esc(pending.rootId)} · target ${esc(pending.target)} · no automatic retry was made.`));
+      warning.append(make("p", "Inspect the owner service and receipts. Stop affected workers manually if revocation cannot be confirmed. Only an exact revoked branch under the pinned identity clears this warning.", "muted"));
+      warning.append(button("Read-only reconcile", () => reconcileUnresolved(pending), "btn"));
+      service.append(warning);
+    }
     if (!supervisor) return;
     const state = supervisor.state || (supervisor.active ? "running" : "stopped");
     service.append(make("h2", "Family supervisor"), make("p", `${supervisor.mode || "unknown"} · ${state}`, "muted"));
@@ -157,6 +246,7 @@ export async function mountAgentFamilies(root, app) {
     const focusedControl = detail.ownerDocument?.activeElement?.dataset?.familyControl || "";
     detail.replaceChildren();
     if (!data) { detail.append(make("h2", "Select a family"), make("p", "The owner token is used only by the Desktop main process for loopback requests.", "muted")); return; }
+    if (stale) detail.append(make("p", "Last known state. Inspect again before making changes.", "agent-family-alert"));
     const pending = (data.agents || []).filter(agent => agent.pending).length;
     const suspended = (data.agents || []).filter(agent => agent.suspended).length;
     detail.append(make("h2", `Family ${esc(data.rootId)}`), make("p", `Owner ${esc(data.ownerId)} · expires ${esc(data.expires || "unknown")}`, "muted"));
@@ -187,6 +277,8 @@ export async function mountAgentFamilies(root, app) {
       }
       const actions = make("div", "", "row");
       const state = String(agent.state || "").toLowerCase();
+      const pendingRevoke = unresolved.get(pendingKey(data, agent.id));
+      const rootHasUnresolved = pendingFor(data.rootId);
       const allowed = command => {
         if (["revoked", "retired"].includes(state)) return false;
         if (command === "retire" || command === "revoke") return true;
@@ -198,7 +290,11 @@ export async function mountAgentFamilies(root, app) {
       };
       for (const command of ["pause", "resume", "approve", "release", "revoke", "retire"]) {
         const b = button(command[0].toUpperCase() + command.slice(1), () => control(data.rootId, agent.id, command), command === "revoke" || command === "retire" ? "btn danger" : "btn");
-        b.dataset.familyControl = `${agent.id}:${command}`; b.disabled = busy || !allowed(command); b.title = b.disabled && !busy ? `Unavailable while agent is ${state || "unknown"}.` : ""; actions.append(b);
+        b.dataset.familyControl = `${agent.id}:${command}`;
+        const blocked = command === "revoke" ? pendingRevoke && !freshRevokeInspection(data, pendingRevoke) : stale || rootHasUnresolved;
+        b.disabled = busy || !!blocked || !allowed(command);
+        b.title = blocked ? (command === "revoke" ? "Inspect this branch and confirm before retrying revoke." : "Inspect the family and reconcile any unresolved revocation.") : b.disabled && !busy ? `Unavailable while agent is ${state || "unknown"}.` : "";
+        actions.append(b);
       }
       card.append(actions); agents.append(card);
     }
@@ -223,21 +319,26 @@ export async function mountAgentFamilies(root, app) {
       const data = await app.agentFamilies("snapshot", { rootId });
       if (serial !== refreshSerial) return false;
       if (data.rootId !== rootId) throw Error("The selected family changed. Inspect it again.");
+      stale = false;
       selectedData = data;
       renderDetail(data);
       if (!quiet) setStatus("");
       return true;
     } catch (e) {
       if (serial === refreshSerial) {
-        selectedData = null;
-        renderDetail(null);
+        markStale();
+        renderDetail(selectedData);
         setStatus(e.message, true);
       }
       return false;
     }
   }
   async function control(rootId, target, action) {
-    if (busy || editing || changing || selected !== rootId) return;
+    if (busy || editing || changing || selected !== rootId || selectedData?.rootId !== rootId) return;
+    const key = pendingKey(selectedData, target);
+    const prior = unresolved.get(key);
+    if (action !== "revoke" && (stale || pendingFor(rootId))) return;
+    if (action === "revoke" && prior && !freshRevokeInspection(selectedData, prior)) return;
     if (["revoke", "retire"].includes(action)) {
       const targetAgent = (selectedData?.agents || []).find(agent => agent.id === target);
       const descendants = (selectedData?.agents || []).filter(agent => {
@@ -260,21 +361,47 @@ export async function mountAgentFamilies(root, app) {
     refreshSerial++;
     for (const button of detail.querySelectorAll("button")) button.disabled = true;
     setStatus(`${action} requested…`);
-    let message, failed = false;
+    // Capture before the first await. Inspecting a different family while this
+    // command is pending must not change which branch we verify.
+    const intent = action === "revoke" ? {
+      key, rootId, target, identity: identityKey(selectedData), sending: true,
+      knownIds: [...new Set([...(prior?.knownIds || []), ...branchFor(selectedData, target).map(agent => agent.id)])],
+    } : null;
+    if (intent) unresolved.set(key, intent);
+    let message, failed = false, result;
     try {
       const expectedRevision = selectedData?.authority === "postgresql" && action !== "revoke" ? selectedData.revision : undefined;
       const writer = expectedRevision === undefined ? undefined : selectedData.writerEpoch;
-      const result = await app.agentFamilies("control", { rootId, target, action,
+      result = await app.agentFamilies("control", { rootId, target, action,
         ...(expectedRevision === undefined ? {} : { expectedRevision }),
         ...(writer ? { expectedWriter: writer } : {}) });
-      message = result?.reason || result?.message || `${action} completed.`;
+      if (intent) {
+        if (!exactRevocation(result, intent)) {
+          failed = true;
+          message = "Revocation remains unresolved. Inspect the owner receipts.";
+        } else {
+          unresolved.delete(key);
+          message = "Revocation confirmed for the exact branch under the pinned owner identity.";
+        }
+      } else message = result?.reason || result?.message || `${action} completed.`;
     } catch (e) {
       message = e.message === "stale_revision" ? "The family changed. Review the latest state before trying again." : e.message;
       failed = true;
-    } finally { busy = false; renderService(); }
+      if (intent && unresolvedError(e)) message = "Revocation remains unresolved. Inspect the owner receipts.";
+    } finally {
+      if (intent) intent.sending = false;
+      busy = false;
+      renderService();
+    }
     if (selected !== rootId) {
-      // Inspect remains available while a control is pending. Restore the latest family's buttons.
       if (selectedData?.rootId === selected) renderDetail(selectedData);
+      return;
+    }
+    if (intent) {
+      if (!failed) { selectedData = result; stale = false; }
+      else markStale();
+      renderDetail(selectedData);
+      setStatus(message, failed);
       return;
     }
     if (await select(rootId, true)) setStatus(message, failed);
@@ -286,7 +413,7 @@ export async function mountAgentFamilies(root, app) {
     try {
       const info = await app.agentFamilies("supervisorStatus").catch(() => null);
       if (serial !== refreshSerial || changing || busy) return;
-      supervisor = info;
+      if (info) supervisor = info;
       if (info && !info.active) {
         supervisorInfo = null;
         canDeploy = false;
@@ -307,17 +434,15 @@ export async function mountAgentFamilies(root, app) {
       }
       if (!list.childElementCount) list.append(make("p", "No governed families are available.", "muted"));
       if (!selected && !editing) renderDetail(null);
-      else if (!editing) await select(selected, true);
+      else if (!editing && !pendingFor(selected)) await select(selected, true);
     } catch (e) {
       if (serial !== refreshSerial) return;
+      markStale();
       setStatus(e.message, true);
-      supervisorInfo = null;
-      selectedData = null;
       canDeploy = false;
       renderService();
       deploy.disabled = true;
-      list.replaceChildren();
-      if (!editing) renderDetail(null);
+      if (!editing) renderDetail(selectedData);
     } finally { refreshing = false; }
   }
   await refresh();
