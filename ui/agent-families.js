@@ -42,7 +42,12 @@ export async function mountAgentFamilies(root, app) {
     if (!supervisor) return;
     const state = supervisor.state || (supervisor.active ? "running" : "stopped");
     service.append(make("h2", "Family supervisor"), make("p", `${supervisor.mode || "unknown"} · ${state}`, "muted"));
-    if (supervisorInfo) service.append(make("p", `Workers ${supervisorInfo.activeWorkers ?? "?"}/${supervisorInfo.maxWorkers ?? "?"} · families ${supervisorInfo.families ?? "?"}`, "muted"));
+    if (supervisorInfo) {
+      const age = supervisorInfo.observedAt && Number.isFinite(Date.parse(supervisorInfo.observedAt)) ? Math.max(0, Math.floor((Date.now() - Date.parse(supervisorInfo.observedAt)) / 1000)) : null;
+      service.append(make("p", `${supervisorInfo.authority || "legacy"} · ${supervisorInfo.transport === "mtls" ? "worker mTLS" : supervisorInfo.transport || "unknown"} · pool ${supervisorInfo.workerPool || "unknown"}`, "muted"));
+      service.append(make("p", `Workers ${supervisorInfo.activeWorkers ?? "?"}/${supervisorInfo.maxWorkers ?? "?"} · families ${supervisorInfo.families ?? "?"} · unavailable ${supervisorInfo.unavailable ?? "?"}`, "muted"));
+      service.append(make("p", `Observed ${age === null ? "unknown" : age + "s ago"} · ${supervisorInfo.accepting ? "accepting" : "not accepting"}`, "muted"));
+    }
     if (supervisor.lastError) service.append(make("p", supervisor.lastError, "chat-error"));
     const actions = make("div", "", "row");
     if (supervisor.runtimeConfigured && !supervisor.active)
@@ -62,12 +67,14 @@ export async function mountAgentFamilies(root, app) {
     if (form.elements.objective.value === "sum" && lines.some(value => !/^(?:0|-?[1-9][0-9]{0,8})$/.test(value))) throw Error("Sum sources must be signed base-10 integers without separators.");
     lines.forEach((value, index) => { sources[`source${index + 1}`] = value; });
     if (!Object.keys(sources).length) throw Error("Enter at least one source.");
+    const postgres = supervisorInfo?.authority === "postgresql";
     const model = form.elements.model.value === "extract" ? "extract" : form.elements.ollamaModel.value.trim();
     if (form.elements.objective.value === "sum" && model !== "extract") throw Error("Choose extract for an integer total.");
     if (!model) throw Error("Enter a local Ollama model identifier.");
     const tools = ["read", "finish"];
     if (form.elements.allowDelegation.checked) tools.push("spawn", "manage");
-    const mandate = { approved: true, model, goal: form.elements.goal.value.trim(), tools, sources, dailyUnits: Number(form.elements.dailyUnits.value), maxDepth: 2, maxChildren: 4, ttlSeconds: 86400, reviewSpawns: form.elements.reviewSpawns.checked, requiredTerms: [], maxDailyCostMicros: 0, turnCostMicros: 0 };
+    if (postgres && (model !== "extract" || !form.elements.remoteWorkerDataConsent?.checked)) throw Error("PostgreSQL deployment requires extract and explicit remote-worker data consent.");
+    const mandate = { approved: true, model, goal: form.elements.goal.value.trim(), tools, sources, dailyUnits: Number(form.elements.dailyUnits.value), maxDepth: 2, maxChildren: 4, ttlSeconds: 86400, reviewSpawns: form.elements.reviewSpawns.checked, requiredTerms: [], maxDailyCostMicros: 0, turnCostMicros: 0, ...(postgres ? { workerPlacement: "attached", workerDataConsent: true } : {}) };
     if (form.elements.objective.value === "sum") mandate.objective = "sum";
     if (!mandate.goal) throw Error("Enter a family goal.");
     return mandate;
@@ -82,14 +89,20 @@ export async function mountAgentFamilies(root, app) {
     form.append(make("h2", "Deploy a governed family"), make("p", "The Desktop main process previews this exact mandate and asks for native confirmation before creating it.", "muted"));
     const field = (label, input) => { const wrap = make("label", "", "field"); wrap.append(make("span", label), input); return wrap; };
     const goal = make("input"); goal.name = "goal"; goal.required = true; goal.maxLength = 800; goal.placeholder = "What should this family accomplish?";
-    const model = make("select"); model.name = "model"; model.append(new Option("Verified extract", "extract"), new Option("Local Ollama", "ollama"));
+    const postgres = supervisorInfo?.authority === "postgresql";
+    const model = make("select"); model.name = "model"; model.append(new Option("Verified extract", "extract")); if (!postgres) model.append(new Option("Local Ollama", "ollama"));
     const ollamaModel = make("input"); ollamaModel.name = "ollamaModel"; ollamaModel.value = "llama3.2"; ollamaModel.placeholder = "Ollama model identifier";
     const objective = make("select"); objective.name = "objective"; objective.append(new Option("Normal extraction", "extract"), new Option("Verified integer sum", "sum"));
     const dailyUnits = make("input"); dailyUnits.type = "number"; dailyUnits.name = "dailyUnits"; dailyUnits.min = "1"; dailyUnits.max = "200"; dailyUnits.value = "40";
     const sources = make("textarea"); sources.name = "sources"; sources.required = true; sources.maxLength = 65536; sources.rows = 4; sources.placeholder = "One source per line";
     const reviewSpawns = make("input"); reviewSpawns.type = "checkbox"; reviewSpawns.name = "reviewSpawns"; reviewSpawns.checked = true;
     const allowDelegation = make("input"); allowDelegation.type = "checkbox"; allowDelegation.name = "allowDelegation"; allowDelegation.checked = false;
+    if (postgres) ollamaModel.disabled = true;
     form.append(field("Goal", goal), field("Model", model), field("Ollama model identifier", ollamaModel), field("Objective", objective), field("Daily units", dailyUnits), field("Sources", sources), field("Allow spawn/manage delegation", allowDelegation), field("Require approval for child spawns", reviewSpawns));
+    if (postgres) {
+      const consent = make("input"); consent.type = "checkbox"; consent.name = "remoteWorkerDataConsent";
+      form.append(field("I consent to this family sharing its submitted source data, goals, turn history and child reports with the displayed remote worker pool", consent));
+    }
     const actions = make("div", "", "row");
     const submit = button("Preview and deploy", () => form.requestSubmit(), "btn primary");
     const cancel = button("Cancel", () => {
@@ -129,6 +142,7 @@ export async function mountAgentFamilies(root, app) {
       } finally {
         busy = false;
         for (const el of form.elements) el.disabled = false;
+        ollamaModel.disabled = postgres;
         renderService();
       }
       if (!editing) await refresh();
@@ -142,6 +156,7 @@ export async function mountAgentFamilies(root, app) {
     const pending = (data.agents || []).filter(agent => agent.pending).length;
     const suspended = (data.agents || []).filter(agent => agent.suspended).length;
     detail.append(make("h2", `Family ${esc(data.rootId)}`), make("p", `Owner ${esc(data.ownerId)} · expires ${esc(data.expires || "unknown")}`, "muted"));
+    if (data.authority) detail.append(make("p", `${esc(data.authority)} · ${data.transport === "mtls" ? "worker mTLS" : esc(data.transport)} · worker pool ${esc(data.workerPool)} · observed ${esc(data.observedAt)} · revision ${esc(data.revision)}`, "muted"));
     detail.append(make("p", `Budget · daily limit ${data.dailyCostLimitMicros ?? "unknown"} micros · estimated ${data.estimatedCostMicros ?? "unknown"} micros`, "muted"));
     if (pending || suspended) detail.append(make("p", `Alerts · ${pending} pending approval${pending === 1 ? "" : "s"} · ${suspended} suspended agent${suspended === 1 ? "" : "s"}`, "agent-family-alert"));
     for (const alert of data.alerts || []) detail.append(make("p", `Alert · ${esc(alert.reason || alert.message || "review required")} · target ${esc(alert.target || "unknown")} · tool ${esc(alert.tool || "unknown")} · evidence ${esc(alert.evidence || "unknown")}`, "agent-family-alert"));
@@ -153,6 +168,7 @@ export async function mountAgentFamilies(root, app) {
       card.append(make("p", `Verification ${esc(agent.verification)} · scope ${esc(agent.verificationScope || "unknown")} · used ${agent.used ?? 0} · remaining ${agent.remaining ?? 0}`, "muted"));
       if (agent.alert) card.append(make("p", [agent.alert.category, agent.alert.reason, agent.alert.response].join(" · "), "agent-family-alert"));
       if (agent.deploymentId) card.append(make("p", [agent.deploymentId, agent.deploymentState, agent.nextRunAt].filter(Boolean).join(" · "), "muted"));
+      if (agent.workerId) card.append(make("p", `Worker ${esc(agent.workerId)} · heartbeat due ${esc(agent.heartbeatDeadline || "unknown")}`, "muted"));
       if (agent.result?.report) card.append(make("p", agent.result.report));
       if (agent.suspended) card.append(make("p", `Suspended: ${esc(agent.suspended)}`, "chat-error"));
       if (agent.pending) {
@@ -218,7 +234,23 @@ export async function mountAgentFamilies(root, app) {
   }
   async function control(rootId, target, action) {
     if (busy || editing || changing || selected !== rootId) return;
-    if (["revoke", "retire"].includes(action) && !window.confirm(`${action} this agent and its descendants?`)) return;
+    if (["revoke", "retire"].includes(action)) {
+      const targetAgent = (selectedData?.agents || []).find(agent => agent.id === target);
+      const descendants = (selectedData?.agents || []).filter(agent => {
+        let parent = agent.parent;
+        const seen = new Set();
+        while (parent && !seen.has(parent)) {
+          seen.add(parent);
+          if (parent === target) return true;
+          parent = (selectedData?.agents || []).find(candidate => candidate.id === parent)?.parent;
+        }
+        return false;
+      });
+      const targetLabel = String(targetAgent?.goal || target).slice(0, 240);
+      const impact = [targetAgent ? `${targetAgent.id} (${targetAgent.state || "unknown"})` : target, ...descendants.slice(0, 32).map(agent => `${agent.id} (${agent.state || "unknown"})`)];
+      if (descendants.length > 32) impact.push(`…and ${descendants.length - 32} more descendants`);
+      if (!window.confirm(`${action} target ${targetLabel}?\n\nThis cascades to ${descendants.length} descendant${descendants.length === 1 ? "" : "s"}.\n${impact.join("\n")}`)) return;
+    }
     busy = true;
     renderService();
     refreshSerial++;
@@ -226,10 +258,11 @@ export async function mountAgentFamilies(root, app) {
     setStatus(`${action} requested…`);
     let message, failed = false;
     try {
-      const result = await app.agentFamilies("control", { rootId, target, action });
+      const expectedRevision = selectedData?.authority === "postgresql" && action !== "revoke" ? selectedData.revision : undefined;
+      const result = await app.agentFamilies("control", { rootId, target, action, ...(expectedRevision === undefined ? {} : { expectedRevision }) });
       message = result?.reason || result?.message || `${action} completed.`;
     } catch (e) {
-      message = e.message;
+      message = e.message === "stale_revision" ? "The family changed. Review the latest state before trying again." : e.message;
       failed = true;
     } finally { busy = false; renderService(); }
     if (selected !== rootId) {

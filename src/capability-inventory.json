@@ -1988,7 +1988,7 @@
     "src/integration-discovery.cjs": "7af460eb4a8af67a38c3926d6e712ec0782bbbdffbbc46ecadbc26089412348a",
     "src/knowledge.cjs": "58e25d3d68ec31a26d9437d360f7efc9977c7b35b69647367f408d1fd21ee413",
     "src/local-server-models.cjs": "f8d1e53035afb2b189ff11e8dd673ad3b862ff18f7633453cc3e58f0169be5da",
-    "src/main.cjs": "1e715325f2de8cf541fbe69de8fe51577556d8241a5336964f5da2b142ae184d",
+    "src/main.cjs": "d7752769b321fc8714a753836b6f4f6ee8dd8ca13b013c48c01cc6d6081f11f6",
     "src/managed-accounts.cjs": "22972b6a7e97d36801cddfee922af472c17e043d8e9185d17fb5a84070b10b12",
     "src/market.cjs": "9c83484a46000910c26ef9e9a546e7fa26d17c5bf617edadb21dd8e1553e2821",
     "src/mcp-connectors.cjs": "b5620c0cdf84becd412b7e3168f583362e427f6609651e936eb0408594824dfb",

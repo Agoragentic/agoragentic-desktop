@@ -26,3 +26,24 @@ integer source totals when supported by the installed runtime.
 The renderer receives only the bounded `agentFamilies` RPC. It never receives
 the owner token, runtime path, child process, or filesystem path used by the
 supervisor. All family controls remain loopback-only and bearer-authenticated.
+
+Existing external SQLite supervisors remain supported. Desktop binds the session
+to the first reported backend and rejects an unexpected change. Restart Desktop
+to deliberately change supervisors.
+
+When the owner service reports PostgreSQL authority, Desktop requires `authority: "postgresql"`,
+`transport: "mtls"`, a lowercase 32-hex `workerPool`,
+`workerPlacement: "attached"`, bounded worker counts, `accepting`, and an ISO
+`observedAt`. The mTLS value describes the service's worker transport. The Desktop
+owner connection remains the existing authenticated loopback HTTP connection.
+PG detail responses must include the same identity, `observedAt`, and a positive
+`revision`. Non-emergency controls carry that revision to prevent acting on a
+stale snapshot. Emergency `revoke` remains available during churn.
+
+PG deployment is restricted to the verified `extract` model (with optional
+integer `sum`). The operator must explicitly consent to sharing submitted source
+data, goals, history and child reports with the selected remote workers, in addition to the native exact-mandate
+confirmation. Consent is Desktop review metadata and is validated then removed
+before sending the mandate. Desktop checks the preview digest format, worker pool
+and 120-second expiry before displaying the confirmation. If new deployments
+are on hold, the owner can still inspect and revoke healthy families.
