@@ -32,6 +32,18 @@ test("control posts a bounded action and target", async () => {
   assert.deepEqual(JSON.parse(h.calls[0].init.body), { action: "pause", target: child });
 });
 
+test("preview and deploy bind the mandate digest to the loopback service", async () => {
+  const mandate = { approved: true, requestId: "desktop-test-1", model: "extract" };
+  const h = harness({ digest: "sha256:test", rootId: root });
+  assert.deepEqual(await h.api.rpc("preview", { mandate }), { digest: "sha256:test", rootId: root });
+  assert.equal(h.calls[0].url, "http://127.0.0.1:47831/v1/families/preview");
+  assert.equal(h.calls[0].init.method, "POST");
+  assert.deepEqual(JSON.parse(h.calls[0].init.body), { mandate });
+  assert.deepEqual(await h.api.rpc("deploy", { mandate, digest: "sha256:test" }), { digest: "sha256:test", rootId: root });
+  assert.equal(h.calls[1].init.method, "POST");
+  assert.deepEqual(JSON.parse(h.calls[1].init.body), { mandate, digest: "sha256:test" });
+});
+
 test("invalid token, IDs and actions fail before network", async () => {
   const h = harness();
   const bad = createAgentFamilies({ token: "short", fetchImpl: async () => { throw Error("network"); } });

@@ -9,3 +9,15 @@
 .agent-family-permissions { white-space: pre-wrap; overflow-wrap: anywhere; max-height: 18rem; overflow: auto; color: var(--muted); }
 .agent-family-agent .row { flex-wrap: wrap; }
 .agent-family-agent .danger { color: #ff9d86; border-color: #743c32; }
+
+.agent-family-form { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(16rem, 100%), 1fr)); gap: 1rem; }
+.agent-family-form > :is(h2, p, .row), .agent-family-form label:has(textarea) { grid-column: 1 / -1; }
+.agent-family-form .field { min-width: 0; display: grid; gap: .45rem; align-content: start; }
+.agent-family-form :is(input:not([type=checkbox]), select, textarea) { min-width: 0; width: 100%; }
+.agent-family-form .field:has(input[type=checkbox]) { display: flex; flex-direction: row-reverse; justify-content: flex-end; align-items: center; }
+.agent-family-form input[type=checkbox] { width: auto; flex: none; }
+.agent-family-form textarea { resize: vertical; min-height: 6rem; }
+.agent-family-row span { overflow-wrap: anywhere; min-width: 0; }
+@media (max-width: 720px) {
+  .agent-family-row { align-items: flex-start; flex-direction: column; gap: .4rem; }
+}

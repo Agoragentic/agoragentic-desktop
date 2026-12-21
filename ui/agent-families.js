@@ -7,10 +7,133 @@ export async function mountAgentFamilies(root, app) {
   const hero = make("section", "", "agent-families-hero");
   hero.append(make("h1", "Agent families"), make("p", "Inspect governed descendants and pause, resume, approve, release, revoke or retire a family branch.", "muted"));
   const status = make("p", "", "status"); status.setAttribute("role", "status"); status.setAttribute("aria-live", "polite");
-  const list = make("div", "", "agent-families-list"), detail = make("section", "", "panel stack");
-  page.append(hero, status, list, detail); root.replaceChildren(page);
-  let selected = null, selectedData = null, busy = false, refreshSerial = 0, refreshing = false;
+  const list = make("div", "", "agent-families-list"), detail = make("section", "", "panel stack"), service = make("section", "", "panel stack");
+  const deploy = button("Deploy family", () => openDeployment(), "btn primary");
+  hero.append(deploy);
+  page.append(hero, status, service, list, detail); root.replaceChildren(page);
+  let selected = null, selectedData = null, busy = false, editing = false, refreshSerial = 0, refreshing = false;
+  let supervisor = null, supervisorInfo = null, canDeploy = false, changing = false;
+  deploy.disabled = true;
+  async function changeService(start) {
+    if (changing || busy) return;
+    changing = true;
+    refreshSerial++;
+    setStatus(start ? "Starting family supervisor…" : "Stopping family supervisor…");
+    renderService();
+    try {
+      supervisor = await app.agentFamilies(start ? "supervisorStart" : "supervisorStop");
+      canDeploy = false;
+      supervisorInfo = selected = selectedData = null;
+      editing = false;
+      detail.replaceChildren();
+      list.replaceChildren();
+      setStatus("");
+    } catch (error) {
+      setStatus(error.message, true);
+    } finally {
+      changing = false;
+      renderService();
+    }
+    await refresh();
+  }
   function setStatus(text, error = false) { status.textContent = text; status.className = error ? "status chat-error" : "status"; }
+  function renderService() {
+    service.replaceChildren();
+    if (!supervisor) return;
+    const state = supervisor.state || (supervisor.active ? "running" : "stopped");
+    service.append(make("h2", "Family supervisor"), make("p", `${supervisor.mode || "unknown"} · ${state}`, "muted"));
+    if (supervisorInfo) service.append(make("p", `Workers ${supervisorInfo.activeWorkers ?? "?"}/${supervisorInfo.maxWorkers ?? "?"} · families ${supervisorInfo.families ?? "?"}`, "muted"));
+    if (supervisor.lastError) service.append(make("p", supervisor.lastError, "chat-error"));
+    const actions = make("div", "", "row");
+    if (supervisor.runtimeConfigured && !supervisor.active)
+      actions.append(button("Start local supervisor", () => changeService(true), "btn primary"));
+    if (supervisor.active && supervisor.mode === "local")
+      actions.append(button("Stop local supervisor", () => changeService(false), "btn danger"));
+    for (const action of actions.children) action.disabled = changing || busy;
+    service.append(actions);
+    deploy.disabled = !supervisor.active || !canDeploy || changing || busy || editing;
+  }
+  function mandateFromForm(form) {
+    const sources = {};
+    const rawSources = form.elements.sources.value;
+    if (rawSources.length > 65536) throw Error("Sources are limited to 65536 characters.");
+    const lines = rawSources.split(/\r?\n/).map(value => value.trim()).filter(Boolean);
+    if (lines.length > 8 || lines.some(value => value.length > 8192)) throw Error("Use at most eight sources of 8192 characters each.");
+    if (form.elements.objective.value === "sum" && lines.some(value => !/^(?:0|-?[1-9][0-9]{0,8})$/.test(value))) throw Error("Sum sources must be signed base-10 integers without separators.");
+    lines.forEach((value, index) => { sources[`source${index + 1}`] = value; });
+    if (!Object.keys(sources).length) throw Error("Enter at least one source.");
+    const model = form.elements.model.value === "extract" ? "extract" : form.elements.ollamaModel.value.trim();
+    if (form.elements.objective.value === "sum" && model !== "extract") throw Error("Choose extract for an integer total.");
+    if (!model) throw Error("Enter a local Ollama model identifier.");
+    const tools = ["read", "finish"];
+    if (form.elements.allowDelegation.checked) tools.push("spawn", "manage");
+    const mandate = { approved: true, model, goal: form.elements.goal.value.trim(), tools, sources, dailyUnits: Number(form.elements.dailyUnits.value), maxDepth: 2, maxChildren: 4, ttlSeconds: 86400, reviewSpawns: form.elements.reviewSpawns.checked, requiredTerms: [], maxDailyCostMicros: 0, turnCostMicros: 0 };
+    if (form.elements.objective.value === "sum") mandate.objective = "sum";
+    if (!mandate.goal) throw Error("Enter a family goal.");
+    return mandate;
+  }
+  function openDeployment() {
+    if (busy || changing || editing || !canDeploy) return;
+    refreshSerial++;
+    editing = true;
+    renderService();
+    let previous, requestId;
+    const form = make("form", "", "panel stack agent-family-form");
+    form.append(make("h2", "Deploy a governed family"), make("p", "The Desktop main process previews this exact mandate and asks for native confirmation before creating it.", "muted"));
+    const field = (label, input) => { const wrap = make("label", "", "field"); wrap.append(make("span", label), input); return wrap; };
+    const goal = make("input"); goal.name = "goal"; goal.required = true; goal.maxLength = 800; goal.placeholder = "What should this family accomplish?";
+    const model = make("select"); model.name = "model"; model.append(new Option("Verified extract", "extract"), new Option("Local Ollama", "ollama"));
+    const ollamaModel = make("input"); ollamaModel.name = "ollamaModel"; ollamaModel.value = "llama3.2"; ollamaModel.placeholder = "Ollama model identifier";
+    const objective = make("select"); objective.name = "objective"; objective.append(new Option("Normal extraction", "extract"), new Option("Verified integer sum", "sum"));
+    const dailyUnits = make("input"); dailyUnits.type = "number"; dailyUnits.name = "dailyUnits"; dailyUnits.min = "1"; dailyUnits.max = "200"; dailyUnits.value = "40";
+    const sources = make("textarea"); sources.name = "sources"; sources.required = true; sources.maxLength = 65536; sources.rows = 4; sources.placeholder = "One source per line";
+    const reviewSpawns = make("input"); reviewSpawns.type = "checkbox"; reviewSpawns.name = "reviewSpawns"; reviewSpawns.checked = true;
+    const allowDelegation = make("input"); allowDelegation.type = "checkbox"; allowDelegation.name = "allowDelegation"; allowDelegation.checked = false;
+    form.append(field("Goal", goal), field("Model", model), field("Ollama model identifier", ollamaModel), field("Objective", objective), field("Daily units", dailyUnits), field("Sources", sources), field("Allow spawn/manage delegation", allowDelegation), field("Require approval for child spawns", reviewSpawns));
+    const actions = make("div", "", "row");
+    const submit = button("Preview and deploy", () => form.requestSubmit(), "btn primary");
+    const cancel = button("Cancel", () => {
+      editing = false;
+      renderService();
+      renderDetail(selectedData);
+    });
+    actions.append(submit, cancel);
+    form.append(actions);
+    detail.replaceChildren(form);
+    goal.focus();
+    form.addEventListener("submit", async event => {
+      event.preventDefault();
+      if (busy || !editing || !canDeploy || !form.isConnected) return;
+      busy = true;
+      renderService();
+      try {
+        const mandate = mandateFromForm(form);
+        const body = JSON.stringify(mandate);
+        if (body !== previous) {
+          requestId = "desktop-" + Array.from(crypto.getRandomValues(new Uint8Array(16)),
+            n => n.toString(16).padStart(2, "0")).join("");
+          previous = body;
+        }
+        for (const el of form.elements) el.disabled = true;
+        const result = await app.agentFamilies("deploy", { mandate: { ...mandate, requestId } });
+        if (result?.cancelled) setStatus("Deployment canceled.");
+        else {
+          editing = false;
+          selected = result.rootId;
+          selectedData = null;
+          detail.replaceChildren();
+          setStatus(`Deployment accepted · ${result.rootId}`);
+        }
+      } catch (error) {
+        setStatus(error.message, true);
+      } finally {
+        busy = false;
+        for (const el of form.elements) el.disabled = false;
+        renderService();
+      }
+      if (!editing) await refresh();
+    });
+  }
   function renderDetail(data) {
     const openStates = [...detail.querySelectorAll?.("details") || []].map(node => node.open);
     const focusedControl = detail.ownerDocument?.activeElement?.dataset?.familyControl || "";
@@ -27,7 +150,7 @@ export async function mountAgentFamilies(root, app) {
       const card = make("article", "", "card stack agent-family-agent");
       card.style.marginInlineStart = `${Math.min(Number(agent.depth) || 0, 8) * 1.25}rem`;
       card.append(make("strong", `${esc(agent.state)} · depth ${agent.depth ?? "?"}`), make("p", `${esc(agent.id)}${agent.parent ? ` · parent ${agent.parent}` : " · root"}`, "muted"), make("p", esc(agent.goal || "No goal")));
-      card.append(make("p", `Verification ${esc(agent.verification)} · used ${agent.used ?? 0} · remaining ${agent.remaining ?? 0}`, "muted"));
+      card.append(make("p", `Verification ${esc(agent.verification)} · scope ${esc(agent.verificationScope || "unknown")} · used ${agent.used ?? 0} · remaining ${agent.remaining ?? 0}`, "muted"));
       if (agent.alert) card.append(make("p", [agent.alert.category, agent.alert.reason, agent.alert.response].join(" · "), "agent-family-alert"));
       if (agent.deploymentId) card.append(make("p", [agent.deploymentId, agent.deploymentState, agent.nextRunAt].filter(Boolean).join(" · "), "muted"));
       if (agent.result?.report) card.append(make("p", agent.result.report));
@@ -68,6 +191,7 @@ export async function mountAgentFamilies(root, app) {
     if (focusedControl) queueMicrotask(() => detail.querySelector?.(`[data-family-control="${CSS.escape(focusedControl)}"]`)?.focus?.());
   }
   async function select(rootId, quiet = false) {
+    if (editing || changing) return false;
     if (selected !== rootId) {
       selectedData = null;
       detail.replaceChildren();
@@ -93,9 +217,10 @@ export async function mountAgentFamilies(root, app) {
     }
   }
   async function control(rootId, target, action) {
-    if (busy || selected !== rootId) return;
+    if (busy || editing || changing || selected !== rootId) return;
     if (["revoke", "retire"].includes(action) && !window.confirm(`${action} this agent and its descendants?`)) return;
     busy = true;
+    renderService();
     refreshSerial++;
     for (const button of detail.querySelectorAll("button")) button.disabled = true;
     setStatus(`${action} requested…`);
@@ -106,7 +231,7 @@ export async function mountAgentFamilies(root, app) {
     } catch (e) {
       message = e.message;
       failed = true;
-    } finally { busy = false; }
+    } finally { busy = false; renderService(); }
     if (selected !== rootId) {
       // Inspect remains available while a control is pending. Restore the latest family's buttons.
       if (selectedData?.rootId === selected) renderDetail(selectedData);
@@ -115,17 +240,42 @@ export async function mountAgentFamilies(root, app) {
     if (await select(rootId, true)) setStatus(message, failed);
   }
   async function refresh() {
-    if (refreshing || busy) return; refreshing = true;
+    if (refreshing || busy || changing) return;
+    refreshing = true;
+    const serial = refreshSerial;
     try {
-      const data = await app.agentFamilies("list"); list.replaceChildren();
+      const info = await app.agentFamilies("supervisorStatus").catch(() => null);
+      if (serial !== refreshSerial || changing || busy) return;
+      supervisor = info;
+      if (info && !info.active) {
+        supervisorInfo = null;
+        canDeploy = false;
+        list.replaceChildren();
+        if (!editing) detail.replaceChildren();
+        renderService();
+        return;
+      }
+      const data = await app.agentFamilies("list");
+      if (serial !== refreshSerial || changing || busy) return;
+      supervisorInfo = data.supervisor || null;
+      canDeploy = !!info?.active && !!supervisorInfo?.accepting;
+      renderService();
+      list.replaceChildren();
       for (const family of data.families || []) {
         const card = make("article", "", "card agent-family-row"); card.append(make("strong", esc(family.goal || family.rootId)), make("span", `${esc(family.state)} · ${esc(family.rootId)}`, "muted"));
         card.append(button("Inspect", () => select(family.rootId))); list.append(card);
       }
       if (!list.childElementCount) list.append(make("p", "No governed families are available.", "muted"));
-      if (!selected) renderDetail(null);
-      else await select(selected, true);
-    } catch (e) { setStatus(e.message, true); list.replaceChildren(); renderDetail(null); } finally { refreshing = false; }
+      if (!selected && !editing) renderDetail(null);
+      else if (!editing) await select(selected, true);
+    } catch (e) {
+      if (serial !== refreshSerial) return;
+      setStatus(e.message, true);
+      canDeploy = false;
+      deploy.disabled = true;
+      list.replaceChildren();
+      if (!editing) renderDetail(null);
+    } finally { refreshing = false; }
   }
   await refresh();
   const timer = setInterval(() => { if (!page.isConnected) clearInterval(timer); else refresh().catch(() => {}); }, 5000);
