@@ -131,6 +131,8 @@ let mainWindow, refitZoom = () => {}, power = { backgroundAllowed: () => true },
   presence,
   updater,
   familySupervisor,
+  familyQuitBarrier = null,
+  familyQuitReleased = false,
   exiting = false;
 function show() {
   if (mainWindow) {
@@ -1097,7 +1099,22 @@ async function start() {
     externalToken: familyOwnerToken,
   });
   const agentFamilies = familySupervisor;
-  app.once("before-quit", () => familySupervisor?.close());
+  app.on("before-quit", (event) => {
+    if (familyQuitReleased) return;
+    event.preventDefault();
+    if (familyQuitBarrier) return;
+    familyQuitBarrier = (async () => {
+      try {
+        await familySupervisor?.close();
+      } catch (error) {
+        const message = String(error?.message || error);
+        try { dialog.showErrorBox("Agoragentic Desktop", "The local family supervisor did not confirm shutdown.\n\n" + message); } catch {}
+      } finally {
+        familyQuitReleased = true;
+        setImmediate(() => app.quit());
+      }
+    })();
+  });
   function saveConnectorCredential({ provider, token }) {
     if (
       !connectorIds.has(provider) ||

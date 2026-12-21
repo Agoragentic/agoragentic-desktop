@@ -83,3 +83,48 @@ test("an external owner connection cannot be replaced by a renderer startup comm
   await assert.rejects(supervisor.start(), /not configured/);
   assert.equal(supervisor.status().mode, "external");
 });
+
+test("close is single-flight, bounded, and prevents a new managed worker", async () => {
+  const dir = temp(), runtimePath = path.join(dir, "agent-os-local-runtime.mjs");
+  fs.writeFileSync(runtimePath, "// synthetic installed runtime");
+  const child = new EventEmitter();
+  child.connected = true;
+  let killCalls = 0;
+  child.send = () => {};
+  child.kill = () => {
+    killCalls += 1;
+    setImmediate(() => child.emit("exit", null, "SIGTERM"));
+  };
+  const supervisor = createFamilySupervisor({
+    runtimePath,
+    ownerDirectory: dir,
+    spawnImpl: () => child,
+    stopTimeoutMs: 10,
+  });
+  const started = supervisor.start();
+  child.emit("message", { type: "family-ready", port: 41235 });
+  await started;
+  const first = supervisor.close();
+  const second = supervisor.close();
+  await Promise.all([first, second]);
+  assert.equal(killCalls, 1);
+  assert.equal(supervisor.status().state, "stopped");
+  await assert.rejects(supervisor.start(), /shutting down/);
+
+  const stubborn = new EventEmitter();
+  stubborn.connected = true;
+  let stubbornKills = 0;
+  stubborn.send = () => {};
+  stubborn.kill = () => { stubbornKills += 1; };
+  const unknown = createFamilySupervisor({
+    runtimePath,
+    ownerDirectory: dir,
+    spawnImpl: () => stubborn,
+    stopTimeoutMs: 10,
+  });
+  const unknownStart = unknown.start();
+  stubborn.emit("message", { type: "family-ready", port: 41236 });
+  await unknownStart;
+  await assert.rejects(unknown.close(), /Could not confirm supervisor shutdown/);
+  assert.equal(stubbornKills, 1);
+});
