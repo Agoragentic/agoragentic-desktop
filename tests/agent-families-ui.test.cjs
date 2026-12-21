@@ -88,4 +88,25 @@ test("rendered Agent families navigation uses the synthetic bridge and loopback 
   await page.evaluate(() => { document.querySelector("#root").replaceChildren(); });
   await new Promise(resolve => setTimeout(resolve, 5200));
   assert.equal(calls.length, beforeNavigation, "refresh polling stops after navigation cleanup");
+  // Keep B selected when an outstanding command for family A eventually returns.
+  await page.evaluate(async () => {
+    window.familyCleanup();
+    const app = { async agentFamilies(op, input) {
+      if (op === "list") return { families: [{rootId: "A"}, {rootId: "B"}] };
+      if (op === "control") return new Promise(resolve => { window.finishA = resolve; });
+      return { rootId: input.rootId, agents: [{ id: input.rootId, state: "active" }] };
+    } };
+    window.familyCleanup = await window.mountAgentFamilies(document.querySelector("#root"), app);
+  });
+  const inspect = page.getByRole("button", { name: "Inspect" });
+  await inspect.nth(0).click();
+  await page.getByRole("button", { name: "Pause" }).click();
+  await page.waitForFunction(() => typeof window.finishA === "function");
+  await inspect.nth(1).click();
+  await page.getByRole("heading", {name: "Family B"}).waitFor();
+  await page.evaluate(() => window.finishA({ reason: "A paused" }));
+  await page.waitForFunction(() => !document.querySelector("[data-family-control]").disabled);
+  assert.equal(await page.locator("h2").innerText(), "Family B");
+  assert.doesNotMatch(await page.getByRole("status").innerText(), /A paused/);
+  await page.evaluate(() => window.familyCleanup());
 });

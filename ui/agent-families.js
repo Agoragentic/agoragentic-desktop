@@ -67,14 +67,52 @@ export async function mountAgentFamilies(root, app) {
     [...detail.querySelectorAll?.("details") || []].forEach((node, index) => { if (openStates[index]) node.open = true; });
     if (focusedControl) queueMicrotask(() => detail.querySelector?.(`[data-family-control="${CSS.escape(focusedControl)}"]`)?.focus?.());
   }
-  async function select(rootId, quiet = false) { selected = rootId; if (!quiet) setStatus("Loading family…"); const serial = ++refreshSerial; try { const data = await app.agentFamilies("snapshot", { rootId }); if (serial !== refreshSerial) return; selectedData = data; renderDetail(data); if (!quiet) setStatus(""); } catch (e) { if (serial === refreshSerial) { renderDetail(null); setStatus(e.message, true); } } }
+  async function select(rootId, quiet = false) {
+    if (selected !== rootId) {
+      selectedData = null;
+      detail.replaceChildren();
+    }
+    selected = rootId;
+    if (!quiet) setStatus("Loading family…");
+    const serial = ++refreshSerial;
+    try {
+      const data = await app.agentFamilies("snapshot", { rootId });
+      if (serial !== refreshSerial) return false;
+      if (data.rootId !== rootId) throw Error("The selected family changed. Inspect it again.");
+      selectedData = data;
+      renderDetail(data);
+      if (!quiet) setStatus("");
+      return true;
+    } catch (e) {
+      if (serial === refreshSerial) {
+        selectedData = null;
+        renderDetail(null);
+        setStatus(e.message, true);
+      }
+      return false;
+    }
+  }
   async function control(rootId, target, action) {
+    if (busy || selected !== rootId) return;
     if (["revoke", "retire"].includes(action) && !window.confirm(`${action} this agent and its descendants?`)) return;
-    if (busy) return;
     busy = true;
     refreshSerial++;
     for (const button of detail.querySelectorAll("button")) button.disabled = true;
-    setStatus(`${action} requested…`); try { const result = await app.agentFamilies("control", { rootId, target, action }); busy = false; await select(rootId, true); setStatus(result?.reason || result?.message || `${action} completed.`); } catch (e) { busy = false; if (selectedData) renderDetail(selectedData); setStatus(e.message, true); }
+    setStatus(`${action} requested…`);
+    let message, failed = false;
+    try {
+      const result = await app.agentFamilies("control", { rootId, target, action });
+      message = result?.reason || result?.message || `${action} completed.`;
+    } catch (e) {
+      message = e.message;
+      failed = true;
+    } finally { busy = false; }
+    if (selected !== rootId) {
+      // Inspect remains available while a control is pending. Restore the latest family's buttons.
+      if (selectedData?.rootId === selected) renderDetail(selectedData);
+      return;
+    }
+    if (await select(rootId, true)) setStatus(message, failed);
   }
   async function refresh() {
     if (refreshing || busy) return; refreshing = true;
