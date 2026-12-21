@@ -4,7 +4,58 @@
 const assert = require("node:assert/strict");
 const path = require("node:path");
 
-async function checkVoicePortraits(page, out, { checkWaveform = false } = {}) {
+// Decode and paint all four cells through the same renderer used in calls.
+// Probe one strip at a time so this check does not allocate 100 live players.
+async function checkSpeechStrips(page) {
+  const results = await page.evaluate(async () => {
+    const { createSpeechStrip } = await import("./voice-shapes.js");
+    const { PORTRAIT_NAMES } = await import("./agent-portraits-100.js");
+    const results = [];
+    for (const [index, name] of PORTRAIT_NAMES.entries()) {
+      let band;
+      const strip = createSpeechStrip(index + 1, name, {
+        frequencyBinCount:128,
+        getFloatFrequencyData(data) { data.fill(-Infinity); data[band] = -15; },
+      }, 24000);
+      const deadline = performance.now() + 5000;
+      while (!strip.paint(0)) {
+        if (performance.now() > deadline) throw Error("Cannot load speech poses for " + name);
+        await new Promise(resolve => setTimeout(resolve, 16));
+      }
+      const { canvas } = strip;
+      // Read through a separate software canvas. Repeated getImageData on
+      // the live canvas can switch its backing store midway through a cycle.
+      const probe = document.createElement("canvas");
+      probe.width = probe.height = 192;
+      const ctx = probe.getContext("2d", { willReadFrequently:true });
+      const pixels = () => {
+        ctx.drawImage(canvas, 0, 0);
+        return ctx.getImageData(0,0,192,192).data;
+      };
+      const rest = pixels();
+      const changes = [];
+      for (band of [3, 9, 26]) {
+        if (!strip.paint(1) || canvas.dataset.mouth !== String(changes.length+1)) throw Error("Wrong pose for " + name);
+        const frame = pixels();
+        let changed = 0;
+        for (let i=0; i<frame.length; i+=4) {
+          if (Math.abs(frame[i]-rest[i]) + Math.abs(frame[i+1]-rest[i+1]) + Math.abs(frame[i+2]-rest[i+2]) > 60) changed++;
+        }
+        changes.push(changed);
+      }
+      strip.paint(0);
+      const delta = pixels().reduce((max,v,i)=>Math.max(max, Math.abs(v-rest[i])), 0);
+      if (canvas.dataset.mouth !== "0" || delta !== 0) throw Error("Did not close mouth for " + name + ", max delta " + delta);
+      results.push({ name, changes });
+    }
+    return results;
+  });
+  assert.equal(results.length,100);
+  for (const {name, changes} of results) assert.ok(Math.min(...changes) >= 20, name + " motion " + changes);
+  console.log("Speech strips painted", results.length, "minimum changed pixels", Math.min(...results.flatMap(r=>r.changes)));
+}
+
+async function checkVoicePortraits(page, out, { checkWaveform = false, prepareWaveform } = {}) {
   await page.emulateMedia({ reducedMotion:"reduce" });
   const result = await page.evaluate(async () => {
     const { startLiveCall } = await import("./voice-live.js");
@@ -62,9 +113,9 @@ async function checkVoicePortraits(page, out, { checkWaveform = false } = {}) {
     const interrupted = face.dataset.pose;
     window.voiceCheck = {
       speak() { audio(); emit({type:"response_done"}); },
-      pulse() {
+      pulse(hz = 840) {
         // Chrome runs with --mute-audio. Send a known waveform through its real playback graph.
-        const samples = Int16Array.from({length:48000}, (_,i)=>Math.round(2000 * Math.sin(i * Math.PI / 30)));
+        const samples = Int16Array.from({length:48000}, (_,i)=>Math.round(3600 * Math.sin(i * 2 * Math.PI * hz / 24000)));
         emit({type:"audio", pcm:new Uint8Array(samples.buffer)});
         emit({type:"response_done"});
       },
@@ -115,14 +166,29 @@ async function checkVoicePortraits(page, out, { checkWaveform = false } = {}) {
     if (out) await dialog.screenshot({path:path.join(out,"voice-portrait-"+theme+".png")});
   }
   if (checkWaveform) {
+    await checkSpeechStrips(page);
+    await prepareWaveform?.();
     await page.emulateMedia({reducedMotion:"no-preference"});
     const face = dialog.locator(".voice-portrait");
     await page.waitForFunction(()=>document.querySelector(".voice-portrait:not([data-still])"));
     await page.evaluate(()=>window.voiceCheck.pulse());
     await page.waitForFunction(()=>Number(document.querySelector(".voice-portrait").style.getPropertyValue("--voice-power")) > .1,
       null, {timeout:5000});
+    const mouth = n => page.waitForFunction(expected =>
+      document.querySelector(".voice-portrait canvas")?.dataset.mouth === String(expected),
+      n, { timeout:5000 });
+    await mouth(2);
     if (out) await dialog.screenshot({path:path.join(out,"voice-speaking.png")});
     await page.evaluate(()=>window.voiceCheck.interrupt());
+    assert.equal(await face.locator("canvas").getAttribute("data-mouth"), null);
+    for (const [id, hz, pose] of [["3",300,1],["7",2400,3]]) {
+      await select.selectOption(id);
+      await page.evaluate(frequency=>window.voiceCheck.pulse(frequency), hz);
+      await mouth(pose);
+      if (out) await dialog.screenshot({path:path.join(out,"voice-speaking-"+id+".png")});
+      await page.evaluate(()=>window.voiceCheck.interrupt());
+    }
+    console.log("Reply playback selected rounded, open and spread poses");
     await select.selectOption("owl");
     await page.evaluate(()=>window.voiceCheck.pulse());
     await page.waitForFunction(()=>{

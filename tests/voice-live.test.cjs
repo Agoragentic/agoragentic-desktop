@@ -12,7 +12,7 @@ class FakeSocket {
   server(ev) { this.onmessage?.({ data: JSON.stringify(ev) }); }
 }
 
-function harness() {
+function harness(context = () => "You are Ops.") {
   let s = { conversations: [{ id: "c1", messages: [] }] };
   const events = [], saved = [];
   let held = 0;
@@ -20,13 +20,47 @@ function harness() {
     getState: () => structuredClone(s),
     updateState: (fn) => { const n = structuredClone(s); const r = fn(n); s = n; return r; },
     encrypt: (k) => "enc:" + k, decrypt: (k) => k.slice(4),
-    emit: (e) => events.push(e), context: () => "You are Ops.",
+    emit: (e) => events.push(e), context,
     save: (id, turns) => saved.push([id, turns.map((t) => [t.role, t.text])]),
     holdMic: () => { held++; return () => { held--; }; },
     WebSocketImpl: FakeSocket,
   });
   return { v, events, saved, state: () => s, held: () => held };
 }
+
+test("losing the portrait window ends the socket and releases the microphone once", async () => {
+  const { EventEmitter } = require("node:events");
+  for (const event of ["hide", "closed", "render-process-gone"]) {
+    const h = harness();
+    const win = Object.assign(new EventEmitter(), { webContents:new EventEmitter() });
+    h.v.bindWindow(win);
+    await h.v.rpc("setKey", { key: "xai-" + "k".repeat(30) });
+    await h.v.rpc("start");
+    const socket = FakeSocket.last;
+    assert.equal(h.held(), 1);
+    (event === "render-process-gone" ? win.webContents : win).emit(event);
+    assert.equal(socket.closed, true);
+    assert.equal(h.held(), 0);
+    win.emit("closed");
+    assert.equal(h.events.filter(e => e.state === "ended").length, 1);
+  }
+});
+
+test("failed context or closing a pending voice panel cannot open a background call", async () => {
+  const prior = FakeSocket.last;
+  const h = harness(async () => { throw Error("context failed"); });
+  await h.v.rpc("setKey", { key: "xai-" + "k".repeat(30) });
+  await assert.rejects(h.v.rpc("start"), /context failed/);
+  assert.equal(h.held(), 0);
+  assert.equal(h.v.active(), false);
+  const pending = harness();
+  await pending.v.rpc("setKey", { key: "xai-" + "k".repeat(30) });
+  const call = pending.v.rpc("start");
+  pending.v.end("window closed");
+  await assert.rejects(call, /has ended/);
+  assert.equal(pending.held(), 0);
+  assert.equal(FakeSocket.last, prior);
+});
 
 test("the key is checked and stored encrypted; a call needs one", async () => {
   const h = harness();

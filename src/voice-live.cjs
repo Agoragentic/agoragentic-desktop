@@ -14,13 +14,14 @@ const RATE = 24000, TURN_END_MS = 400, MAX_CALL_MS = 30 * 60e3, MAX_CHUNK = 4800
 const clean = (v, n) => String(v ?? "").replace(/\s+/g, " ").trim().slice(0, n);
 
 function createVoiceLive({ getState, updateState, encrypt = (v) => v, decrypt = (v) => v, emit = () => {}, context = () => "", save = () => {}, holdMic = () => () => {}, WebSocketImpl = globalThis.WebSocket }) {
-  let call = null;
+  let call = null, opening = null;
   const prefs = () => {
     const v = getState().voice || {};
     return { hasKey: !!v.xaiKey, voice: VOICES.includes(v.voice) ? v.voice : "carina", speed: Number.isFinite(v.speed) ? v.speed : 1, deviceId: typeof v.deviceId === "string" ? v.deviceId : "" };
   };
 
   function end(reason = "ended") {
+    opening = null;
     const c = call;
     if (!c) return null;
     call = null;
@@ -79,11 +80,22 @@ function createVoiceLive({ getState, updateState, encrypt = (v) => v, decrypt = 
   }
 
   async function start({ conversationId = null } = {}) {
-    if (call) throw Error("A voice call is already running.");
+    if (call || opening) throw Error("A voice call is already running.");
     const v = getState().voice || {};
     if (!v.xaiKey) throw Error("Add an xAI API key in Settings → Voice to talk live.");
     if (typeof WebSocketImpl !== "function") throw Error("Live voice isn't available in this build.");
-    const key = await decrypt(v.xaiKey);
+    // Do not acquire the microphone or open a socket until context is ready.
+    // The owner can disappear while either await is pending.
+    const attempt = opening = {};
+    let key, instructions;
+    try {
+      key = await decrypt(v.xaiKey);
+      if (opening !== attempt) throw Error("This voice call has ended.");
+      instructions = clean(await context(conversationId), 8000);
+      if (opening !== attempt) throw Error("This voice call has ended.");
+    } finally {
+      if (opening === attempt) opening = null;
+    }
     const p = prefs();
     const id = crypto.randomUUID();
     const url = URL_BASE + "?model=" + encodeURIComponent(MODEL);
@@ -92,7 +104,6 @@ function createVoiceLive({ getState, updateState, encrypt = (v) => v, decrypt = 
     call = c;
     c.timer = setTimeout(() => { if (call === c) end("time limit"); }, MAX_CALL_MS);
     c.timer.unref?.();
-    const instructions = clean(await context(conversationId), 8000);
     socket.onmessage = (e) => { if (call === c) handle(c, e.data); };
     socket.onerror = () => { if (call === c) { emit({ type: "error", message: "Couldn't reach the voice service.", id }); end("network"); } };
     socket.onclose = () => { if (call === c) end("closed"); };
@@ -102,6 +113,7 @@ function createVoiceLive({ getState, updateState, encrypt = (v) => v, decrypt = 
       const prior = socket.onerror;
       socket.onerror = (e) => { clearTimeout(t); reject(Error("Couldn't reach the voice service. Check the xAI key and your connection.")); prior?.(e); };
     }).catch((e) => { if (call === c) end("failed"); throw e; });
+    if (call !== c) throw Error("This voice call has ended.");
     socket.send(JSON.stringify({ type: "session.update", session: {
       instructions: (instructions ? instructions + "\n" : "") + "You are speaking out loud with the user in a live voice call. Keep answers short and natural to hear. Reply in the language of the user's latest words.",
       voice: p.voice,
@@ -145,7 +157,12 @@ function createVoiceLive({ getState, updateState, encrypt = (v) => v, decrypt = 
     if (action === "stop") { if (call && p.id && call.id !== p.id) throw Error("This voice call has ended."); return end("ended"); }
     throw Error("Unknown voice action.");
   }
-  return { rpc, end, active: () => !!call };
+  function bindWindow(win) {
+    win.on("hide", () => end("window hidden"));
+    win.on("closed", () => end("window closed"));
+    win.webContents.on("render-process-gone", () => end("renderer exited"));
+  }
+  return { rpc, end, bindWindow, active: () => !!call };
 }
 
 module.exports = { createVoiceLive, VOICES, MODEL };

@@ -9,6 +9,49 @@ The release includes all 100 portrait identities with 200 idle/working clips,
 including the six existing website characters. The exact roster, file sizes
 and hashes are recorded in `ui/avatar-loops-manifest.json`.
 
+## Live voice portraits
+
+The 100 animal portraits have separate silent speech strips. A strip is one
+768 × 192 WebP with four 192 px cells in order (rest, rounded, open, spread).
+Only the current speaking portrait loads a strip. Desktop reads the outgoing
+speaker playback graph locally at up to 20 Hz, selects a shape from the
+frequency bands and blends it against rest using the reply level. This is an
+approximation of mouth movement, without transcript or phoneme alignment.
+The microphone does not drive the animation. Existing live voice calls still
+use xAI. No call data goes to fal.ai and customers need no fal.ai key.
+
+Interrupting a reply clears the expression. A missing strip falls back to
+the existing portrait. Reduced motion and resource limits still apply. A
+speaking strip takes over from the working video without starting another
+video decoder. The workspace serves
+MP4 seek and resume requests with the requested byte range, total size
+and correct status. Media tests check nonzero seeks through the actual
+Electron protocol, decoding and window restore. Neither hardware
+acceleration nor the existing playback budgets are disabled.
+
+### Preparing speech strips offline
+
+The initial calibration used [fal Sync-3](https://fal.ai/models/fal-ai/sync-lipsync/v3/image-to-video),
+the corresponding idle portrait and a synthetic “Mah. Me. Moo.” recording.
+Use reviewed local clips named `1.mp4` through `100.mp4` (about three seconds
+each). Never use recorded calls. The build script uses FFmpeg with libwebp,
+no network and no provider credentials.
+
+1. Review the mouth regions and three frame indices in
+   `scripts/voice-strip-poses.json`. Coordinates are in the 192 px frame.
+   A bill mask suppresses new bright teeth. For the two birds where the
+   model animated the throat, use the calibrated still and traced bill
+   contour with three opening distances.
+2. Run `node scripts/build-voice-strips.cjs <clips-dir> ui` with optional
+   numeric IDs at the end for a partial build. Inspect the changed strips
+   for identity, jaw alignment, teeth and unwanted motion around the eyes.
+3. After reviewing the images run `node scripts/build-voice-strips.cjs --index`
+   and commit the updated hashes with the strips. Keep provider receipts,
+   audio and source videos outside the repository.
+4. Run `node --test tests/voice-portraits.test.cjs` to verify hashes and
+   controls. The portrait Chrome and Electron smoke tests exercise all
+   100 strips and synthetic audio through the playback graph.
+
 ## Adding reviewed media
 
 Place both `avatar-loop-NNN-idle.mp4` and `avatar-loop-NNN-working.mp4` in `ui/`,

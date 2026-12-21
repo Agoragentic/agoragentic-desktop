@@ -3,6 +3,13 @@ const test = require("node:test");
 const assert = require("node:assert/strict");
 const { getEventListeners } = require("node:events");
 
+test("every live voice pose strip is present, bounded and matches the reviewed build", () => {
+  const { inventory } = require("../scripts/build-voice-strips.cjs");
+  const images = inventory(require("node:path").join(__dirname, "../ui"));
+  assert.deepEqual(images, require("../scripts/voice-strip-hashes.json"));
+  assert.equal(new Set(Object.values(images)).size, 100);
+});
+
 // Minimal DOM for the real voice panel. The sheet loads but no video is played.
 class Element extends EventTarget {
   constructor(tag) { super(); this.tag = tag; }
@@ -66,7 +73,7 @@ test("voice portraits reflect playback without opening another audio session", a
     window: win, document: doc, localStorage: storage, navigator: { mediaDevices: devices }, AudioContext,
     AudioWorkletNode: class { constructor() { this.port = port = {}; } },
     IntersectionObserver: class { observe() {} unobserve() {} disconnect() {} },
-    Image: class { set src(value) { queueMicrotask(() => this.onload()); } },
+    Image: class { set src(value) { queueMicrotask(() => this.onload?.()); } },
     requestAnimationFrame(fn) { frames.set(++id, fn); return id; },
     cancelAnimationFrame(key) { frames.delete(key); },
   };
@@ -196,6 +203,77 @@ test("voice portraits reflect playback without opening another audio session", a
     await stop();
     assert.ok(audio.stopped && disconnected);
     assert.equal(frames.size, 0);
+  });
+
+  await t.test("only audible playback selects mouth shapes, cancels on cut-off and respects power limits", async t => {
+    const { updateAvatarResourceState } = await import("../ui/avatar-video.js");
+    const original = globalThis.Image;
+    const urls = [];
+    let amplitude = 0, peak = 6, available = true;
+    Object.defineProperty(globalThis, "Image", { configurable: true, value: class {
+      set src(value) {
+        urls.push(value);
+        this.complete = available;
+        this.naturalWidth = 768;
+        this.naturalHeight = 192;
+      }
+    } });
+    AudioContext.prototype.sampleRate = 24000;
+    AudioContext.prototype.createAnalyser = () => ({
+      frequencyBinCount: 256,
+      getFloatTimeDomainData(v) { v.fill(amplitude); },
+      getFloatFrequencyData(v) { v.fill(-Infinity); v[peak] = -12; },
+    });
+    t.after(() => {
+      Object.defineProperty(globalThis, "Image", { configurable: true, value: original });
+      delete AudioContext.prototype.createAnalyser;
+      delete AudioContext.prototype.sampleRate;
+      updateAvatarResourceState({level:"normal"});
+    });
+    await startLiveCall(app, "c", { avatarSeed: 7 });
+    const face = body.querySelector(".voice-portrait");
+    const canvas = () => face.querySelector("canvas");
+    const step = ms => {
+      assert.equal(frames.size, 1);
+      const [[key, fn]] = frames;
+      frames.delete(key); fn(ms);
+      return canvas().dataset.mouth;
+    };
+    const pick = body.querySelector("select.voice-portrait-choice");
+    emit("state", {state:"listening"});
+    port.onmessage({data:{samples:new Float32Array(2400),level:1}});
+    assert.equal(urls.length, 0);
+    const output = play();
+    assert.equal(step(0), "0"); // scheduled, still silent
+    amplitude = .1;
+    assert.equal(step(60), "1");
+    assert.equal(canvas().crop[0], 192);
+    assert.equal(avatarPlaybackState().canvases, 0); // no competing video
+    peak = 18; assert.equal(step(120), "2");
+    peak = 52; assert.equal(step(180), "3");
+    amplitude = 0; assert.equal(step(240), "0");
+    amplitude = .1;
+    pick.value = "24"; pick.onchange();
+    assert.equal(step(300), "3");
+    assert.deepEqual(urls.map(url => new URL(url).pathname.split("/").at(-1)),
+      ["voice-poses-007.webp", "voice-poses-024.webp"]);
+    updateAvatarResourceState({level:"critical"}); await flush();
+    assert.equal(canvas().dataset.mouth, undefined);
+    assert.equal(frames.size, 0);
+    updateAvatarResourceState({level:"normal"}); await flush();
+    assert.equal(step(360), "3");
+    emit("speech_started");
+    assert.ok(output.stopped);
+    assert.equal(canvas().dataset.avatarLoop, "24");
+    assert.equal(frames.size, 0);
+    available = false;
+    pick.value = "3"; pick.onchange();
+    const other = play();
+    assert.equal(step(400), undefined); // missing strip falls back to the original local art
+    assert.equal(canvas().dataset.avatarLoop, "3");
+    other.onended();
+    assert.equal(frames.size, 0);
+    await stop();
   });
 
   await t.test("speech follows reply volume through changes and drops the previous syllable on interruption", async t => {
