@@ -713,7 +713,7 @@ async function mountWorkModels(host, app) {
     let data;
     try { data = await app.settings("workModels"); } catch (e) { card.replaceChildren(el("p", "status", e.message)); return; }
     card.replaceChildren(el("h3", "", "Models for each kind of work"),
-      el("p", "muted", "Chat uses the model you pick in the chat. Other work can use its own: a light model keeps schedules and background upkeep cheap and quick, a stronger one helps subagents. The backup model takes over when a model fails or a spending limit is reached; in chat only a backup on this computer is used, so a conversation never goes somewhere you didn't choose."));
+      el("p", "muted", "Choose a model for each kind of work. Chat and local jobs can only fall back to a model on this computer. Hosted jobs can also use a hosted backup. Waiting for memory or cancelling a job never starts a backup."));
     for (const [kind, label] of Object.entries(data.kinds)) {
       const m = data.models[kind];
       const row = el("div", "settings-kv work-model-row");
@@ -724,6 +724,7 @@ async function mountWorkModels(host, app) {
         saveChoice: (choice) => app.settings("workModel", { kind, choice }),
         onSaved: draw,
       }));
+      change.setAttribute("aria-label", "Change model for " + label);
       row.append(el("span", "muted", label), el("strong", "", m ? chatModelLabel(m) : kind === "backup" ? "None" : "Shared local model"), change);
       card.append(row);
     }

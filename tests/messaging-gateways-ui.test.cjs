@@ -140,3 +140,42 @@ test("a failed action refresh keeps actions disabled until a fresh snapshot is a
   assert.equal(enable.disabled,true);assert.equal(button(f.root,"Discord","Enable replies").disabled,true);assert.match(f.root.textContent,/Synthetic refresh failure/);
   await f.mounted.refresh();assert.equal(enable.hidden,true);assert.equal(button(f.root,"Slack","Stop replies").disabled,false);assert.equal(f.calls.filter(call=>call.operation==="enable").length,1);
 });
+
+test("bot evidence distinguishes real reads, earlier destinations and unverified replies",async t=>{
+  const state=snapshot();
+  state.gateways.slack={...state.gateways.slack,enabled:true,lastCheckedAt:200000,lastError:"Channel permission denied."};
+  const f=await setup(t,{state});
+  const slack=()=>all(f.root).find(node=>node.tagName==="article"&&node.textContent.includes("Slack")).textContent;
+  assert.match(slack(),/No successful channel read recorded/);
+  assert.match(slack(),/Channel permission denied/);
+  state.gateways.slack.lastReadAt=100000;
+  state.gateways.slack.lastReadKind="baseline";
+  state.receipts=[
+    {platform:"slack",channelId:"OTHER",currentConfiguration:false,state:"completed",messageId:"1",providerMessageId:"8",completedAt:1000},
+    {platform:"slack",channelId:"OTHER",currentConfiguration:false,state:"unknown",messageId:"2",id:"old"},
+    {platform:"slack",channelId:"C-saved",currentConfiguration:true,state:"completed",messageId:"3",providerMessageId:"9",completedAt:230000},
+    {platform:"slack",channelId:"C-saved",currentConfiguration:true,state:"skipped",messageId:"4",providerMessageId:"10"},
+    {platform:"slack",channelId:"C-saved",currentConfiguration:true,state:"reserved",messageId:"5",providerMessageId:"11"},
+    {platform:"discord",channelId:"DISCORD",currentConfiguration:true,state:"completed",messageId:"6",providerMessageId:"12"}
+  ];
+  f.emit();await tick();
+  assert.match(slack(),/Setup read.*C-saved/);
+  assert.ok(slack().includes(new Date(100000).toLocaleString()));
+  assert.ok(slack().includes(new Date(230000).toLocaleString()));
+  assert.match(slack(),/Earlier setup.*OTHER.*source message 2/);
+  assert.match(slack(),/Earlier setup.*OTHER.*source message 1/);
+  assert.equal((slack().match(/Delivered · answer unverified/g)||[]).length,2);
+  assert.doesNotMatch(slack(),/DISCORD/);
+  state.gateways.slack.lastReadAt=new Date(120000).toISOString();
+  state.receipts[0].completedAt=new Date(500000).toISOString();
+  state.gateways.slack.lastReadKind="history";f.emit();await tick();
+  assert.ok(slack().includes(new Date(120000).toLocaleString()));
+  const latest=slack().indexOf(new Date(500000).toLocaleString());
+  assert.ok(latest>=0 && latest<slack().indexOf(new Date(230000).toLocaleString()));
+  state.gateways.slack.lastReadAt=null;f.emit();await tick();
+  assert.match(slack(),/No successful channel read recorded/);
+  state.gateways.slack.lastReadAt=100000;f.emit();await tick();
+  assert.match(slack(),/Last successful channel check/);
+  state.gateways.slack.enabled=false;f.emit();await tick();
+  assert.doesNotMatch(slack(),/Last successful channel check/);
+});

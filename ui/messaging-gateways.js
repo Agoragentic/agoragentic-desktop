@@ -83,6 +83,38 @@ export async function mountMessagingGateways(root, app, agents = []) {
     card.modelNote.textContent=selected?.model?`${enabled?"Pinned model":"Reply model"}: ${selected.model.label||selected.model.model}. Destination: ${selected.model.destination||selected.model.provider}. Model readiness is checked when a reply runs.`:selected?.error||"No supported reply model is configured for this agent.";
   }
 
+  function timestamp(value) {
+    if (Number.isFinite(value)) return new Date(value).getTime();
+    if (typeof value === "string" && /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(?:\.\d+)?(?:Z|[+-]\d{2}:\d{2})$/.test(value)) return Date.parse(value);
+    return NaN;
+  }
+
+  function when(value) {
+    const ms = timestamp(value);
+    return Number.isFinite(ms) ? new Date(ms).toLocaleString() : "";
+  }
+
+  function receiptTime(receipt) {
+    const ms = timestamp(receipt.completedAt ?? receipt.at);
+    return Number.isFinite(ms) ? ms : -Infinity;
+  }
+
+  function origin(receipt) {
+    const channel = receipt.channelId ? "Channel " + receipt.channelId : "Channel unknown";
+    return (receipt.currentConfiguration ? "" : "Earlier setup · ") + channel + " · source message " + receipt.messageId;
+  }
+
+  function describeReceipt(receipt) {
+    const stage = receipt.progress?.stage;
+    const labels = {"resource-wait":"Waiting for resources","model-request":"Preparing model response",sending:"Sending reply"};
+    let result = "Delivery unconfirmed";
+    if (receipt.state === "completed" && receipt.providerMessageId) result = "Delivered · answer unverified";
+    if (receipt.state === "skipped") result = "Acknowledged without retry";
+    if (receipt.state === "reserved") result = labels[stage] || "Work in progress";
+    const time = when(receipt.state === "completed" ? receipt.completedAt : receipt.at);
+    return origin(receipt) + " · " + result + (time ? " · " + (receipt.state === "completed" ? "" : "started ") + time : "");
+  }
+
   function buildCard(platform) {
     const label=platform==="slack"?"Slack":"Discord",node=el("article","","card stack");
     node.append(el("strong",label));
@@ -97,9 +129,9 @@ export async function mountMessagingGateways(root, app, agents = []) {
     const consent=el("label","I confirm this owner, channel and model destination. Automatic replies are visible to channel readers.","muted");consent.prepend(confirm);node.append(consent);
     const enable=el("button","Enable replies","btn primary"),stop=el("button","Stop replies","btn");enable.type=stop.type="button";
     const note=el("p","","muted"),lastError=el("p","","status"),history=el("p","Collecting channel history before replying. This continues on the next check.","muted");
-    const unresolvedHost=el("div","","stack"),receipts=el("p","","muted");
-    node.append(enable,stop,note,lastError,history,unresolvedHost,receipts);body.append(node);
-    const card={platform,channel,owner,agent,modelNote,token,confirm,consent,enable,stop,note,lastError,history,unresolvedHost,receipts,unresolved:new Map(),row:null,snapshot:null,busy:false};
+    const evidence=el("p","","muted"),unresolvedHost=el("div","","stack"),receipts=el("div","","stack");
+    node.append(enable,stop,note,evidence,lastError,history,unresolvedHost,receipts);body.append(node);
+    const card={platform,channel,owner,agent,modelNote,token,confirm,consent,enable,stop,note,evidence,lastError,history,unresolvedHost,receipts,unresolved:new Map(),row:null,snapshot:null,busy:false};
     agent.onchange=()=>updateControls(card);
     enable.onclick=()=>action(card,"enable",{platform,channelId:channel.value,ownerId:owner.value,agentId:agent.value,replyModel:selectedModel(card)?.model,token:token.value,confirmOwnerChannel:confirm.checked});
     stop.onclick=()=>action(card,"stop",{platform});
@@ -117,7 +149,18 @@ export async function mountMessagingGateways(root, app, agents = []) {
     if(enabled||previous?.enabled){card.token.value="";card.confirm.checked=false;}
     card.row=row;card.snapshot=snap;
     card.note.textContent=row.paused?"Paused. Check the channel and acknowledge unresolved outcomes below. Nothing will be resent automatically.":enabled?"Enabled. Checks run at most once a minute while Desktop is open and this computer is awake. Stop and re-enable to change the destination.":"Off. Enabling starts with new messages; earlier messages are not replayed.";
-    card.lastError.textContent=row.lastError||"";card.lastError.hidden=!row.lastError;card.history.hidden=!row.pendingHistory;
+    const lastRead=when(row.lastReadAt);
+    const operation=row.lastReadKind==="baseline"?"Setup read":"Last successful channel check";
+    card.evidence.textContent=!enabled?"":lastRead
+      ? operation+" · Channel "+row.channelId+" · "+lastRead
+      : "No successful channel read recorded for this setup.";
+    card.evidence.hidden=!enabled;
+    card.lastError.textContent=enabled&&row.lastError||"";
+    card.lastError.hidden=!card.lastError.textContent;
+    card.history.hidden=!row.pendingHistory;
+    card.history.textContent=enabled&&!row.paused
+      ? "Collecting channel history before replying. This continues on the next check."
+      : "Collecting channel history is paused.";
     const receipts=(snap.receipts||[]).filter(r=>r.platform===card.platform),unknown=receipts.filter(r=>r.state==="unknown");
     const ids=new Set(unknown.map(receipt=>receipt.id));
     for(const [id,item] of card.unresolved)if(!ids.has(id)){item.node.remove();card.unresolved.delete(id);}
@@ -131,11 +174,12 @@ export async function mountMessagingGateways(root, app, agents = []) {
       const stage=receipt.failureStage||receipt.progress?.stage;
       const labels={"resource-wait":"Waiting for resources","model-request":"Preparing model response",sending:"Sending reply"};
       const reason=receipt.progress?.reasonCode;
-      item.text.textContent="Unconfirmed · source message "+receipt.messageId+(stage?" · "+(labels[stage]||"Work in progress"):"")+(reason?" ("+reason.replaceAll("-"," ")+")":"");
+      item.text.textContent="Unconfirmed · "+origin(receipt)+(stage?" · "+(labels[stage]||"Work in progress"):"")+(reason?" ("+reason.replaceAll("-"," ")+")":"");
     }
-    const recent=receipts.filter(r=>r.state!=="unknown").slice(-5);
-    const labels={"resource-wait":"Waiting for resources","model-request":"Preparing model response",sending:"Sending reply"};
-    card.receipts.textContent=recent.length?recent.map(r=>{const stage=r.state==="reserved"?r.progress?.stage:null;return r.state+" · "+r.messageId+(stage?" · "+(labels[stage]||"Work in progress"):"")+(r.providerMessageId?" · delivered":"");}).join("\n"):"No completed replies yet.";
+    const recent=receipts.filter(r=>r.state!=="unknown")
+      .sort((a,b)=>receiptTime(b)-receiptTime(a)).slice(0,5);
+    const lines=recent.length?recent.map(describeReceipt):["No completed replies yet."];
+    card.receipts.replaceChildren(...lines.map(text=>el("p",text,"muted")));
   }
 
   if(typeof app.onState==="function")unsubscribe=app.onState(()=>{revision++;void refresh().catch(report);})||(()=>{});

@@ -1,7 +1,10 @@
 "use strict";
 const fs = require("node:fs"), path = require("node:path");
 const { randomUUID, createHash } = require("node:crypto");
-const { DatabaseSync, backup: sqliteBackup } = require("node:sqlite");
+const { DatabaseSync } = require("node:sqlite");
+const { pathToFileURL } = require("node:url");
+const { sanitizeWorkspaceForBackup } = require("./backup-privacy.cjs");
+const WORKSPACE_SCHEMA = "CREATE TABLE IF NOT EXISTS fields (key TEXT PRIMARY KEY, value TEXT NOT NULL); CREATE TABLE IF NOT EXISTS chats (id TEXT PRIMARY KEY, position INTEGER NOT NULL, value TEXT NOT NULL); CREATE TABLE IF NOT EXISTS messages (chat TEXT NOT NULL, position INTEGER NOT NULL, value TEXT NOT NULL, PRIMARY KEY(chat,position)); CREATE TABLE IF NOT EXISTS meta (id INTEGER PRIMARY KEY CHECK(id=1), revision INTEGER NOT NULL);";
 const { stateDraft } = require("./state-draft.cjs");
 
 const sqliteSidecars = ["-wal", "-shm", "-journal"];
@@ -92,7 +95,7 @@ function openStore(directory, { persistent = false } = {}) {
       db.exec("PRAGMA journal_mode=WAL; PRAGMA synchronous=FULL; PRAGMA busy_timeout=5000;");
       const v = db.prepare("PRAGMA user_version").get().user_version;
       if (v > 1) { db.close(); db = null; throw Error("This workspace needs a newer Desktop version."); }
-      db.exec("CREATE TABLE IF NOT EXISTS fields (key TEXT PRIMARY KEY, value TEXT NOT NULL); CREATE TABLE IF NOT EXISTS chats (id TEXT PRIMARY KEY, position INTEGER NOT NULL, value TEXT NOT NULL); CREATE TABLE IF NOT EXISTS messages (chat TEXT NOT NULL, position INTEGER NOT NULL, value TEXT NOT NULL, PRIMARY KEY(chat,position)); CREATE TABLE IF NOT EXISTS meta (id INTEGER PRIMARY KEY CHECK(id=1), revision INTEGER NOT NULL);");
+      db.exec(WORKSPACE_SCHEMA);
     }
     return db;
   };
@@ -134,10 +137,12 @@ function openStore(directory, { persistent = false } = {}) {
       state = normalize(state);
       let migrationBackup = null;
       if (original) {
-        migrationBackup = "workspace.pre-sqlite-" + createHash("sha256").update(original).digest("hex").slice(0, 16) + ".json";
+        const filtered = sanitizeWorkspaceForBackup(state);
+        const backupBytes = filtered === state ? original : Buffer.from(JSON.stringify(filtered));
+        migrationBackup = "workspace.pre-sqlite-" + createHash("sha256").update(backupBytes).digest("hex").slice(0, 16) + ".json";
         const target = path.join(directory, migrationBackup);
-        if (!fs.existsSync(target)) fs.writeFileSync(target, original, { flag: "wx", flush: true, mode: 0o600 });
-        if (!fs.readFileSync(target).equals(original)) throw Error("Workspace migration backup could not be verified.");
+        if (!fs.existsSync(target)) fs.writeFileSync(target, backupBytes, { flag: "wx", flush: true, mode: 0o600 });
+        if (!fs.readFileSync(target).equals(backupBytes)) throw Error("Workspace migration backup could not be verified.");
       }
       state.desktopProfile ??= { schema: 1, id: randomUUID(), backgroundOnClose: false, backup: migrationBackup };
       connection.exec("BEGIN IMMEDIATE");
@@ -174,28 +179,43 @@ function openStore(directory, { persistent = false } = {}) {
       finally { change?.revoke(); transaction = false; release(); }
     },
     async backup(destination) {
-      const connection = new DatabaseSync(file, { readOnly: true }), temporary = destination + "." + randomUUID() + ".tmp";
+      const temporary = destination + "." + randomUUID() + ".tmp";
       let ownsTemporary = false;
       try {
         const descriptor = fs.openSync(temporary, "wx", 0o600);
         ownsTemporary = true;
         fs.closeSync(descriptor);
-        await sqliteBackup(connection, temporary);
-        // Make the exported snapshot self-contained; no WAL sidecars may be needed.
-        const check = new DatabaseSync(temporary);
+        const copy = new DatabaseSync(temporary);
         let savedRevision;
-        try { check.exec("PRAGMA journal_mode=DELETE"); if (check.prepare("PRAGMA integrity_check").get().integrity_check !== "ok") throw Error("Backup verification failed."); savedRevision = committedRevision(check); load(check); } finally { check.close(); }
-        fs.renameSync(temporary, destination); return { path: destination, revision: savedRevision };
+        try {
+          // Copy only committed, live rows. A page copy followed by deletion can
+          // retain old credentials in free pages, WAL or temporary snapshots.
+          copy.prepare("ATTACH DATABASE ? AS original").run(pathToFileURL(file).href + "?mode=ro");
+          copy.exec("PRAGMA busy_timeout=5000; PRAGMA main.journal_mode=DELETE; BEGIN");
+          if (copy.prepare("PRAGMA original.user_version").get().user_version !== 1)
+            throw Error("Unsupported workspace database version.");
+          copy.exec(WORKSPACE_SCHEMA);
+          const rows = copy.prepare("SELECT key,value FROM original.fields").all();
+          const fields = sanitizeWorkspaceForBackup(Object.fromEntries(rows.map(r => [r.key, JSON.parse(r.value)])));
+          const insert = copy.prepare("INSERT INTO main.fields(key,value) VALUES(?,?)");
+          for (const [key, value] of Object.entries(fields)) insert.run(key, JSON.stringify(value));
+          copy.exec("INSERT INTO main.chats SELECT * FROM original.chats;" +
+            "INSERT INTO main.messages SELECT * FROM original.messages;" +
+            "INSERT INTO main.meta SELECT * FROM original.meta;" +
+            "PRAGMA main.user_version=1; COMMIT; DETACH DATABASE original");
+          if (copy.prepare("PRAGMA integrity_check").get().integrity_check !== "ok") throw Error("Backup verification failed.");
+          savedRevision = committedRevision(copy);
+          load(copy);
+        } finally { copy.close(); }
+        fs.renameSync(temporary, destination);
+        return { path: destination, revision: savedRevision };
       } finally {
-        try { connection.close(); }
-        finally {
-          if (ownsTemporary) {
-            for (const suffix of ["", ...sqliteSidecars]) fs.rmSync(temporary + suffix, { force: true });
-          }
+        if (ownsTemporary) {
+          for (const suffix of ["", ...sqliteSidecars]) fs.rmSync(temporary + suffix, { force: true });
         }
       }
     },
-    exportJson(destination) { atomic(destination, JSON.stringify(state)); },
+    exportJson(destination) { atomic(destination, JSON.stringify(sanitizeWorkspaceForBackup(state))); },
     close() { if (db) { db.close(); db = null; } closed = true; listeners.clear(); },
   };
 }

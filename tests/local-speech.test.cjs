@@ -68,6 +68,22 @@ test("SenseVoice tags are removed", () => {
   assert.equal(tidy("开饭。"), "开饭。");
 });
 
+// A verified download commits each file separately. Wait for a terminal state
+// even on slow disks, and surface a failed checksum immediately.
+async function expectDownload(ls, expected) {
+  const deadline = performance.now() + 30_000;
+  for (;;) {
+    const [model] = (await ls.rpc("snapshot")).models;
+    if (model.state !== "downloading") {
+      assert.equal(model.state, expected, model.error || undefined);
+      return;
+    }
+    if (performance.now() >= deadline) assert.fail("Speech download stalled during " + model.download?.phase);
+    await new Promise(resolve => setTimeout(resolve, 25));
+  }
+}
+
+
 function fakeFetch(bodies) {
   const calls = [];
   const f = async (url) => { calls.push(String(url)); const name = String(url).split("/").pop().split("?")[0]; return new Response(bodies[name]); };
@@ -83,7 +99,7 @@ test("downloads are verified and the first model becomes the one in use", async 
   const ls = createLocalSpeech({ dataDirectory: t.dir, ...t.store, fetchImpl, catalog: tinyCatalog([{ role: "model", file: "m.onnx", bytes: model.length, sha256: sha(model) }, { role: "tokens", file: "t.txt", bytes: tokens.length, sha256: sha(tokens) }]) });
   const s = await ls.rpc("download", { id: "tiny" });
   assert.equal(s.models[0].state, "downloading");
-  await until(async () => (await ls.rpc("snapshot")).models[0].state === "idle");
+  await expectDownload(ls, "idle");
   assert.ok(fetchImpl.calls[0].startsWith("https://huggingface.co/a/b/resolve/" + "0".repeat(40) + "/m.onnx"));
   assert.equal(ls.active(), "tiny");
   assert.equal(fs.readFileSync(path.join(t.dir, "speech-models", "tiny", "m.onnx"), "utf8"), "model-bytes");
@@ -98,7 +114,7 @@ test("a checksum mismatch fails the download and a custom license must be accept
   const body = Buffer.from("tampered");
   const ls = createLocalSpeech({ dataDirectory: t.dir, ...t.store, fetchImpl: fakeFetch({ "m.onnx": body }), catalog: tinyCatalog([{ role: "model", file: "m.onnx", bytes: body.length, sha256: "f".repeat(64) }]) });
   await ls.rpc("download", { id: "tiny" });
-  await until(async () => (await ls.rpc("snapshot")).models[0].state === "failed");
+  await expectDownload(ls, "failed");
   assert.match((await ls.rpc("snapshot")).models[0].error, /checksum/);
   assert.equal(ls.active(), null);
   const licensed = createLocalSpeech({ dataDirectory: t.dir, ...t.store, fetchImpl: fakeFetch({}), catalog: tinyCatalog([{ role: "model", file: "m.onnx", bytes: 1, sha256: "f".repeat(64) }], { needsLicense: true }) });

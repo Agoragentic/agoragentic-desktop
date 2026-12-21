@@ -18,15 +18,32 @@ const EXTRA = [
 ];
 const clip = (v, n) => String(v ?? "").replace(/\s+/g, " ").trim().slice(0, n);
 
+// Never score only the prefix of a decision. A long reference can precede
+// the constraint that matters. Limit input separately from the displayed frame.
+function decisionField(value, name) {
+  const text = String(value ?? "").trim();
+  if (text.length > 8192) throw Error("Shorten the " + name + " to 8192 characters or fewer and try again.");
+  return text.replace(/\s+/g, " ");
+}
+
 function createPremortem({ dataDir, load = () => import("agoragentic-premortem-golden-loop/src/core.mjs") }) {
-  // An empty folder, so the session looks at the plan only, never at a repository on this PC.
+  // Only the per-call directory is passed to Golden Loop. The parent may already contain files.
   const root = path.join(dataDir, "premortem-empty");
   async function plan({ plan, audience = "", success = "" } = {}) {
-    plan = clip(plan, 600); audience = clip(audience, 300); success = clip(success, 300);
+    plan = decisionField(plan, "plan");
+    audience = decisionField(audience, "audience");
+    success = decisionField(success, "success criterion");
     if (plan.length < 8) throw Error("Say the plan in a sentence or two.");
     fs.mkdirSync(root, { recursive: true });
     const core = await load();
-    const s = await core.runPremortemSession({ repo: root, plan, audience, success });
+    const repo = fs.mkdtempSync(path.join(root, "plan-"));
+    let s;
+    try {
+      s = await core.runPremortemSession({ repo, plan, audience, success });
+    } finally {
+      // Remove only this empty directory. Never recursively remove files here.
+      fs.rmdirSync(repo);
+    }
     if (s.status !== "complete") return { status: "needs_context", question: s.question || "Who is this for, and what does success look like?" };
     // The package's ranked failure categories, as plain questions that fit any plan (its sentences are written for
     // software launches, and a small model repeats what it's handed), plus a few the package doesn't cover.
@@ -35,7 +52,7 @@ function createPremortem({ dataDir, load = () => import("agoragentic-premortem-g
     const lenses = [...fromPackage, ...EXTRA.filter((x) => !seen.has(x.category))].slice(0, 6);
     return {
       status: "complete",
-      frame: clip(s.frame, 400),
+      frame: clip(String(s.frame ?? "").replace(/\b(?:https?:\/\/|www\.)[^\s<>]{80,}/gi, "[link]"), 400),
       lenses,
       howToAnswer: "Answer in the frame: it is six months from now and the plan has failed. For each lens, write for THIS plan (never about software, repos or installs unless the plan is software): what went wrong, one early warning sign to watch for, and one change to make now. Keep each lens's likelihood and severity (1-5), adjusting them if the plan's details call for it. Then say the most likely failure, the most dangerous one, the hidden assumption, and a short checklist before starting.",
       source: "agoragentic-premortem-golden-loop (local, no network, no spend)",

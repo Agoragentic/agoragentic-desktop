@@ -28,6 +28,8 @@ jobs:
       - run: npm ci --ignore-scripts
       - name: Check connector layouts and controls in Chrome with synthetic accounts
         run: node scripts/smoke-connected-apps-layout.cjs
+      - name: Check Lab review and rollback with synthetic answers in Chrome
+        run: node scripts/smoke-lab.cjs
       - name: Verify macOS platform behavior and interface wording
         if: runner.os == 'macOS'
         run: node --test tests/mac-platform.test.cjs
@@ -36,11 +38,11 @@ jobs:
       - name: Check updater cooldowns, signed releases and room wait messages
         run: node --test tests/updater.test.cjs tests/updates-from-releases.test.cjs tests/room-activity.test.cjs tests/ecosystem.test.cjs
       - name: Test Game Mode and local turn admission
-        run: node --test tests/game-mode.test.cjs tests/local-execution.test.cjs tests/engine-idle.test.cjs
+        run: node --test tests/game-mode.test.cjs tests/local-execution.test.cjs tests/engine-idle.test.cjs tests/foreground-impact.test.cjs tests/game-mode-scheduled.test.cjs tests/local-speech.test.cjs
       - name: Check bundled vision, low-memory fallback and preserved model choices
         run: node --test tests/bundled-starter.test.cjs tests/bundle-liquid.test.cjs tests/model-library.test.cjs tests/liquid-smoke-preparation.test.cjs tests/setup-managed-resources.test.cjs
       - name: Test privacy, recovery and approval boundaries
-        run: node --test tests/release-oauth.test.cjs tests/workspace-recovery.test.cjs tests/workspace-backups.test.cjs tests/reply-stream.test.cjs tests/chat-reliability.test.cjs tests/personal-agents.test.cjs tests/inference-stream.test.cjs tests/work-overview.test.cjs tests/work-overview-ui.test.cjs tests/smoke-workspace-storage.test.cjs tests/workspace-transactions.test.cjs tests/profile-local.test.cjs tests/profile-auto-learning.test.cjs tests/chat.test.cjs tests/chat-schedules.test.cjs tests/chat-managed-resources.test.cjs tests/scheduled-specialist-reliability.test.cjs tests/github-repo-watch.test.cjs tests/conversation-work-sources.test.cjs tests/trust-check.test.cjs tests/prime-turn-progress.test.cjs tests/scheduled-chat.test.cjs tests/mcp-connectors.test.cjs tests/mcp-approvals-ui.test.cjs tests/freefall.test.cjs tests/freefall-ui.test.cjs tests/agent-browser.test.cjs tests/agent-commerce.test.cjs tests/spend-assurance.test.cjs tests/x402-pay.test.cjs tests/x402-budget.test.cjs tests/providers.test.cjs tests/subscription-runtimes.test.cjs tests/room-plans.test.cjs tests/room-agents.test.cjs
+        run: node --test tests/release-oauth.test.cjs tests/workspace-recovery.test.cjs tests/workspace-backups.test.cjs tests/work-backup.test.cjs tests/recovery-settings.test.cjs tests/reply-stream.test.cjs tests/chat-reliability.test.cjs tests/personal-agents.test.cjs tests/inference-stream.test.cjs tests/work-overview.test.cjs tests/work-overview-ui.test.cjs tests/smoke-workspace-storage.test.cjs tests/workspace-transactions.test.cjs tests/profile-local.test.cjs tests/profile-auto-learning.test.cjs tests/chat.test.cjs tests/chat-schedules.test.cjs tests/chat-managed-resources.test.cjs tests/scheduled-specialist-reliability.test.cjs tests/github-repo-watch.test.cjs tests/conversation-work-sources.test.cjs tests/trust-check.test.cjs tests/prime-turn-progress.test.cjs tests/scheduled-chat.test.cjs tests/mcp-connectors.test.cjs tests/mcp-approvals-ui.test.cjs tests/freefall.test.cjs tests/freefall-ui.test.cjs tests/agent-browser.test.cjs tests/agent-commerce.test.cjs tests/spend-assurance.test.cjs tests/x402-pay.test.cjs tests/x402-budget.test.cjs tests/providers.test.cjs tests/subscription-runtimes.test.cjs tests/room-plans.test.cjs tests/room-agents.test.cjs
       - name: Check daily briefs, managed reads, chat controls, room handoffs and tool discovery
         run: >-
           node --test tests/assistant-kit.test.cjs tests/proactive.test.cjs tests/managed-proactive.test.cjs
@@ -48,6 +50,8 @@ jobs:
           tests/scan-draft.test.cjs tests/tool-discovery.test.cjs tests/usage-task-limit.test.cjs
           tests/worker-brief.test.cjs tests/room-team.test.cjs tests/skill-learning-service.test.cjs
           tests/owner-memory.test.cjs tests/usage.test.cjs
+      - name: Check guidance adoption and factual replay
+        run: node --test tests/lab.test.cjs tests/lab-autopilot.test.cjs tests/skill-replay.test.cjs tests/skill-replay-facts.test.cjs tests/room-workflow.test.cjs tests/autopilot.test.cjs tests/loopers-gate.test.cjs
       - name: Check main process and UI syntax
         run: node scripts/check-source-syntax.cjs
       - name: Check PTC V2 boundary and renderer integration

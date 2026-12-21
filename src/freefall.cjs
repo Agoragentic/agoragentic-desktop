@@ -80,14 +80,14 @@ function task(value, detail = true) {
   const { task_id, state, title, notes, outcome } = value || {};
   if (!Number.isSafeInteger(task_id) || task_id <= 0 || !["active", "queued", "done", "stopped"].includes(state) ||
       typeof title !== "string" || !Array.isArray(notes) || !notes.every(n => typeof n === "string") ||
-      (outcome != null && !["stopped", "completed", "needs_input"].includes(outcome)))
+      (outcome != null && (state === "active" || state === "queued" || !["stopped", "completed", "needs_input"].includes(outcome))))
     throw Error("Freefall returned an incomplete task. Check the app before retrying.");
   const label = outcome === "needs_input" ? "needs your input" : outcome || state;
   const heading = "Task " + task_id + " · " + label + " · " + title;
   return detail ? [heading, ...notes].join("\n") : heading;
 }
 
-function format(tool, args, result, limit = 12000) {
+function format(tool, args, result, limit = 12000, observe = () => {}) {
   // FastMCP returns a structured dict, or wraps a list in {result: [...]}.
   // Older transports may only supply the corresponding JSON text blocks.
   const blocks = (result?.content || []).filter(c => c.type === "text");
@@ -106,12 +106,15 @@ function format(tool, args, result, limit = 12000) {
     const tasks = Array.isArray(data) ? data : data?.result;
     if (!Array.isArray(tasks)) throw Error("Freefall did not return a task list.");
     text = tasks.map(t => task(t, false)).join("\n") || "No tasks in this Freefall session.";
+    observe(tasks);
   } else if (tool === "freefall_run_task") {
     task(data);
+    observe([data]);
     return "Freefall accepted task " + data.task_id + " (" + args.mode + "). Check its status for the outcome.";
   } else {
     if (args.id !== data?.task_id) throw Error("Freefall returned a different task ID. Check the app before retrying.");
     text = task(data);
+    observe([data]);
   }
   const suffix = "\n… More in Freefall.";
   return text.length > limit ? text.slice(0, limit - suffix.length) + suffix : text;

@@ -8,7 +8,7 @@ const READS = new Map([
   ["gmail.search", "gmail"], ["gmail.thread", "gmail"],
   ["drive.search", "googledrive"], ["calendar.list", "googlecalendar"],
 ]);
-function createGoogleWorkspaceViewer({ transport, acquireGrant, onClosed = () => {}, now = Date.now }) {
+function createGoogleWorkspaceViewer({ transport, acquireGrant, screenPrivacy, onClosed = () => {}, now = Date.now }) {
   let active = null;
   function close() {
     const old = active;
@@ -16,7 +16,10 @@ function createGoogleWorkspaceViewer({ transport, acquireGrant, onClosed = () =>
     active = null;
     old.grant.signal.removeEventListener("abort", old.close);
     old.task.close();
-    onClosed({ id: old.id });
+    // Only a live UI can still display old pixels. It acknowledges removal
+    // after repaint via rpc("close"). A headless view needs no such wait.
+    const awaitingPaint = onClosed({ id: old.id });
+    if (awaitingPaint !== true) screenPrivacy?.clearView(old.id);
   }
   function get(id) {
     if (!active || active.id !== id || active.task.signal.aborted) throw Error("This Google view has closed. Open a new view to continue.");
@@ -28,21 +31,28 @@ function createGoogleWorkspaceViewer({ transport, acquireGrant, onClosed = () =>
       if (starting) throw Error("A Google view is opening.");
       starting = true;
       close();
-      const startRevision = ++revision;
+      const startRevision = ++revision, id = randomUUID();
       try {
+        if (screenPrivacy) await screenPrivacy.openView(id);
+        if (startRevision !== revision) throw Error("Google view closed while opening.");
         const grant = await acquireGrant();
         if (startRevision !== revision || grant.signal.aborted) throw Error("Google connection changed. Open a new view.");
         const googleServices = Object.freeze(googleServicesForScopes(grant.scopes));
         if (!googleServices.length) throw Error("Connect a Google service to use this viewer.");
-        const id = randomUUID(), task = transport.createTask({ id, signal: grant.signal });
+        const task = transport.createTask({ id, signal: grant.signal });
         active = { id, task, grant, close, googleServices };
         grant.signal.addEventListener("abort", close, { once: true });
         task.signal.addEventListener("abort", () => { if (active?.id === id) close(); }, { once: true });
         return { id, googleServices, expiresAt: new Date(now() + 5 * 60_000).toISOString() };
+      } catch (error) {
+        screenPrivacy?.clearView(id);
+        throw error;
       } finally { starting = false; }
     }
     if (action === "close") {
       if (active?.id === input.id) { revision++; close(); }
+      // Host expiry/revocation does not prove the renderer has cleared its pixels.
+      screenPrivacy?.clearView(input.id);
       return true;
     }
     const view = get(input.id);

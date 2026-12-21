@@ -273,7 +273,7 @@ function createAgentWorkflows({
         },
         {
           prompt:
-            "Record [S7] reports a hardware check passed. Record [S8] reports a blocked input. Which source supports the blocked input? Reply with its identifier.",
+            "Record [S7] reports a hardware check passed. Record [S8] reports a blocked input. Which source supports the blocked input? Reply with the identifier without brackets.",
           expected: "S8",
         },
       ];
@@ -290,6 +290,13 @@ function createAgentWorkflows({
             snap.active?.instruction ||
             "Summarize workspace evidence accurately, cite the source identifier and identify blocked work.",
           examples,
+          holdout: [
+            { prompt: "The migration is waiting for sign-off. Its recorded status is pending. Reply with only that status.", expected: "pending" },
+            { prompt: "Record [T4] confirms delivery. Record [T40] is unrelated. Reply with only the delivery source ID without brackets.", expected: "T4" },
+          ],
+          protectedExamples: [
+            { prompt: "The report was filed by Pat. No owner is assigned. Give only the assigned name or unknown.", expected: "unknown" },
+          ],
           limit: 2,
         }));
       const cancel = () => {
@@ -311,22 +318,17 @@ function createAgentWorkflows({
           ["failed", "stopped", "interrupted"].includes(ending.status)
         )
           throw Error(ending?.error || "Evaluation did not complete.");
-        let adopted = false;
-        if (ending.candidate) {
-          const current = await lab.rpc("snapshot");
-          if (current.active?.runId !== ending.id)
-            await lab.rpc("adopt", { id: ending.id });
-          adopted = true;
-        }
+        // A workspace run can propose guidance. Only the Lab review action applies it.
         return {
-          summary: adopted
-            ? "Adopted guidance after a measured improvement"
-            : "Evaluated local guidance; kept the current version",
+          summary: ending.canAdopt
+            ? "Guidance is ready for review in the Improvement lab"
+            : "Evaluated guidance without changing the active instruction",
           runId: run.id,
           baselinePasses: ending.baselineResults.filter((x) => x.pass).length,
-          tests: examples.length,
+          tests: ending.baselineResults.length,
           trials: ending.trials.length,
-          adopted,
+          adopted: false,
+          reviewRequired: ending.canAdopt === true,
           status: ending.status,
         };
       } finally {

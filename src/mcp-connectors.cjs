@@ -106,7 +106,7 @@ async function sdkOpen(server, secrets, signal) {
   return client;
 }
 
-function createMcpConnectors({ getState, updateState, encrypt = async (v) => v, decrypt = async (v) => v, openClient = sdkOpen, now = Date.now, trustCheck = null, onLog = null, builtins = {}, riskFork = null }) {
+function createMcpConnectors({ getState, updateState, screenPrivacy, encrypt = async (v) => v, decrypt = async (v) => v, openClient = sdkOpen, now = Date.now, trustCheck = null, onLog = null, builtins = {}, riskFork = null }) {
   const read = () => getState().mcpConnectors || { servers: [], log: [], pending: [] };
   const write = (fn) => updateState((s) => fn((s.mcpConnectors ??= { servers: [], log: [], pending: [] }), s));
   const find = (id) => { const s = (read().servers || []).find((x) => x.id === id); if (!s) throw Error("This connector was removed."); return s; };
@@ -289,16 +289,24 @@ function createMcpConnectors({ getState, updateState, encrypt = async (v) => v, 
         mcp: { serverRef: server.id || server.name, origin: server.url, trust: "unknown" },
       });
     }
-    const result = await withClient(server, (c) => {
-      signal?.throwIfAborted();
-      beforeDispatch();
-      signal?.throwIfAborted();
-      return c.callTool({ name: tool.name, arguments: args || {} }, undefined, { timeout: 120000, signal });
-    }, signal);
-    const text = resultText(result);
-    if (result?.isError) throw Error(clean(text, 400));
-    if (server.freefall) return freefall.format(tool.name, args, result, MAX_RESULT);
-    return text;
+    screenPrivacy?.checkTool(tool.name);
+    let key;
+    try {
+      const result = await withClient(server, (c) => {
+        signal?.throwIfAborted();
+        // A view can start while an approval, policy check or CLI launch waits.
+        screenPrivacy?.checkTool(tool.name);
+        beforeDispatch();
+        signal?.throwIfAborted();
+        key = screenPrivacy?.begin(server.id, tool.name);
+        return c.callTool({ name: tool.name, arguments: args || {} }, undefined, { timeout: 120000, signal });
+      }, signal);
+      const text = resultText(result);
+      if (result?.isError) throw Error(clean(text, 400));
+      if (server.freefall) return freefall.format(tool.name, args, result, MAX_RESULT,
+        tasks => screenPrivacy?.observe(server.id, key, tasks));
+      return text;
+    } finally { if (key) screenPrivacy.finish(key); }
   }
 
   // Tools an agent may use: the agent's connectors, minus tools set to Off.
@@ -339,6 +347,7 @@ function createMcpConnectors({ getState, updateState, encrypt = async (v) => v, 
     const t = (server.tools || []).find((x) => x.name === tool);
     if (!t || t.policy === "off") throw Error("That tool is turned off.");
     if (server.freefall) assertFreefallRequest(server, t, agentId, conversationId);
+    screenPrivacy?.checkTool(tool);
     const safeArgs = server.freefall ? freefall.prepare(tool, args === undefined ? {} : args)
       : args && typeof args === "object" && !Array.isArray(args) ? structuredClone(args) : {};
     if (JSON.stringify(safeArgs).length > 16000) throw Error("The tool input is too large.");

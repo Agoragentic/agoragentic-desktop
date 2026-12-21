@@ -32,39 +32,55 @@ export async function mountLab(root, app) {
     el(
       "p",
       "muted",
-      "Test local chat instructions against your own examples. Review each answer before adopting a revision.",
+      "Test short factual answers. A revision must improve on unseen requests and pass every check. Only you can apply it here.",
     ),
   );
   const form = section("New evaluation"),
     results = el("div", "stack"),
     error = el("p", "chat-error");
-  const goal = box(
-      "Write concise project handoffs that name the owner and the next action.",
-    ),
+  const goal = box("Report the assigned owner or say unknown when nobody is assigned."),
     baseline = box("Summarize the work in one sentence.");
-  const examples = el("div", "stack"),
-    rows = [];
-  function example(prompt = "", phrase = "") {
-    if (rows.length >= 4) return;
-    const a = box(prompt, 1),
-      b = box(phrase, 1),
-      r = el("div", "row");
-    r.append(field("Example request", a), field("Required phrase", b));
-    rows.push([a, b]);
-    examples.append(r);
+  const examples = el("div", "stack");
+  function group(label, hint, prompt, answer) {
+    const items = el("div", "stack");
+    const rows = [];
+    const add = button("Add " + label.toLowerCase() + " example", () => append("", ""));
+    function append(request, expected) {
+      const a = box(request), b = box(expected, 1);
+      const row = el("div", "stack");
+      a.maxLength = 500;
+      b.maxLength = 120;
+      row.append(field(label + " request", a), field("Expected answer", b));
+      const entry = { a, b };
+      if (rows.length) {
+        row.append(button("Remove example", () => {
+          rows.splice(rows.indexOf(entry), 1);
+          row.remove();
+          add.disabled = false;
+        }));
+      }
+      rows.push(entry);
+      items.append(row);
+      add.disabled = rows.length >= 4;
+    }
+    append(prompt, answer);
+    examples.append(el("h3", "", label), el("p", "muted", hint), items, add);
+    return () => rows.map(({ a, b }) => ({ prompt: a.value, expected: b.value }));
   }
-  example(
-    "Sam will run the release check tomorrow. Write a handoff with an Owner heading.",
-    "Owner",
-  );
+  const development = group("Development", "The editor sees these requests and its previous replies.",
+    "Sam owns the release check. Return only the assigned name.", "Sam");
+  const holdout = group("Held-out", "Use a different request the editor has never seen. The revision must beat the current instruction here.",
+    "Rae reported a delay. Jo is responsible for the fix. Return only the assigned name.", "Jo");
+  const protectedCases = group("Protected", "Include an important case the revision must always get right.",
+    "Pax reported a problem. Nobody is assigned. Reply with the assigned name or unknown.", "unknown");
   const limit = el("select");
   for (const n of [1, 2, 3]) limit.append(new Option(String(n), n));
   limit.value = "2";
   form.append(
     field("Improvement goal", goal),
     field("Current instruction", baseline),
+    el("p", "muted", "Ask for the complete answer you expect, including exact names and IDs. Use a fresh held-out request after reviewing results."),
     examples,
-    button("Add test example", () => example()),
     field("Maximum revisions", limit),
   );
   const execute = button(
@@ -76,10 +92,9 @@ export async function mountLab(root, app) {
         await app.lab("start", {
           goal: goal.value,
           baseline: baseline.value,
-          examples: rows.map(([a, b]) => ({
-            prompt: a.value,
-            expected: b.value,
-          })),
+          examples: development(),
+          holdout: holdout(),
+          protectedExamples: protectedCases(),
           limit: Number(limit.value),
         });
         await render();
@@ -93,7 +108,8 @@ export async function mountLab(root, app) {
   );
   form.append(execute, error);
   root.append(form, results);
-  let timer;
+  let timer, activeVersion;
+  const initialBaseline = baseline.value;
   async function act(action, id) {
     try {
       await app.lab(action, { id });
@@ -106,6 +122,12 @@ export async function mountLab(root, app) {
     clearTimeout(timer);
     if (!root.isConnected) return;
     const data = await app.lab("snapshot");
+    const version = data.active?.id || null;
+    if (version !== activeVersion) {
+      if (data.active || activeVersion) baseline.value = data.active?.instruction || initialBaseline;
+      baseline.readOnly = !!data.active;
+      activeVersion = version;
+    }
     results.replaceChildren();
     const active = section("Guidance used in local chats");
     active.append(
@@ -165,14 +187,18 @@ export async function mountLab(root, app) {
           t.results,
         ),
       );
+      if (run.validation) {
+        for (const [name, group] of [["Held-out", run.validation.holdout], ["Protected", run.validation.protected]]) {
+          if (Array.isArray(group?.baseline)) evidence(name + " baseline", run.baseline, group.baseline);
+          if (Array.isArray(group?.candidate)) evidence(name + " revision", run.validation.instruction, group.candidate);
+        }
+      }
+      if (run.reason) card.append(el("p", "muted", run.reason));
+      if (run.canAdopt) card.append(el("blockquote", "", run.candidate));
       if (run.error) card.append(el("p", "chat-error", run.error));
       if (run.status === "running")
         card.append(button("Stop evaluation", () => act("cancel", run.id)));
-      else if (
-        run.candidate &&
-        ["passed", "iteration-limit", "no-improvement"].includes(run.status) &&
-        run.baseVersion === (data.active?.id || null)
-      )
+      else if (run.canAdopt)
         card.append(
           button(
             "Use improved instruction in local chats",

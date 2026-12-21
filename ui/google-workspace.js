@@ -24,9 +24,17 @@ export function mountGoogleWorkspace(root, app, { onClose } = {}) {
   let busy = false;
   let expiryTimer = null;
   let closed = false;
+  let invalidatedStart = null;
   let unsubscribe = null;
   const drafts = { gmail: "", drive: "", start: "", end: "" };
-  const closeHost = id => { if (id) void app.googleWorkspace("close", { id }).catch(() => {}); };
+  const closeHost = id => {
+    if (!id) return;
+    const cleared = () => void app.googleWorkspace("close", { id }).catch(() => {});
+    // Keep the main-process screen lock until the replacement UI has painted.
+    if (typeof requestAnimationFrame === "function")
+      requestAnimationFrame(() => requestAnimationFrame(cleared));
+    else cleared();
+  };
 
   const clearExpiry = () => { if (expiryTimer) clearTimeout(expiryTimer); expiryTimer = null; };
   const reset = message => {
@@ -39,8 +47,8 @@ export function mountGoogleWorkspace(root, app, { onClose } = {}) {
     pendingApproval = null;
     lastRequest = null;
     for (const key of Object.keys(drafts)) drafts[key] = "";
-    closeHost(old?.id);
     render(message);
+    closeHost(old?.id);
   };
   const ensureSession = () => {
     if (closed || !session) throw Error("Start the temporary Workspace view first.");
@@ -55,7 +63,7 @@ export function mountGoogleWorkspace(root, app, { onClose } = {}) {
     if (message) statusLine.textContent = message;
     if (!session) {
       body.append(
-        make("p", "muted", "Open a five-minute read-only view of the Google services you connected. Nothing is copied into chat, memory, or backups."),
+        make("p", "muted", "Open a five-minute read-only view of the Google services you connected. Desktop excludes this temporary view and Google connection from new backups. Text you copy into chat can be saved. Stop external screen sharing first. Desktop blocks new Freefall screen tasks during this view."),
         make("p", "muted", "The account connection remains optional; this viewer starts only when you choose it."),
       );
       const start = make("button", "btn primary", "Start read-only Workspace view");
@@ -208,11 +216,16 @@ export function mountGoogleWorkspace(root, app, { onClose } = {}) {
     if (session || busy || closed) return;
     busy = true;
     const token = ++generation;
+    invalidatedStart = null;
     statusLine.textContent = "Starting temporary view…";
     render();
     try {
       const started = await app.googleWorkspace("start");
       if (token !== generation || closed) { closeHost(started?.id); return; }
+      if (started?.id && invalidatedStart === started.id) {
+        closeHost(started.id);
+        throw Error("The temporary Workspace view was closed.");
+      }
       const expiresAt = typeof started?.expiresAt === "number" ? started.expiresAt : Date.parse(started?.expiresAt || "");
       if (!started?.id || !Number.isFinite(expiresAt)) throw Error("Workspace viewer did not return a valid temporary session.");
       const services = new Set(Array.isArray(started.googleServices) ? started.googleServices : []);
@@ -248,6 +261,7 @@ export function mountGoogleWorkspace(root, app, { onClose } = {}) {
   root.replaceChildren(card);
   unsubscribe = typeof app.onGoogleWorkspaceClosed === "function"
     ? app.onGoogleWorkspaceClosed(event => {
+      if (!session && busy) invalidatedStart = event?.id;
       if (!session || event?.id !== session.id) return;
       reset("The temporary Workspace view was closed.");
     })

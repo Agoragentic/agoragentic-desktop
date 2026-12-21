@@ -2,7 +2,7 @@
 const { queueFields } = require("./resource-wait-label.cjs");
 const { askedWhatYouDid } = require("./usage.cjs");
 const {answerFormatGuidance,answerPreview,generateAnswerSurface,estimateInputs}=require("./answer-format.cjs");
-const { randomUUID } = require("node:crypto");
+const { createHash, randomUUID } = require("node:crypto");
 const primePersistence=require("./prime-persistence.cjs");
 const { cleanActivity } = require("./tool-activity.cjs");
 const { waitingSchedule } = require("./chat-schedules.cjs");
@@ -103,6 +103,25 @@ function recordPrimeFailure(conversation, error, progress) {
     primeProgress: progress, toolReceipts: (progress.receipts || []).map(row => ({ name: row.name, status: row.state, identity:row.identity, callId:row.id })) });
   conversation.updated = at;
 }
+// A deferred chat is still the same request after a restart. Bind the
+// selected model, not the transient CPU/GPU plan that will be recomputed.
+function localWaitKey(settings, runtime, readState) {
+  const { provider, model } = settings;
+  if (!["starter", "library", "server"].includes(provider)) return null;
+  if (provider !== "starter" && (typeof model !== "string" || !model.trim())) return null;
+  let identity = null;
+  if (provider === "server") {
+    try { identity = normalizeRuntimeEndpoint(settings.endpoint, runtime); }
+    catch { return null; }
+  } else if (provider === "library") {
+    identity = readState(s => s.modelLibrary?.models?.[model]?.sha256);
+    if (typeof identity !== "string" || !/^[a-f0-9]{64}$/i.test(identity)) return null;
+  }
+  return createHash("sha256").update(JSON.stringify([
+    require("../package.json").version, provider, provider === "starter" ? null : model, identity, runtime,
+  ])).digest("hex");
+}
+
 function createChat({
   getState,
   readState = (selector) => selector(getState()),
@@ -312,6 +331,21 @@ function createChat({
     const modelRouting = workRouting?.select({ text: message, kind: input.scheduled ? "schedule" : "chat",
       current: state.settings, explicitModel: !!ownModel, hasSources: !!input.sourceRef || hasMaterials || !!conversation.githubRepo });
     if (modelRouting?.model) state = { ...state, settings: { ...state.settings, ...modelRouting.model } };
+    let waitKey;
+    if (scheduledRun) {
+      // Resolve an implicit library selection once, before any asynchronous work.
+      if (state.settings.provider === "library" && !state.settings.model) {
+        state.settings = { ...state.settings, model: readState(s => s.modelLibrary?.selected) };
+      }
+      waitKey = localWaitKey(state.settings, state.agentRuntime || "prime", readState);
+      if (scheduledRun.lastRun.result === "waiting-memory") {
+        const wait = scheduledRun.lastRun.resourceWait;
+        if (!waitKey || wait?.phase !== "before-inference" || wait.routeKey !== waitKey) {
+          throw Object.assign(Error("The original model could not be confirmed after waiting for memory. Review the model and resume the schedule."), { scheduledOutcome: "unsupported" });
+        }
+        if (wait.allowSmaller !== true) state.settings = { ...state.settings, resourceFallback: false };
+      }
+    }
     if (hasMaterials && !conversation.roomId) throw Error("Open a room to send room files or mentions.");
     if (busy.has(input.id))
       throw new Error("This conversation already has a reply in progress.");
@@ -517,7 +551,10 @@ function createChat({
             const schedule = input.scheduled && next.chatSchedules?.find(x => x.id === input.scheduled);
             if (schedule?.lastRun && (!scheduledRun || schedule.lastRun.runId === scheduleReceipt.scheduleRunId)) {
               schedule.lastRun.result = waiting ? "waiting-memory" : "running";
-              if (waiting) schedule.lastRun.resourceWait = { phase: "before-inference", reason, ...queue };
+              if (waiting) schedule.lastRun.resourceWait = {
+                phase: "before-inference", reason, ...queue,
+                routeKey: waitKey, allowSmaller: state.settings.resourceFallback !== false,
+              };
               else delete schedule.lastRun.resourceWait;
             }
           });
@@ -680,6 +717,12 @@ function createChat({
         surface = await generateAnswerSurface({ request: message, answer: reply, complete, signal });
       }
       checkCancelled();
+      const plan = localSession?.plan;
+      const localExecution = plan && !usedBackup && !tool && ["cpu", "vulkan", "metal"].includes(config.backend) ? {
+        requested: local ? "agoragentic-starter" : state.settings.model || plan.modelId,
+        model: config.model, backend: config.backend, gameMode: config.gameMode === true,
+        fallback: localSession.resourceFallback?.model || null,
+      } : null;
       return writeReply((next) => {
         const dest = find(next, input.id);
         if (!dest.messages.length) dest.title = message.slice(0, 62);
@@ -695,7 +738,7 @@ function createChat({
               ? { source: { title: attached.title, source: attached.source } }
               : {}),
           },
-            { role: "assistant", content: reply.trim(), created: dest.updated, ...(laneInfo ? { lane: "work", laneReason: laneInfo.laneReason } : {}), ...(agentCtx ? { agentId: agentCtx.agent.id, agentName: agentCtx.agent.name } : {}), ...(agentCtx?.privateMemory ? { privateMemory: true } : {}), ...(surface ? { generatedSurface: surface } : {}), model: usedBackup?usedBackup.model:config.model, ...(localSession?.resourceFallback ? { resourceFallback: localSession.resourceFallback } : {}), ...(modelRouting?.automatic ? { modelRouting } : {}), ...(usedBackup?{backupFor:usedBackup.reason}:{}), ...(toolReceipts.length?{toolReceipts}:{}), ...(turnProgress?{primeProgress:turnProgress}:{}), ...(tool?{tool:tool.name,sources:tool.sources||[]}:{}), ...(tool?.name === "prime.goal" && tool.result?.id ? { goalId: tool.result.id, goalStatus: tool.result.status } : {}), ...(localProfile?{profileUsed:true}:{}), ...(guide.guide?{guideUsed:{name:guide.guide.name,version:guide.guide.version}}:{}), ...((usePi||usePrime)&&!tool?{runtime:usePrime?"prime":"pi",tools:piTools}:{}) },
+            { role: "assistant", content: reply.trim(), created: dest.updated, ...(laneInfo ? { lane: "work", laneReason: laneInfo.laneReason } : {}), ...(agentCtx ? { agentId: agentCtx.agent.id, agentName: agentCtx.agent.name } : {}), ...(agentCtx?.privateMemory ? { privateMemory: true } : {}), ...(surface ? { generatedSurface: surface } : {}), model: usedBackup?usedBackup.model:config.model, ...(localExecution ? { localExecution } : {}), ...(localSession?.resourceFallback ? { resourceFallback: localSession.resourceFallback } : {}), ...(modelRouting?.automatic ? { modelRouting } : {}), ...(usedBackup?{backupFor:usedBackup.reason}:{}), ...(toolReceipts.length?{toolReceipts}:{}), ...(turnProgress?{primeProgress:turnProgress}:{}), ...(tool?{tool:tool.name,sources:tool.sources||[]}:{}), ...(tool?.name === "prime.goal" && tool.result?.id ? { goalId: tool.result.id, goalStatus: tool.result.status } : {}), ...(localProfile?{profileUsed:true}:{}), ...(guide.guide?{guideUsed:{name:guide.guide.name,version:guide.guide.version}}:{}), ...((usePi||usePrime)&&!tool?{runtime:usePrime?"prime":"pi",tools:piTools}:{}) },
         );
         if (usePrime) primePersistence.commitRun(next,primeRunId);
         delete dest.inFlight;

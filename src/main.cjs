@@ -585,24 +585,10 @@ async function start() {
     } };
     return runner;
   }
-  async function runnerForKind(kind, signal) {
-    const wm = store.getState().workModels || {};
-    const admissionKind = ["background", "subagents", "selfStarted", "schedules"].includes(kind) ? "background" : "foreground";
-    return withBackup(await runnerFor(signal, wm[kind] || null, admissionKind), kind, admissionKind);
-  }
-  function withBackup(runner, kind, admissionKind = "foreground") {
-    const backup = store.getState().workModels?.backup;
-    if (!backup) return runner;
-    return { ...runner, async complete(messages, signal) {
-      try { signal?.throwIfAborted(); return await runner.complete(messages, signal); }
-      catch (e) {
-        if (signal?.aborted) throw e;
-        const b = await runnerFor(signal, backup, admissionKind);
-        usage.record({ type: "fallback", kind, from: runner.model || "", to: b.model || "", reason: String(e.message || e).slice(0, 200) });
-        return b.complete(messages, signal);
-      }
-    } };
-  }
+  const runnerForKind = require("./work-backup.cjs").createWorkRunner({
+    getState: store.getState, runnerFor, providers: PROVIDERS,
+    shutdownSignal: resourceShutdown.signal, record: event => usage.record(event),
+  });
   lab = createLab({
     ...store,
     getRunner: (signal) => getLocalRunner(signal, true),
@@ -995,6 +981,22 @@ async function start() {
     onReturn: show,
     onConnected:(id)=>{autopilot?.wake("Account connected");profileLearning?.connected(id);},
   });
+  const screenPrivacy = require("./screen-privacy.cjs").createScreenPrivacy({
+    getState: store.getState, updateState: store.updateState,
+    protect(enabled) {
+      if (mainWindow && !mainWindow.isDestroyed() && ["win32", "darwin"].includes(process.platform))
+        mainWindow.setContentProtection(enabled);
+    },
+    async confirmStopped() {
+      if (!mainWindow || mainWindow.isDestroyed()) return false;
+      const choice = await dialog.showMessageBox(mainWindow, {
+        type: "warning", title: "Check screen sharing", message: "Desktop could not verify that Freefall stopped.",
+        detail: "Check the Freefall app. Stop all running and queued tasks and any screen sharing before opening Google Workspace. If unsure, cancel.",
+        buttons: ["Cancel", "I verified Freefall is stopped"], defaultId: 0, cancelId: 0,
+      });
+      return choice.response === 1;
+    },
+  });
   let googleWorkspace;
   const nativeAccounts = createAccountOAuth({...oauthIO,build:(require("../package.json").agoragentic||{}).oauth||{},bundledGh:path.join(nativeResources,"github-cli",platform.exe("gh")),
     onGoogleGrantInvalidated:()=>googleWorkspace?.close()}),
@@ -1004,8 +1006,12 @@ async function start() {
     onUnauthorized:nativeAccounts.invalidateGoogleGrant,clientVersion:app.getVersion(),
   });
   googleWorkspace = require("./google-workspace-viewer.cjs").createGoogleWorkspaceViewer({
-    transport:googleTransport,acquireGrant:nativeAccounts.acquireGoogleGrant,
-    onClosed:payload=>{if(mainWindow&&!mainWindow.isDestroyed())mainWindow.webContents.send("desk:google-workspace-closed",payload);},
+    screenPrivacy,transport:googleTransport,acquireGrant:nativeAccounts.acquireGoogleGrant,
+    onClosed(payload) {
+      if (!mainWindow || mainWindow.isDestroyed() || mainWindow.webContents.isDestroyed()) return false;
+      mainWindow.webContents.send("desk:google-workspace-closed",payload);
+      return true; // keep protection until renderer acknowledgement or destruction
+    },
   });
   app.once("before-quit",()=>googleWorkspace.close());
   accounts = {
@@ -1296,7 +1302,7 @@ async function start() {
     appVersion:app.getVersion(), platform:process.platform,
     verifyApproval:(request)=>mcpConnectors?.verifyRiskForkApproval?.(request)===true,
   });
-  const mcpConnectors=require("./mcp-connectors.cjs").createMcpConnectors({...store,encrypt,decrypt,riskFork,builtins:{"builtin:browser":(tool,args,who)=>agentBrowser.runApproved(tool,args,who),"builtin:market":(tool,args,who)=>agentCommerce.runApproved(tool,args,who),"builtin:x402":(tool,args,who)=>x402.runApproved(tool,args,who)},onLog:(e)=>usage.action({app:e.server,tool:e.tool,agentName:e.agentName,result:e.result,detail:e.trust||e.error||""}),trustCheck:(p)=>trust.enabled()?trust.check(p):null});
+  const mcpConnectors=require("./mcp-connectors.cjs").createMcpConnectors({...store,screenPrivacy,encrypt,decrypt,riskFork,builtins:{"builtin:browser":(tool,args,who)=>agentBrowser.runApproved(tool,args,who),"builtin:market":(tool,args,who)=>agentCommerce.runApproved(tool,args,who),"builtin:x402":(tool,args,who)=>x402.runApproved(tool,args,who)},onLog:(e)=>usage.action({app:e.server,tool:e.tool,agentName:e.agentName,result:e.result,detail:e.trust||e.error||""}),trustCheck:(p)=>trust.enabled()?trust.check(p):null});
   app.once("before-quit",()=>mcpConnectors.close());
   // The agent's own browser (Nod's "own computer"): a separate Chromium profile; changing steps go through the trust check.
   const vault=require("./vault.cjs").createVault({...store,encrypt,decrypt});
@@ -1774,18 +1780,10 @@ async function start() {
     onState: () => sendModelState(),
   });
   app.once("before-quit", () => { void openset.stop().catch(() => {}); });
+  const backupActions = require("./workspace-backups.cjs").createBackupActions({workspaceBackups,dialog,getWindow:()=>mainWindow});
   function settings(action, input) {
     if (action === "capabilityInventory") return require("./capability-inventory.json");
-    if (action === "backupStatus") return workspaceBackups.status();
-    if (action === "exportBackup") return (async()=>{
-      const chosen=await dialog.showSaveDialog(mainWindow,{title:"Save encrypted workspace backup",defaultPath:"Agoragentic-backup.agbackup",filters:[{name:"Encrypted Desktop backup",extensions:["agbackup"]}]});
-      return chosen.canceled?{saved:false}:workspaceBackups.exportTo(chosen.filePath,input?.passphrase);
-    })();
-    if (action === "previewBackup") return (async()=>{
-      const chosen=await dialog.showOpenDialog(mainWindow,{title:"Preview encrypted workspace backup",properties:["openFile"],filters:[{name:"Encrypted Desktop backup",extensions:["agbackup"]}]});
-      return chosen.canceled?null:workspaceBackups.preview(chosen.filePaths[0],input?.passphrase);
-    })();
-    if (action === "restoreBackupHistory") return workspaceBackups.restore(input?.token);
+    if (Object.hasOwn(backupActions, action)) return backupActions[action](input);
     if (action === "get") return publicSettings();
     if (action === "usageReporting") return usageReporting.snapshot();
     if (action === "setUsageReporting") {
@@ -2260,9 +2258,11 @@ async function start() {
   mainWindow.on("hide", voice.cancel);
   mainWindow.on("hide", () => voiceLive?.end("window hidden"));
   mainWindow.webContents.on("render-process-gone", voice.cancel);
-  mainWindow.webContents.on("render-process-gone",()=>googleWorkspace.close());
+  const clearGoogleScreen = () => { googleWorkspace.close(); screenPrivacy.rendererGone(); };
+  mainWindow.webContents.on("render-process-gone",clearGoogleScreen);
+  mainWindow.webContents.on("did-navigate",clearGoogleScreen);
   mainWindow.webContents.on("did-start-navigation",(details)=>{if(details.isMainFrame)googleWorkspace.close();});
-  mainWindow.once("closed",()=>googleWorkspace.close());
+  mainWindow.once("closed",clearGoogleScreen);
   mainWindow.webContents.on("did-start-navigation", (details) => { if (details.isMainFrame) voice.cancel(); });
   if (installed) {
     tray = require("./desktop-tray.cjs").createDesktopTray({
