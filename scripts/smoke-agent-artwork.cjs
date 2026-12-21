@@ -39,6 +39,8 @@ let app;
   await page.getByRole("button",{name:"New conversation",exact:true}).last().click();
   const hero=page.locator('.workroom-cover');
   await hero.waitFor();
+  const githubWelcome = await require("./check-github-welcome.cjs").checkGithubWelcome(page, out);
+  await hero.scrollIntoViewIfNeeded();
   const resource = level => windowHandle.evaluate((win, level) => win.webContents.send("desk:resource-state", {level}), level);
   await page.evaluate(async () => {
     window.playbackProbe = (await import("./avatar-video.js")).avatarPlaybackState;
@@ -125,6 +127,9 @@ let app;
     assert.ok((await portrait.evaluate(c=>c.toDataURL()))===paused,field+" must stop portrait frames");
     await resume();
     await page.waitForFunction(key=>window.artworkPower?.[key]===false,field,{polling:100});
+    // A live constrained sample can otherwise land immediately after the
+    // restore and correctly reduce playback to one canvas during this check.
+    await afterLiveSample();
     await resource("normal");
     try {
       await page.waitForFunction(previous=>document.querySelector('.agent-artwork canvas[data-avatar-loop]')?.toDataURL()!==previous,paused);
@@ -271,6 +276,6 @@ let app;
   const decoderErrors = await page.evaluate(() => window.playbackProbe().recentErrors.filter(e=>e.code===3));
   assert.deepEqual(decoderErrors, [], "portrait playback must not report a decoder failure");
   console.log("Portrait media checks", JSON.stringify({seek, clips:media.length, restores:restores.length, decoderErrors}));
-  fs.writeFileSync(path.join(out,'receipt.json'),JSON.stringify({status:'passed',platform:process.platform,seek,decoderErrors,voicePortraits,playback,media,restores,limitedRuns,roomOwners,realAgentWork:false,checks:['real-chat-empty-state','three-animal-portraits','video-frames-change-without-hover','constrained-and-game-mode-one-active-portrait','critical-pressure-ipc-pauses-and-resumes','all-portraits-advance-after-game-mode-and-four-restores','every-bundled-idle-and-working-clip-decodes','synthetic-working-transition','no-logo-scene','reduced-motion-stops-frames','light-and-dark','narrow-no-overflow']},null,2));
+  fs.writeFileSync(path.join(out,'receipt.json'),JSON.stringify({status:'passed',platform:process.platform,githubWelcome,seek,decoderErrors,voicePortraits,playback,media,restores,limitedRuns,roomOwners,realAgentWork:false,checks:['real-chat-empty-state','three-animal-portraits','video-frames-change-without-hover','constrained-and-game-mode-one-active-portrait','critical-pressure-ipc-pauses-and-resumes','all-portraits-advance-after-game-mode-and-four-restores','every-bundled-idle-and-working-clip-decodes','synthetic-working-transition','no-logo-scene','reduced-motion-stops-frames','light-and-dark','narrow-no-overflow']},null,2));
   console.log('Artwork smoke passed: '+out);
 })().catch(e=>{fs.writeFileSync(path.join(out,'failure.txt'),String(e.stack||e.message));console.error(e.stack||e.message);process.exitCode=1;}).finally(async()=>{await app?.close().catch(()=>{});});

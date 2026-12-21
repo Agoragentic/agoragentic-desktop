@@ -5,8 +5,30 @@
 /* The chat home banner is a dark photo in both themes: its words stay light. */
 :root[data-theme="light"] .chat-page .workroom-intro .empty-title { color: #faf6f2; }
 :root[data-theme="light"] .chat-page .workroom-intro .empty-description { color: rgba(250, 246, 242, 0.8); }
-/* Primary buttons keep their orange fill and white label everywhere. */
+/* Default primary buttons use the accent fill and a white label. */
 :root[data-theme="light"] .btn.primary { background: var(--accent); border-color: var(--accent); color: #ffffff; }
+/* The GitHub card uses its own button fill. Pair it with the label here
+   so the generated white panel style can't hide the action. */
+:root[data-theme="light"] .chat-page .github-welcome .btn.primary {
+  background: #172c47;
+  border-color: #172c47;
+  color: #fff;
+  box-shadow: none;
+}
+:root[data-theme="light"] .chat-page .github-welcome .btn.primary:hover {
+  background: #2b486b;
+  border-color: #2b486b;
+}
+:root[data-theme="light"] .chat-page .github-welcome .btn.primary:focus-visible {
+  outline: 3px solid #145bac;
+  outline-offset: 3px;
+}
+:root[data-theme="light"] .chat-page .github-welcome .btn.primary:disabled {
+  color: #435572;
+  background: #e6ecf4;
+  border-color: #aab9ce;
+}
+
 :root[data-theme="light"] .wallet-qr svg { background: #fff; }
 
 /* Paired label colors keep approval and access states legible in both themes. */

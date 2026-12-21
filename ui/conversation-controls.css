@@ -42,6 +42,7 @@
 .chat-page .github-welcome .muted { max-width:65ch; }
 .chat-page .github-welcome .btn.primary { padding:6px 12px; min-height:32px; background:#24334a; border:1px solid #41516a; color:var(--chat-fg); box-shadow:none; }
 .chat-page .github-welcome .btn.primary:hover { background:#30425b; }
+.chat-page .github-welcome .btn.primary:disabled { color:var(--chat-muted); opacity:1; }
 .chat-page .chat-shortcuts > .workspace-fold { flex:1 1 260px; margin:0; border:0; padding:4px 0; }
 .chat-page .chat-shortcuts > button { align-self:center; min-height:30px; }
 .chat-page .conversation-action,.compose .toolbar :is(.dictation-mic,.dictation-cancel,.model-picker) {
