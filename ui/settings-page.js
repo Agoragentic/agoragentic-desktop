@@ -1,6 +1,7 @@
 // Settings, as in Linger: a section list on the left and one section shown at a time. Models (local models, servers
 // and providers) and Computers (this PC, runtimes, Tailscale) used to be pages of their own.
-// Sections: Account, Desktop, Approvals, Usage, API keys, Computers, Models, Voice, Language, Privacy & data, About.
+// Sections: Account, Agent setup, Desktop, Approvals, Usage, API keys, Computers, Models, Voice, Language, Privacy & data, About.
+import { mountAgentOnboarding } from "./agent-onboarding.js";
 import {openBrief,checkSummary} from "./daily-brief.js";
 import { mountVoiceSettings } from "./voice-live.js";
 import { mountWorkspaceBackups } from "./workspace-backups.js";
@@ -55,6 +56,7 @@ function switchRow(label, hint, checked, onChange) {
 
 const SECTIONS = [
   ["account", "Account"],
+  ["onboarding", "Agent setup"],
   ["desktop", "Desktop"],
   ["approvals", "Approvals"],
   ["riskfork", "Risk Fork"],
@@ -239,6 +241,8 @@ export async function mountSettingsPage(root, settings, { app, navigate, notify,
   let remembered = null;
   try { remembered = sessionStorage.getItem("agoragentic.settingsSection"); } catch {}
   show(openSection || remembered || "account");
+
+  mountAgentOnboarding(sections.onboarding);
 
   // Account — Marketplace key.
   {

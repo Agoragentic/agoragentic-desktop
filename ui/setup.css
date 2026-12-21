@@ -26,3 +26,16 @@
 .setup-actions { display:flex; flex-wrap:wrap; gap:8px; margin:8px 0; }
 .setup-customize .model-library { margin-top:6px; }
 @media(max-height:620px) { .setup-view {padding-top:20px;} .setup-welcome img {height:36px;width:36px;margin-bottom:10px;} }
+
+.setup-agent-plan { margin-block:12px; }
+.setup-agent-plan > summary, .agent-onboarding summary { cursor:pointer; font-weight:550; }
+.setup-agent-plan > summary { padding-block:10px; font-size:15px; }
+.settings-card.agent-onboarding { grid-template-columns:minmax(0,1fr); overflow-wrap:anywhere; }
+.agent-onboarding-profile { display:grid; gap:6px; font-size:13px; }
+.agent-onboarding .agent-onboarding-profile select { justify-self:start; min-width:0; max-width:100%; }
+.agent-onboarding textarea { box-sizing:border-box; resize:vertical; width:100%; min-width:0; padding:10px; line-height:1.5; user-select:text; }
+.agent-onboarding details { border-top:1px solid var(--line); padding-top:12px; }
+.agent-onboarding details p { margin-block:10px; }
+.agent-onboarding details textarea { display:block; margin-bottom:10px; font:13px/1.5 ui-monospace, monospace; }
+.agent-onboarding button { justify-self:start; max-width:100%; white-space:normal; }
+.agent-onboarding [role="status"] { min-height:1.5em; }

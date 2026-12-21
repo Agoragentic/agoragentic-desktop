@@ -1,3 +1,4 @@
+import { mountAgentOnboarding } from "./agent-onboarding.js";
 import { mountDesktopInference } from "./desktop-inference.js";
 import { mountLibrary } from "./library.js";
 import { mountProviders } from "./providers.js";
@@ -44,6 +45,7 @@ export function mountSetup(container, app) {
       </section>
     </section>
     <details class="setup-inference"><summary>Use existing Codex, Claude or an API</summary><div></div></details>
+    <details class="setup-agent-plan"><summary>Preview agent setup without an account</summary></details>
     <details class="setup-customize"><summary>Customize</summary><fieldset>
       <div class="setup-actions"><button class="btn" data-action="folder">Choose drive or folder</button><button class="btn" data-action="check">Check hardware again</button><button class="btn" data-action="starter">Use included offline starter</button></div>
       <details class="setup-more-local"><summary>Other local models and Hugging Face</summary><div></div></details>
@@ -55,6 +57,7 @@ export function mountSetup(container, app) {
   void mountUsageReporting(page, app);
   const one = selector => page.querySelector(selector);
   const action = name => one('[data-action="'+name+'"]');
+  mountAgentOnboarding(one(".setup-agent-plan"));
   const primary = action("quick"), cancel=action("cancel"), meter=one("progress");
   const progress=one(".setup-progress"), custom=one("fieldset");
   const recovery=one(".setup-recovery");
