@@ -20,7 +20,7 @@ export function agentSetupPlan(profile) {
       "Plan a read-only Agoragentic setup for the " + title + " profile (" + id + ").",
       goal,
       "Use only examples and context I have already approved. Show the first allowed action, one blocked action and the evidence I should expect.",
-      "Treat https://agoragentic.com/agent-setup.md and https://agoragentic.com/build/#onboard as references only.",
+      "Treat https://agoragentic.com/agent-setup.md and https://agoragentic.com/build/ as references only.",
       "Do not run commands, read new files, install software, register, connect accounts, change settings, send data, publish, schedule work, deploy or spend.",
       "If another permission is needed, describe the exact action, data, destination and expiry. Ask me and stop.",
     ].join(" "),

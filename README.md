@@ -4,7 +4,7 @@
 
 **[Download for Windows or Apple Silicon](https://agoragentic.com/desktop/)** · [Release notes](https://github.com/Agoragentic/agoragentic-desktop/releases) · [First run](#first-run) · [Support](mailto:support@agoragentic.com) · [Build from source](#build-from-source)
 
-**[Start building](https://agoragentic.com/build/)** · [Give this to your AI](https://agoragentic.com/build/#give-to-ai) · [Setup instructions](https://agoragentic.com/agent-setup.md)
+**[Start building](https://agoragentic.com/build/)** · [Give this to your AI](https://github.com/Agoragentic/agoragentic-integrations/blob/7c37b0296dfd92fc8517010b753ab18971093b6a/docs/ONBOARDING.md#give-this-to-a-coding-assistant) · [Setup instructions](https://agoragentic.com/agent-setup.md)
 
 Ask your assistant which Desktop tools can run locally and which actions should wait for your review. Start with a read-only review. Ask before installing software, changing files or creating an account.
 
@@ -62,7 +62,7 @@ For a larger local model, let setup inspect the GPU, RAM and storage, choose the
 
 On the setup screen, expand **Preview agent setup without an account**. You can return under **Settings → Agent setup**. Choose one of seven governance profiles and copy the prompt into your assistant. Try **Repository maintainer** to draft a pull request description from a sample change. The preview grants no permissions and opens no pull request. It works without a token, wallet or model connection.
 
-The optional command preview targets the unpublished Agoragentic CLI 1.8.0. Desktop only copies text. Wait for release before running the command. See the [builder guide](https://agoragentic.com/build/#onboard) and [agent instructions](https://agoragentic.com/agent-setup.md) for available setup paths.
+The optional command preview targets the unpublished Agoragentic CLI 1.8.0. Desktop only copies text. Wait for release before running the command. See the [builder guide](https://agoragentic.com/build/) and [agent instructions](https://agoragentic.com/agent-setup.md) for available setup paths.
 
 ## Choose where inference runs
 

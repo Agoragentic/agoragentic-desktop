@@ -130,7 +130,7 @@ test("all seven profiles generate separate prompts and preview-only commands on 
     assert.match(view.prompt.value, /Do not run commands/);
     assert.match(view.prompt.value, /Ask me and stop/);
     assert.ok(view.prompt.value.includes("https://agoragentic.com/agent-setup.md"));
-    assert.ok(view.prompt.value.includes("https://agoragentic.com/build/#onboard"));
+    assert.ok(view.prompt.value.includes("https://agoragentic.com/build/ as references only."));
     assert.equal(view.command.value, "npx agoragentic@1.8.0 onboard --auto --profile " + id + " --json");
     await view.click("Copy assistant prompt");
     assert.equal(copied.at(-1), view.prompt.value);
