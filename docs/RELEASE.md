@@ -1,18 +1,14 @@
-# Agoragentic Desktop 0.19.33
+# Agoragentic Desktop 0.19.34
 
-## See what a connected app can do
+## Voice portraits
 
-Open **Connect an app** to see which actions you can use, which need approval and which require more access. Use **Refresh connections** if Desktop cannot confirm an account. Signing in alone does not give agents permission to act.
+During a live voice call, the agent’s animal reacts to the volume of its reply. Select **Call portrait** or use the previous and next buttons to switch between 100 animals, a paper owl and the voice orb. This changes only the current call’s appearance. The voice and conversation stay the same.
 
-## Keep Google access private
+The animation uses the artwork already on your computer. It follows loudness and pauses, without matching individual speech sounds. Live voice still sends audio to xAI and saves the transcript in the conversation.
 
-Gmail, Calendar and Drive metadata remain optional and read-only. Close the Workspace viewer before starting a Freefall screen task. Desktop also checks for outstanding screen tasks before displaying Google results.
+## Room activity
 
-New snapshots, migration backups and encrypted exports omit the Google connection. Older backups are unchanged and may still contain account records. Keep them private. You can preview a backup and review recent receipts before restoring history as new conversations.
-
-## Resume scheduled work safely
-
-When a local job waits for memory, Desktop checks its original model and destination before resuming. A change that needs your attention pauses the job. Choosing a hosted backup model for other work does not send local tasks to that service.
+An agent nods once when its task finishes successfully. Separate indicators show work in progress, waiting, review, uncertain delivery, errors and stopped tasks. Text remains available when motion is off. Portraits respect reduced motion, Game Mode and power-saving settings.
 
 ## Updating
 
