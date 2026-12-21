@@ -58,6 +58,7 @@ const { createAgentWorkflows } = require("./agent-workflows.cjs");
 const { createAgentMemory } = require("./agent-memory.cjs");
 const { createPlatforms } = require("./platforms.cjs");
 const { createFamilySupervisor } = require("./family-supervisor.cjs");
+const { WORKER_POOL_RE, validatePgPreview } = require("./agent-families.cjs");
 const { createAccountOAuth } = require("./account-oauth.cjs");
 const { createNotionHosted } = require("./notion-hosted.cjs");
 const root = path.join(__dirname, "..");
@@ -2200,9 +2201,26 @@ async function start() {
     platforms,
     agentFamilies: async (action, payload = {}) => {
       if (action !== "deploy") return agentFamilies.rpc(action, payload);
-      const preview = await agentFamilies.rpc("preview", payload);
-      const mandate = payload.mandate || {};
-      const summary = JSON.stringify({ mandate, digest: preview.digest }, null, 2);
+      const current = await agentFamilies.rpc("list");
+      const supervisor = current?.supervisor || null;
+      const postgres = supervisor?.authority === "postgresql";
+      if (postgres && (supervisor.transport !== "mtls" || supervisor.workerPlacement !== "attached" || !WORKER_POOL_RE.test(String(supervisor.workerPool || "")) || supervisor.accepting !== true || supervisor.unavailable !== 0))
+        throw Error("The PostgreSQL family controller is not accepting attached-worker deployments.");
+      const requestedMandate = payload.mandate;
+      if (!requestedMandate || typeof requestedMandate !== "object" || Array.isArray(requestedMandate)) throw Error("A family mandate is required.");
+      const allowedMandateFields = new Set(["approved", "requestId", "model", "goal", "tools", "sources", "dailyUnits", "maxDepth", "maxChildren", "ttlSeconds", "reviewSpawns", "requiredTerms", "maxDailyCostMicros", "turnCostMicros", "objective", "workerPlacement", "workerDataConsent"]);
+      const unknownMandateFields = Object.keys(requestedMandate).filter(key => !allowedMandateFields.has(key));
+      if (unknownMandateFields.length) throw Error("The family mandate contains unsupported fields.");
+      const mandate = { ...requestedMandate };
+      if (postgres) {
+        if (mandate.model !== "extract" || mandate.workerPlacement !== "attached" || mandate.workerDataConsent !== true)
+          throw Error("PostgreSQL family deployments require extract, attached workers and explicit remote-worker data consent.");
+      }
+      const remoteWorkerDataConsent = mandate.workerDataConsent === true;
+      delete mandate.workerDataConsent;
+      const preview = await agentFamilies.rpc("preview", { mandate });
+      if (postgres) validatePgPreview(preview, supervisor);
+      const summary = JSON.stringify({ mandate, ...(postgres ? { remoteWorkerDataConsent, digest: preview.digest, authority: supervisor.authority, transport: "worker mTLS", workerPool: preview.workerPool, expiresInSeconds: preview.expiresInSeconds, workerLimits: { activeWorkers: supervisor.activeWorkers, maxWorkers: supervisor.maxWorkers, unavailable: supervisor.unavailable, families: supervisor.families, accepting: supervisor.accepting } } : { digest: preview.digest }) }, null, 2);
       if (summary.length > 65536) throw Error("Family mandate confirmation is too large to display safely.");
       const choice = await dialog.showMessageBox(mainWindow, {
         type: "question",
@@ -2215,7 +2233,7 @@ async function start() {
         noLink: true,
       });
       if (choice.response !== 0) return { cancelled: true, digest: preview.digest };
-      return agentFamilies.rpc("deploy", { ...payload, digest: preview.digest });
+      return agentFamilies.rpc("deploy", { mandate, digest: preview.digest });
     },
     market: (a, p) => market(a, p),
     projects:async(a,p)=>a==="setAgentModel"?projects(a,{id:p?.id,model:p?.choice?.kind==="default"?null:await resolveModelChoice(p?.choice||{})}):projects(a,p),

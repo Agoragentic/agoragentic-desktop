@@ -2,7 +2,7 @@
 const test = require("node:test");
 const assert = require("node:assert/strict");
 const http = require("node:http");
-const { createAgentFamilies } = require("../src/agent-families.cjs");
+const { createAgentFamilies, validatePgPreview } = require("../src/agent-families.cjs");
 
 const root = "11111111-1111-4111-8111-111111111111";
 const child = "22222222-2222-4222-8222-222222222222";
@@ -84,4 +84,94 @@ test("rejects non-loopback origins, oversized responses and hung requests", asyn
   await assert.rejects(() => oversized.rpc("list"), /too large/);
   const hung = createAgentFamilies({ token: "a".repeat(32), fetchImpl: async (_url, options) => new Promise((_resolve, reject) => options.signal.addEventListener("abort", () => reject(Object.assign(Error("aborted"), { name: "AbortError" }))) ) });
   await assert.rejects(() => hung.rpc("list"), /timed out/);
+});
+
+test("PostgreSQL owner mode validates identity, revision and emergency revoke", async () => {
+  const pool = "0123456789abcdef0123456789abcdef";
+  const observedAt = "2026-12-21T18:00:00.000Z";
+  const calls = [];
+  const fetchImpl = async (url, init) => {
+    calls.push({ url, init });
+    if (url.endsWith("/v1/families")) return { ok: true, status: 200, text: async () => JSON.stringify({
+      families: [{ rootId: root, goal: "pg" }],
+      supervisor: { authority: "postgresql", transport: "mtls", workerPool: pool, workerPlacement: "attached", activeWorkers: 1, maxWorkers: 2, unavailable: 0, families: 1, accepting: true, observedAt },
+    }) };
+    if (url.includes("/" + root)) return { ok: true, status: 200, text: async () => JSON.stringify({ rootId: root, workerPlacement: "attached", authority: "postgresql", transport: "mtls", workerPool: pool, observedAt, revision: 7, agents: [], receipts: [] }) };
+    return { ok: true, status: 200, text: async () => JSON.stringify({ ok: true }) };
+  };
+  const api = createAgentFamilies({ token: "p".repeat(32), fetchImpl, requirePostgres: true });
+  await assert.rejects(() => api.rpc("control", { rootId: root, target: child, action: "pause" }), /fresh family revision/);
+  await api.rpc("list");
+  await api.rpc("snapshot", { rootId: root });
+  await api.rpc("control", { rootId: root, target: child, action: "pause", expectedRevision: 7 });
+  await api.rpc("control", { rootId: root, target: child, action: "revoke", expectedRevision: 7 });
+  assert.deepEqual(JSON.parse(calls[2].init.body), { action: "pause", target: child, expectedRevision: 7 });
+  assert.deepEqual(JSON.parse(calls[3].init.body), { action: "revoke", target: child });
+});
+
+test("PostgreSQL owner mode fails closed on missing or changed backend metadata", async () => {
+  const missing = createAgentFamilies({ token: "p".repeat(32), requirePostgres: true, fetchImpl: async () => ({ ok: true, status: 200, text: async () => JSON.stringify({ families: [] }) }) });
+  await assert.rejects(() => missing.rpc("list"), /supervisor metadata/);
+  const firstPool = "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa";
+  let snapshot = false;
+  const changed = createAgentFamilies({ token: "p".repeat(32), requirePostgres: true, fetchImpl: async url => ({ ok: true, status: 200, text: async () => JSON.stringify(url.endsWith("/v1/families") ? {
+    families: [], supervisor: { authority: "postgresql", transport: "mtls", workerPool: firstPool, workerPlacement: "attached", activeWorkers: 0, maxWorkers: 1, unavailable: 0, families: 0, accepting: true, observedAt: "2026-12-21T18:00:00.000Z" },
+  } : (snapshot = true, { rootId: root, workerPlacement: "attached", authority: "postgresql", transport: "mtls", workerPool: "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb", observedAt: "2026-12-21T18:00:00.000Z", revision: 1, agents: [], receipts: [] })) }) });
+  await changed.rpc("list");
+  assert.equal(snapshot, false);
+  await assert.rejects(() => changed.rpc("snapshot", { rootId: root }), /identity changed/);
+});
+
+test("managed legacy SQLite responses remain compatible", async () => {
+  const api = createAgentFamilies({ token: "s".repeat(32), fetchImpl: async () => ({
+    ok: true,
+    status: 200,
+    text: async () => JSON.stringify({ families: [], supervisor: { authority: "sqlite", accepting: true } }),
+  }) });
+  assert.deepEqual(await api.rpc("list"), { families: [], supervisor: { authority: "sqlite", accepting: true } });
+});
+
+test("PostgreSQL preview validation binds expiry, digest and worker pool", () => {
+  const supervisor = { workerPool: "0123456789abcdef0123456789abcdef" };
+  const digest = "sha256:" + "a".repeat(64);
+  const valid = { workerPool: supervisor.workerPool, expiresInSeconds: 120, digest };
+  assert.deepEqual(validatePgPreview(valid, supervisor), valid);
+  assert.throws(() => validatePgPreview({ ...valid, digest: "malformed" }, supervisor), /preview/);
+  assert.throws(() => validatePgPreview({ workerPool: supervisor.workerPool, expiresInSeconds: 60, digest }, supervisor), /preview/);
+  assert.throws(() => validatePgPreview({ workerPool: "ffffffffffffffffffffffffffffffff", expiresInSeconds: 120, digest }, supervisor), /preview/);
+});
+
+test("external supervision pins both backend modes and verifies control acknowledgements", async () => {
+  const identity = { authority: "postgresql", transport: "mtls", workerPlacement: "attached",
+    workerPool: "b".repeat(32), observedAt: "2026-12-21T18:00:00.000Z" };
+  const local = { families: [], supervisor: { accepting: true } };
+  const shared = { families: [], supervisor: { ...identity, accepting: false, unavailable: 1,
+    families: 0, activeWorkers: 0, maxWorkers: 2 } };
+  let reply = local;
+  const create = () => createAgentFamilies({ token: "p".repeat(32), fetchImpl: async () => ({
+    ok: true, text: async () => JSON.stringify(reply),
+  }) });
+  const legacy = create();
+  await legacy.rpc("list");
+  await legacy.rpc("list");
+  await assert.rejects(legacy.rpc("preview", { mandate: { workerPlacement: "attached" } }), /placement/);
+  reply = shared;
+  await assert.rejects(legacy.rpc("list"), /identity changed/);
+  const pg = create();
+  await pg.rpc("list");
+  await assert.rejects(pg.rpc("preview", { mandate: {} }), /placement/);
+  reply = local;
+  await assert.rejects(pg.rpc("list"), /identity changed/);
+  await assert.rejects(pg.rpc("snapshot", { rootId: root }), /identity changed/);
+  const revoke = () => pg.rpc("control", { rootId: root, target: root, action: "revoke" });
+  await assert.rejects(revoke(), /identity changed/);
+  reply = { ...identity, rootId: child, revision: 8 };
+  await assert.rejects(revoke(), /different root/);
+  reply = { ...identity, rootId: root, revision: 8 };
+  assert.equal((await revoke()).revision, 8);
+  for (const altered of [{ maxWorkers: 3 }, { activeWorkers: 3 }, { observedAt: "today" },
+    { workerPool: ["b".repeat(32)] }, { transport: "http" }, { families: 2 }]) {
+    reply = { ...shared, supervisor: { ...shared.supervisor, ...altered } };
+    await assert.rejects(pg.rpc("list"));
+  }
 });
