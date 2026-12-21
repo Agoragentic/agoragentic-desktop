@@ -265,6 +265,7 @@ jobs:
       - name: Test Mac models, scheduling, privacy and updates
         run: >-
           node --test tests/mac-platform.test.cjs tests/model-library.test.cjs tests/liquid-smoke-preparation.test.cjs
+          tests/profile-setup-ui.test.cjs tests/agent-families.test.cjs tests/agent-families-ui.test.cjs tests/family-supervisor.test.cjs
           tests/work-routing.test.cjs tests/work-routing-integration.test.cjs
           tests/subscription-runtimes.test.cjs tests/models-page-ui.test.cjs
           tests/messaging-gateways.test.cjs tests/messaging-gateways-ui.test.cjs tests/messaging-replies.test.cjs tests/messaging-service.test.cjs tests/messaging-progress.test.cjs

@@ -1,15 +1,14 @@
-# Agoragentic Desktop 0.19.35
+# Agoragentic Desktop 0.19.36
 
-## Voice portraits
+## Plan a first task
 
-All 100 animal portraits now move their mouths as the agent speaks. The animation follows the volume and frequencies of the reply, so it approximates speech sounds and closes during pauses. Interrupt the reply and the animation stops.
+Open **Settings → Agent setup** or use the setup screen. Choose one of seven profiles, from Explorer to Agent creator. Each profile gives you a sample task and a prompt you can review and copy into your assistant. Copying a prompt leaves your accounts, permissions and workspace unchanged.
 
-The poses are bundled with Desktop. No audio goes to fal.ai for animation. Live voice calls still use xAI and save the transcript in your conversation. Desktop now ends the call if its window closes or the renderer exits.
+## Manage agent families
 
-## Playback and readability
+Open **Agent families** to inspect a family of agents, review requests to create child agents, or pause, resume and revoke work. This feature requires a compatible Triptych OS supervisor. [Setup instructions](https://github.com/Agoragentic/agoragentic-desktop/blob/main/docs/AGENT-FAMILIES.md) cover connecting an existing service and starting a local supervisor from Desktop.
 
-- Portrait videos can resume from the requested part of the clip. This fixes interrupted playback seen when opening or restoring the window.
-- The GitHub sign-in button now has a dark background and a white label in light mode. Keyboard focus and disabled states are easier to see.
+Before deployment, Desktop shows the task, inputs, budget and limits for confirmation. If the supervisor uses remote workers, you must also agree to share the task data. When a family changes after you review it, refresh the details before applying a control. Emergency revocation stays available.
 
 ## Updating
 
