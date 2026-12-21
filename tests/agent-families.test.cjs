@@ -175,3 +175,63 @@ test("external supervision pins both backend modes and verifies control acknowle
     await assert.rejects(pg.rpc("list"));
   }
 });
+
+test("external PostgreSQL session pins the writer through deployment and controls", async () => {
+  const writerEpoch = "33333333-3333-4333-8333-333333333333";
+  const identity = { authority: "postgresql", workerPlacement: "attached", transport: "mtls",
+    observedAt: "2026-12-21T09:30:01.000Z", workerPool: "c".repeat(32), writerEpoch };
+  const list = { families: [], supervisor: { ...identity, activeWorkers: 0, maxWorkers: 1,
+    accepting: true, unavailable: 0, families: 0 } };
+  const detail = { ...identity, rootId: root, revision: 12 };
+  let reply = list;
+  const calls = [];
+  const api = createAgentFamilies({ token: "a".repeat(32), fetchImpl: async (url, init) => {
+    calls.push(init.body && JSON.parse(init.body));
+    return { ok: true, text: async () => JSON.stringify(reply) };
+  } });
+  await api.rpc("list");
+  reply = detail;
+  const reviewed = await api.rpc("snapshot", { rootId: root });
+  const pause = { rootId: root, target: child, action: "pause", expectedRevision: reviewed.revision };
+  const control = arg => api.rpc("control", arg);
+  await assert.rejects(control(pause), /writer/);
+  await assert.rejects(control({ ...pause, expectedWriter: child }), /writer/);
+  assert.equal(calls.length, 2);
+  await control({ ...pause, expectedWriter: reviewed.writerEpoch });
+  assert.deepEqual(calls.at(-1), { action: "pause", target: child, expectedRevision: 12, expectedWriter: writerEpoch });
+  await control({ ...pause, action: "revoke", expectedWriter: child });
+  assert.deepEqual(calls.at(-1), { action: "revoke", target: child });
+  const mandate = { workerPlacement: "attached" }, digest = "sha256:" + "a".repeat(64);
+  const preview = { digest, workerPool: identity.workerPool, writerEpoch, expiresInSeconds: 120 };
+  reply = preview;
+  assert.deepEqual(await api.rpc("preview", { mandate }), preview);
+  reply = { rootId: root, writerEpoch };
+  assert.equal((await api.rpc("deploy", { mandate, digest })).rootId, root);
+  for (const changed of [undefined, null, "bogus", root]) {
+    reply = { ...list, supervisor: { ...list.supervisor, writerEpoch: changed } };
+    await assert.rejects(api.rpc("list"), /identity/);
+    reply = { ...detail, writerEpoch: changed };
+    await assert.rejects(api.rpc("snapshot", { rootId: root }), /identity/);
+    await assert.rejects(control({ ...pause, expectedWriter: writerEpoch }), /identity/);
+    reply = { ...preview, writerEpoch: changed };
+    await assert.rejects(api.rpc("preview", { mandate }), /identity/);
+    reply = { rootId: root, writerEpoch: changed };
+    await assert.rejects(api.rpc("deploy", { mandate, digest }), /Unconfirmed/);
+  }
+  reply = list;
+  assert.equal((await api.rpc("list")).supervisor.writerEpoch, writerEpoch);
+});
+
+test("writer metadata cannot be accepted as a local supervisor or silently appear mid-session", async () => {
+  let supervisor = { writerEpoch: root };
+  const api = createAgentFamilies({ token: "a".repeat(32), fetchImpl: async () => ({
+    ok: true, text: async () => JSON.stringify({ families: [], supervisor }),
+  }) });
+  await assert.rejects(api.rpc("list"), /identity/);
+  supervisor = { authority: "postgresql", workerPlacement: "attached", transport: "mtls",
+    observedAt: "2026-12-21T09:30:01.000Z", workerPool: "c".repeat(32), activeWorkers: 0,
+    maxWorkers: 1, accepting: true, unavailable: 0, families: 0 };
+  await api.rpc("list");
+  supervisor.writerEpoch = root;
+  await assert.rejects(api.rpc("list"), /identity/);
+});

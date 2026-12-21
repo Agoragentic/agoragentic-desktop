@@ -40,6 +40,21 @@ PG detail responses must include the same identity, `observedAt`, and a positive
 `revision`. Non-emergency controls carry that revision to prevent acting on a
 stale snapshot. Emergency `revoke` remains available during churn.
 
+When the service reports a writer epoch, Desktop shows that identifier alongside
+the pool. Check it against the approved deployment. Desktop pins the epoch on
+first contact and verifies it on list, inspection, preview and acknowledgements.
+For ordinary controls the main process requires the reviewed epoch and sends
+`expectedWriter` together with `expectedRevision`. Emergency revoke omits both.
+The owner service enforces the writer fence. Desktop cannot independently
+verify a database or stop disconnected machines.
+
+A changed or missing epoch in a pinned session stops normal operation. Verify
+the new controller with its operator and restart Desktop to review it. Inspect
+any interrupted deployment or action before retrying. If the service cannot
+confirm revocation, treat it as unresolved and stop the affected workers via
+the operator. Existing PostgreSQL controllers without an epoch remain usable
+and display a notice that no independent writer fence is reported.
+
 PG deployment is restricted to the verified `extract` model (with optional
 integer `sum`). The operator must explicitly consent to sharing submitted source
 data, goals, history and child reports with the selected remote workers, in addition to the native exact-mandate
