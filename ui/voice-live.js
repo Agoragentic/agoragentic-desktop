@@ -1,3 +1,6 @@
+import { voiceCue } from "./agent-cues.mjs";
+import { createVoicePortrait } from "./voice-portrait.js";
+
 // Live voice and voice settings, as in Linger: talk with an agent hands-free (xAI Grok voice), choose the
 // microphone, and test it with a level meter that stops by itself after 60 seconds.
 const el = (tag, cls, text) => {
@@ -30,48 +33,97 @@ export function toPcm16(samples) {
 
 async function openCapture(onSamples, rate) {
   const stream = await navigator.mediaDevices.getUserMedia(micConstraints());
-  const ctx = new AudioContext(rate ? { sampleRate: rate } : undefined);
-  await ctx.audioWorklet.addModule("pcm-worklet.js");
-  const source = ctx.createMediaStreamSource(stream);
-  const node = new AudioWorkletNode(ctx, "pcm-capture");
-  node.port.onmessage = (e) => onSamples(e.data.samples, e.data.level);
-  source.connect(node);
-  return { stream, ctx, close() { try { node.port.onmessage = null; source.disconnect(); } catch {} stream.getTracks().forEach((t) => t.stop()); void ctx.close().catch(() => {}); } };
+  let ctx, source, node;
+  function close() {
+    if (node) node.port.onmessage = null;
+    try { source?.disconnect(); } catch {}
+    stream.getTracks().forEach(t => t.stop());
+    if (ctx) void ctx.close().catch(() => {});
+  }
+  try {
+    ctx = new AudioContext(rate ? { sampleRate: rate } : undefined);
+    await ctx.audioWorklet.addModule("pcm-worklet.js");
+    source = ctx.createMediaStreamSource(stream);
+    node = new AudioWorkletNode(ctx, "pcm-capture");
+    node.port.onmessage = (e) => onSamples(e.data.samples, e.data.level);
+    source.connect(node);
+    return { stream, ctx, close };
+  } catch (e) {
+    close();
+    throw e;
+  }
 }
 
 // The call panel. Opens over the conversation, streams the microphone, plays the agent and shows both sides' words.
-export async function startLiveCall(app, conversationId, { onEnded } = {}) {
+export async function startLiveCall(app, conversationId, { onEnded, avatarSeed } = {}) {
   if (document.querySelector(".voice-live")) return;
   const panel = el("div", "voice-live");
   panel.setAttribute("role", "dialog");
   panel.setAttribute("aria-label", "Live voice");
-  const orb = el("div", "voice-orb");
-  orb.setAttribute("aria-hidden", "true");
+  let play, portrait;
+  try {
+    play = new AudioContext({ sampleRate: 24000 });
+    portrait = createVoicePortrait(avatarSeed, play);
+  } catch (e) {
+    if (play) void play.close().catch(() => {});
+    onEnded?.("failed");
+    app.notify?.(e.message || "Voice unavailable");
+    return;
+  }
   const state = el("p", "voice-state", "Connecting…");
   state.setAttribute("role", "status");
   const log = el("div", "voice-log");
   log.setAttribute("aria-live", "polite");
   const end = button("End call", () => stop("ended"), "btn danger");
-  const mute = button("Mute", () => { muted = !muted; mute.textContent = muted ? "Unmute" : "Mute"; mute.setAttribute("aria-pressed", String(muted)); });
+  const mute = button("Mute", () => {
+    muted = !muted;
+    mute.textContent = muted ? "Unmute" : "Mute";
+    mute.setAttribute("aria-pressed", String(muted));
+    if (muted) { portrait.inputLevel(0); buffer = []; buffered = 0; }
+    showPhase(phase);
+  });
   mute.setAttribute("aria-pressed", "false");
   const actions = el("div", "voice-actions");
   actions.append(mute, end);
-  panel.append(orb, state, log, actions, el("p", "voice-note muted", "Your voice goes to xAI while the call is on. The words are saved in this conversation when it ends."));
+  const picker = el("div", "voice-portrait-picker");
+  function stepButton(step, label) {
+    const b = button(step < 0 ? "‹" : "›", () => {
+      const select = portrait.choice;
+      const total = select.options.length;
+      select.selectedIndex = (select.selectedIndex + step + total) % total;
+      select.dispatchEvent(new Event("change", { bubbles: true }));
+    }, "voice-portrait-step");
+    b.setAttribute("aria-label", label);
+    b.title = label;
+    return b;
+  }
+  picker.append(stepButton(-1, "Previous portrait"), portrait.choice, stepButton(1, "Next portrait"));
+  panel.append(portrait.face, state, picker, log, actions, el("p", "voice-note muted", "Your voice goes to xAI while the call is on. The words are saved in this conversation when it ends."));
   document.body.append(panel);
   end.focus();
 
   let call, capture, muted = false, stopped = false, userLine = null, agentLine = null, agentText = "";
-  const play = new AudioContext({ sampleRate: 24000 });
+  let phase = "connecting", problem = "", responseDone = false;
+  function showPhase(next, message) {
+    if (stopped) return;
+    phase = next;
+    if (next !== "error" || message) problem = message || "";
+    const { pose, label } = voiceCue(phase, muted);
+    const caption = phase === "error" && problem ? problem : label;
+    if (state.textContent !== caption) state.textContent = caption;
+    portrait.setPose(pose);
+  }
+  showPhase(phase);
   let nextAt = 0;
   const sources = new Set();
-  const silence = () => { for (const s of sources) { try { s.stop(); } catch {} } sources.clear(); nextAt = 0; };
+  const silence = () => { for (const s of sources) { try { s.stop(); } catch {} } sources.clear(); portrait.outputDrained(); nextAt = 0; };
   const line = (who, text) => { const p = el("p", "voice-line voice-" + who); p.append(el("strong", "", who === "user" ? "You" : "Agent"), document.createTextNode(" " + text)); log.append(p); log.scrollTop = log.scrollHeight; return p; };
   const setText = (p, text) => { p.lastChild.textContent = " " + text; log.scrollTop = log.scrollHeight; };
   let buffer = [], buffered = 0;
   const unsubscribe = app.onVoiceLive((ev) => {
-    if (!call || ev.id !== call.id) return;
+    if (stopped || !call || ev.id !== call.id) return;
     if (ev.type === "state") {
-      if (ev.state === "listening") { state.textContent = "Listening. Just talk."; orb.dataset.state = "listening"; }
+      if (ev.state === "listening") showPhase("listening");
       if (ev.state === "ended") stop(ev.reason, true);
     } else if (ev.type === "audio") {
       const pcm = new Int16Array(ev.pcm.buffer.slice(ev.pcm.byteOffset, ev.pcm.byteOffset + (ev.pcm.byteLength & ~1)));
@@ -80,12 +132,20 @@ export async function startLiveCall(app, conversationId, { onEnded } = {}) {
       for (let i = 0; i < pcm.length; i++) ch[i] = pcm[i] / 0x8000;
       const src = play.createBufferSource();
       src.buffer = audio; src.connect(play.destination);
+      portrait.connectOutput(src);
       nextAt = Math.max(nextAt, play.currentTime + 0.05);
       src.start(nextAt); nextAt += audio.duration;
-      sources.add(src); src.onended = () => sources.delete(src);
-      state.textContent = "Speaking…"; orb.dataset.state = "speaking";
+      responseDone = false;
+      sources.add(src);
+      src.onended = () => {
+        if (!sources.delete(src) || sources.size) return;
+        // Audio can drain before the server marks the turn complete.
+        portrait.outputDrained();
+        if (responseDone && phase === "speaking") showPhase("listening");
+      };
+      showPhase("speaking");
     } else if (ev.type === "speech_started") {
-      silence(); agentLine = null; state.textContent = "Listening…"; orb.dataset.state = "listening";
+      silence(); agentLine = null; responseDone = false; showPhase("listening");
     } else if (ev.type === "user_transcript") {
       if (!ev.text) return;
       if (!userLine) userLine = line("user", ev.text); else setText(userLine, ev.text);
@@ -95,12 +155,15 @@ export async function startLiveCall(app, conversationId, { onEnded } = {}) {
       if (!agentLine) agentLine = line("agent", agentText); else setText(agentLine, agentText);
     } else if (ev.type === "response_done") {
       agentLine = null;
-      setTimeout(() => { if (!stopped && !sources.size) { state.textContent = "Listening…"; orb.dataset.state = "listening"; } }, Math.max(0, (nextAt - play.currentTime) * 1000));
-    } else if (ev.type === "error") state.textContent = ev.message;
+      // The server can finish before or after the final audio buffer.
+      responseDone = true;
+      if (!sources.size && phase === "speaking") showPhase("listening");
+    } else if (ev.type === "error") showPhase("error", ev.message);
   });
   async function stop(reason, fromMain = false) {
     if (stopped) return;
     stopped = true;
+    portrait.dispose();
     unsubscribe(); capture?.close(); silence(); void play.close().catch(() => {});
     if (call && !fromMain) await app.voiceLive("stop", { id: call.id }).catch(() => {});
     panel.remove();
@@ -111,9 +174,13 @@ export async function startLiveCall(app, conversationId, { onEnded } = {}) {
   document.addEventListener("keydown", onKey);
   try {
     call = await app.voiceLive("start", { conversationId });
+    if (stopped) {
+      await app.voiceLive("stop", { id: call.id }).catch(() => {});
+      return;
+    }
     capture = await openCapture((samples, level) => {
-      orb.style.setProperty("--level", String(Math.min(1, level * 6)));
       if (muted || stopped) return;
+      portrait.inputLevel(level);
       buffer.push(samples); buffered += samples.length;
       if (buffered >= 2400) { // 100 ms at 24 kHz
         const joined = new Float32Array(buffered); let o = 0;
@@ -122,8 +189,10 @@ export async function startLiveCall(app, conversationId, { onEnded } = {}) {
         app.voiceLive("audio", { id: call.id, pcm: toPcm16(joined) }).catch(() => {});
       }
     }, 24000);
+    if (stopped) capture.close();
   } catch (e) {
-    state.textContent = micError(e);
+    if (stopped) return;
+    showPhase("error", micError(e));
     app.notify?.(state.textContent);
     setTimeout(() => void stop("failed"), 2500);
   }

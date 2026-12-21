@@ -68,6 +68,8 @@ jobs:
         run: |
           set -euo pipefail
           node scripts/generate-avatar-loops-manifest.cjs --check
+          node scripts/smoke-voice-portraits.cjs
+          node --test tests/agent-cues.test.mjs tests/voice-live.test.cjs tests/voice-portraits.test.cjs tests/room-portrait-cues.test.cjs
           node --test tests/avatar-gen.test.cjs tests/avatar-video.test.cjs tests/avatar-video-behavior.test.cjs tests/avatar-video-media-validation.test.cjs
       - name: Check workspace parity and generated capability inventory
         run: |

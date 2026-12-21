@@ -21,3 +21,9 @@
 .room-task-state { font:500 11px/1.4 Inter,sans-serif; color:#bfcadd; }
 .room-task-state[data-active=true] { color:#94d6bb; }
 .room-activity-empty { font-size:12px; margin:10px 0 4px; }
+.room-task-state .room-cue { display:inline-block; min-width:1em; margin-right:4px; font-weight:700; text-align:center; }
+.room-task-row .agent-avatar:is([data-pose="review"],[data-pose="uncertain"]) {
+  outline:1px dashed currentColor; outline-offset:2px;
+}
+.room-task-row .agent-avatar[data-pose="error"] { outline:2px solid var(--accent); outline-offset:1px; }
+.room-task-row .agent-avatar:is([data-pose="stopped"],[data-pose="waiting"]) { filter:grayscale(.65); }

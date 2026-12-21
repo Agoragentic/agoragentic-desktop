@@ -41,6 +41,9 @@ export function createAvatarLoopController(env) {
     power?.away || mediaQuery?.matches || level() === "off";
   const limited = () => Boolean(pressureLevel() === "constrained" || power?.gameMode?.active ||
     (power?.smart && power?.onBattery) || connection?.saveData);
+  // Extra gestures yield to every condition that pauses or limits playback.
+  const gestureViews = new Map();
+  const allowGesture = () => !paused() && !limited();
   const restore = item => { if (item.drawn) { item.drawn = false; item.fallback?.(); } };
   const valid = stream => !disposed && streams.get(stream.key) === stream && !stream.closed;
   function refresh() {
@@ -182,8 +185,10 @@ export function createAvatarLoopController(env) {
       else if (item.wasConnected) detach(item);
     }
     const saving = limited();
+    for (const update of gestureViews.values()) update(!sleeping && !saving);
     const candidates = sleeping ? [] : [...items.values()].filter(item => item.visible && item.canvas.isConnected);
-    for (const item of candidates) item.rank = saving ? focusRank(item) : Number(item.variant === "working");
+    for (const item of candidates) item.rank = item.canvas.closest?.(".voice-portrait") ? 8
+      : saving ? focusRank(item) : Number(item.variant === "working");
     candidates.sort((a, b) => {
       if (a.rank !== b.rank) return b.rank - a.rank;
       // Prefer the last visible turn in conversation order.
@@ -240,7 +245,7 @@ export function createAvatarLoopController(env) {
     cancelRecovery();
     for (const item of items.values()) restore(item);
     for (const stream of [...streams.values()]) close(stream);
-    played.clear(); items.clear(); intersection?.disconnect(); mutation?.disconnect();
+    gestureViews.clear(); played.clear(); items.clear(); intersection?.disconnect(); mutation?.disconnect();
     doc.removeEventListener("visibilitychange", refresh);
     win.removeEventListener("agoragentic:model-state", modelChanged);
     win.removeEventListener("agoragentic:portrait-motion", refresh);
@@ -250,6 +255,19 @@ export function createAvatarLoopController(env) {
   }
   win.addEventListener("beforeunload", dispose);
   return {
+    allowGesture,
+    observeGestures(element, changed) {
+      let previous;
+      function update(allowed) {
+        if (allowed === previous) return;
+        previous = allowed;
+        element.toggleAttribute("data-still", !allowed);
+        changed?.(allowed);
+      }
+      gestureViews.set(element, update);
+      update(allowGesture());
+      return () => gestureViews.delete(element);
+    },
     attach(canvas, id, variant = "idle", fallback = null) {
       if (disposed || !hasAvatarLoop(id)) return null;
       if (items.has(canvas)) detach(items.get(canvas));
@@ -294,3 +312,6 @@ function currentController() {
 }
 export const attachAvatarLoop = (canvas, id, variant, fallback) => currentController()?.attach(canvas, id, variant, fallback) || null;
 export const setAvatarVideoResourcePaused = value => currentController()?.setResourcePaused(value);
+
+export const allowPortraitGesture = () => currentController()?.allowGesture() ?? false;
+export const observePortraitGestures = (element, changed) => currentController()?.observeGestures(element, changed);

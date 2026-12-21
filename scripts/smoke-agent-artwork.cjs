@@ -240,10 +240,11 @@ let app;
   await page.waitForFunction(()=>innerWidth<800);
   assert.equal(await page.evaluate(()=>document.documentElement.scrollWidth>innerWidth),false);
   await page.screenshot({path:path.join(out,'workspace-narrow.png')});
+  const voicePortraits = await require("./smoke-voice-portraits.cjs").checkVoicePortraits(page, out);
   // Exercise the foreground transition last, after the frame and layout captures.
   if (process.platform === "darwin") {
     await require("./smoke-mac-game-mode.cjs").checkForeground(page, windowHandle);
   }
-  fs.writeFileSync(path.join(out,'receipt.json'),JSON.stringify({status:'passed',platform:process.platform,playback,media,restores,limitedRuns,roomOwners,realAgentWork:false,checks:['real-chat-empty-state','three-animal-portraits','video-frames-change-without-hover','constrained-and-game-mode-one-active-portrait','critical-pressure-ipc-pauses-and-resumes','all-portraits-advance-after-game-mode-and-four-restores','every-bundled-idle-and-working-clip-decodes','synthetic-working-transition','no-logo-scene','reduced-motion-stops-frames','light-and-dark','narrow-no-overflow']},null,2));
+  fs.writeFileSync(path.join(out,'receipt.json'),JSON.stringify({status:'passed',platform:process.platform,voicePortraits,playback,media,restores,limitedRuns,roomOwners,realAgentWork:false,checks:['real-chat-empty-state','three-animal-portraits','video-frames-change-without-hover','constrained-and-game-mode-one-active-portrait','critical-pressure-ipc-pauses-and-resumes','all-portraits-advance-after-game-mode-and-four-restores','every-bundled-idle-and-working-clip-decodes','synthetic-working-transition','no-logo-scene','reduced-motion-stops-frames','light-and-dark','narrow-no-overflow']},null,2));
   console.log('Artwork smoke passed: '+out);
 })().catch(e=>{fs.writeFileSync(path.join(out,'failure.txt'),String(e.stack||e.message));console.error(e.stack||e.message);process.exitCode=1;}).finally(async()=>{await app?.close().catch(()=>{});});

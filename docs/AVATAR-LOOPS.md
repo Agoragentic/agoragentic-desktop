@@ -26,16 +26,26 @@ Use `--check` to verify that both generated outputs still match, or
 `--check --probe` after installing ffprobe to qualify media metadata locally.
 Do not edit the generated roster or manifest by hand.
 
+## Voice and room activity
+
+A live call starts with the agent’s assigned animal, or the voice orb for an agent without a portrait seed. Use **Call portrait** or the previous and next buttons to change this call’s appearance. The agent and voice stay the same. All 100 animals reuse their idle and working videos. A local audio analyser measures reply volume up to 20 times per second. Softer sounds fade gently, and pauses settle the portrait. Speech moves the animal’s outline and pose, the paper owl’s bill and wings, or the voice orb. These cues follow loudness and do not identify phonemes.
+
+The meter stops between playback buffers, on interruption and when motion is suppressed. A meter failure leaves playback available. Switching portraits reuses the current call without starting another capture or sending any additional data.
+
+Muting quiets microphone input while the agent can still speak. An interruption clears queued playback. The call status stays visible with motion off. Live voice uses xAI and saves the conversation transcript as before.
+
+Open room activity shows distinct cues for work, waiting, review, uncertain delivery, errors and stopped work. A nod requires a transition from Working or Sending to Completed for the same task, type and agent in consecutive updates. Reopening a finished room does not replay it.
+
 ## Playback and resource use
 
 The controller shares one decoder per visible portrait/state and allows at
-most six active streams. Working portraits take priority when the limit is
-reached. Additional portraits remain still. Frames use
+most six active streams. The call portrait takes priority, followed by working
+portraits. Additional portraits remain still. Frames use
 `requestVideoFrameCallback`, with a cancellable animation-frame fallback.
 
 With constrained memory, Game Mode, Smart power saving on battery or
-data saving, only one visible portrait loop plays. The open chat's agent
-takes priority, followed by the owner shown in the room activity summary,
+data saving, only one visible portrait loop plays. Extra gestures pause.
+The call portrait takes priority, followed by the open chat's agent, the owner shown in the room activity summary,
 other live room work, the conversation artwork and the last visible chat
 turn in display order. Up to three copies of that loop share
 one decoder at two-thirds speed, with canvas updates capped at 8 fps.
@@ -55,7 +65,8 @@ media; it does not permit remote avatar media.
 
 ## Qualification
 
-Run the portrait/controller behavioral tests and the manifest check. Before
+Run the portrait/controller behavioral tests and the manifest check.
+Run `node scripts/smoke-voice-portraits.cjs` with Chrome installed for an offline call with synthetic audio. The Electron artwork smoke also checks all 100 paintings and call teardown without a voice account. Before
 release, run the artwork smoke against the assembled Windows and Mac app.
 Confirm actual frames advance without hover, idle/working transitions, pause
 and resume, media failure fallback, decoder limits, and original artwork when
