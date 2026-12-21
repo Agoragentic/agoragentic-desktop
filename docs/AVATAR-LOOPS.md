@@ -28,7 +28,9 @@ Do not edit the generated roster or manifest by hand.
 
 ## Voice and room activity
 
-A live call starts with the agent’s assigned animal, or the voice orb for an agent without a portrait seed. **Call portrait** changes only the current call’s appearance. It does not edit the agent or change the voice. All 100 animals reuse their idle and working videos. While the agent speaks, a local audio analyser reads the level of its reply up to 20 times per second to animate the outline and pose. This is a volume cue, not phoneme matching. Switching looks does not start another capture or send any additional data.
+A live call starts with the agent’s assigned animal, or the voice orb for an agent without a portrait seed. Use **Call portrait** or the previous and next buttons to change this call’s appearance. The agent and voice stay the same. All 100 animals reuse their idle and working videos. A local audio analyser measures reply volume up to 20 times per second. Softer sounds fade gently, and pauses settle the portrait. Speech moves the animal’s outline and pose, the paper owl’s bill and wings, or the voice orb. These cues follow loudness and do not identify phonemes.
+
+The meter stops between playback buffers, on interruption and when motion is suppressed. A meter failure leaves playback available. Switching portraits reuses the current call without starting another capture or sending any additional data.
 
 Muting quiets microphone input while the agent can still speak. An interruption clears queued playback. The call status stays visible with motion off. Live voice uses xAI and saves the conversation transcript as before.
 

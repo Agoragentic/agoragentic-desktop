@@ -46,6 +46,7 @@ test("voice portraits reflect playback without opening another audio session", a
   let emitEvent, port, source, captures = 0, released = 0, unsubscribed = 0, ended = 0;
   const capture = () => { captures++; return { getTracks: () => [{ stop() { released++; } }] }; };
   const devices = { getUserMedia: async () => capture() };
+  let failMeterConnect = false;
   class AudioContext {
     audioWorklet = { addModule: async () => {} };
     currentTime = 0;
@@ -53,7 +54,10 @@ test("voice portraits reflect playback without opening another audio session", a
     createMediaStreamSource() { return { connect() {}, disconnect() {} }; }
     createBuffer(_, length, rate) { return { duration: length / rate, getChannelData: () => new Float32Array(length) }; }
     createBufferSource() {
-      source = { outputs: [], connect(node) { this.outputs.push(node); }, start() {}, stop() { this.stopped = true; } };
+      source = { outputs: [], connect(node) {
+        if (failMeterConnect && node !== "speaker") throw Error("tap unavailable");
+        this.outputs.push(node);
+      }, start() {}, stop() { this.stopped = true; } };
       return source;
     }
     async close() {}
@@ -192,6 +196,90 @@ test("voice portraits reflect playback without opening another audio session", a
     await stop();
     assert.ok(audio.stopped && disconnected);
     assert.equal(frames.size, 0);
+  });
+
+  await t.test("speech follows reply volume through changes and drops the previous syllable on interruption", async t => {
+    let amplitude = .003;
+    const analyser = {
+      getFloatTimeDomainData(samples) { samples.fill(amplitude); },
+      disconnect() {},
+    };
+    AudioContext.prototype.createAnalyser = () => analyser;
+    t.after(() => { delete AudioContext.prototype.createAnalyser; });
+    await startLiveCall(app, "c", { avatarSeed: 1 });
+    const face = body.querySelector(".voice-portrait");
+    const choice = body.querySelector("select.voice-portrait-choice");
+    const choose = value => { choice.value = value; choice.onchange(); };
+    const power = () => Number(face.style["--voice-power"]);
+    function sample(ms) {
+      assert.equal(frames.size, 1);
+      const [[key, fn]] = frames;
+      frames.delete(key);
+      fn(ms);
+      return power();
+    }
+    choose("owl");
+    play();
+    assert.equal(sample(0), 0);
+    amplitude = .125;
+    const attack = sample(50);
+    assert.ok(attack > .5 && attack < .75);
+    choose("orb");
+    const orb = face.querySelector(".voice-orb");
+    port.onmessage({ data: { samples: new Float32Array(128), level: 1 } });
+    assert.equal(orb.style["--level"], "var(--voice-power)");
+    assert.equal(power(), attack);
+    amplitude = 0;
+    const tail = sample(100);
+    assert.ok(tail > .2 && tail < attack);
+    assert.equal(sample(700), 0);
+    choose("31");
+    amplitude = 1;
+    assert.equal(sample(1000), 1);
+    emit("speech_started");
+    assert.equal(power(), 0);
+    assert.equal(frames.size, 0);
+    amplitude = 0;
+    play();
+    assert.equal(sample(1001), 0);
+    source.onended();
+    assert.equal(frames.size, 0);
+    assert.equal(face.dataset.pose, "speaking");
+    amplitude = .125;
+    const continuation = play();
+    assert.equal(sample(1002), .75);
+    continuation.onended();
+    assert.equal(power(), 0);
+    assert.equal(frames.size, 0);
+    emit("response_done");
+    assert.equal(face.dataset.pose, "listening");
+    await stop();
+    assert.equal(frames.size, 0);
+  });
+
+  await t.test("a missing or faulty visual meter never blocks a reply", async t => {
+    t.after(() => { delete AudioContext.prototype.createAnalyser; });
+    for (const fault of ["create", "connect", "sample"]) {
+      AudioContext.prototype.createAnalyser = () => {
+        if (fault === "create") throw Error("meter unavailable");
+        return { getFloatTimeDomainData() { throw Error("meter stopped"); }, disconnect() {} };
+      };
+      await startLiveCall(app, "c", { avatarSeed: 2 });
+      failMeterConnect = fault === "connect";
+      const audio = play();
+      failMeterConnect = false;
+      assert.equal(audio.outputs[0], "speaker");
+      if (fault === "sample") {
+        const [[key, fn]] = frames;
+        frames.delete(key);
+        fn(0);
+      }
+      assert.equal(frames.size, 0);
+      assert.equal(body.querySelector(".voice-portrait").dataset.pose, "speaking");
+      emit("response_done"); audio.onended();
+      assert.equal(body.querySelector(".voice-portrait").dataset.pose, "listening");
+      await stop();
+    }
   });
 
   await t.test("unavailable playback releases the caller without opening a session", async t => {

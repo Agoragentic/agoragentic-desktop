@@ -84,6 +84,18 @@ async function checkVoicePortraits(page, out, { checkWaveform = false } = {}) {
   const select = dialog.getByRole("combobox", {name:"Call portrait"});
   await select.selectOption("100");
   assert.equal(await select.inputValue(), "100");
+  const previous = dialog.getByRole("button",{name:"Previous portrait"});
+  const next = dialog.getByRole("button",{name:"Next portrait"});
+  await next.click();
+  assert.equal(await select.inputValue(), "orb");
+  await previous.focus();
+  await previous.press("Enter");
+  assert.equal(await select.inputValue(), "100");
+  assert.equal(await previous.evaluate(el=>document.activeElement===el), true);
+  assert.ok(await dialog.evaluate(el=>[...el.querySelectorAll(".voice-portrait-picker > *")].every(control=>{
+    const rect = control.getBoundingClientRect();
+    return rect.width >= 32 && rect.height >= 32 && rect.right <= el.getBoundingClientRect().right;
+  })));
   await select.selectOption("owl");
   await dialog.locator(".voice-owl").waitFor({state:"visible"});
   await select.selectOption("orb");
@@ -109,6 +121,15 @@ async function checkVoicePortraits(page, out, { checkWaveform = false } = {}) {
     await page.evaluate(()=>window.voiceCheck.pulse());
     await page.waitForFunction(()=>Number(document.querySelector(".voice-portrait").style.getPropertyValue("--voice-power")) > .1,
       null, {timeout:5000});
+    if (out) await dialog.screenshot({path:path.join(out,"voice-speaking.png")});
+    await page.evaluate(()=>window.voiceCheck.interrupt());
+    await select.selectOption("owl");
+    await page.evaluate(()=>window.voiceCheck.pulse());
+    await page.waitForFunction(()=>{
+      const bill = document.querySelector(".owl-bill");
+      return bill && new DOMMatrix(getComputedStyle(bill).transform).m42 > 1;
+    }, null, {timeout:5000});
+    if (out) await dialog.screenshot({path:path.join(out,"voice-owl.png")});
     await page.evaluate(()=>window.voiceCheck.interrupt());
     assert.equal(await face.getAttribute("data-pose"), "listening");
     assert.equal(await face.evaluate(el => el.style.getPropertyValue("--voice-power")), "0");
@@ -168,7 +189,9 @@ async function chrome() {
       await page.setViewportSize({width,height:800});
       await page.goto(origin);
       await page.getByText("Begin",{exact:true}).click();
-      await checkVoicePortraits(page, null, { checkWaveform:true });
+      const out = process.env.AG_PORTRAIT_SMOKE_DIR && path.join(process.env.AG_PORTRAIT_SMOKE_DIR,String(width));
+      if (out) fs.mkdirSync(out,{recursive:true});
+      await checkVoicePortraits(page, out, { checkWaveform:true });
     }
     assert.deepEqual(errors,[]);
   } finally {

@@ -85,7 +85,20 @@ export async function startLiveCall(app, conversationId, { onEnded, avatarSeed }
   mute.setAttribute("aria-pressed", "false");
   const actions = el("div", "voice-actions");
   actions.append(mute, end);
-  panel.append(portrait.face, state, portrait.choice, log, actions, el("p", "voice-note muted", "Your voice goes to xAI while the call is on. The words are saved in this conversation when it ends."));
+  const picker = el("div", "voice-portrait-picker");
+  function stepButton(step, label) {
+    const b = button(step < 0 ? "‹" : "›", () => {
+      const select = portrait.choice;
+      const total = select.options.length;
+      select.selectedIndex = (select.selectedIndex + step + total) % total;
+      select.dispatchEvent(new Event("change", { bubbles: true }));
+    }, "voice-portrait-step");
+    b.setAttribute("aria-label", label);
+    b.title = label;
+    return b;
+  }
+  picker.append(stepButton(-1, "Previous portrait"), portrait.choice, stepButton(1, "Next portrait"));
+  panel.append(portrait.face, state, picker, log, actions, el("p", "voice-note muted", "Your voice goes to xAI while the call is on. The words are saved in this conversation when it ends."));
   document.body.append(panel);
   end.focus();
 
@@ -103,7 +116,7 @@ export async function startLiveCall(app, conversationId, { onEnded, avatarSeed }
   showPhase(phase);
   let nextAt = 0;
   const sources = new Set();
-  const silence = () => { for (const s of sources) { try { s.stop(); } catch {} } sources.clear(); nextAt = 0; };
+  const silence = () => { for (const s of sources) { try { s.stop(); } catch {} } sources.clear(); portrait.outputDrained(); nextAt = 0; };
   const line = (who, text) => { const p = el("p", "voice-line voice-" + who); p.append(el("strong", "", who === "user" ? "You" : "Agent"), document.createTextNode(" " + text)); log.append(p); log.scrollTop = log.scrollHeight; return p; };
   const setText = (p, text) => { p.lastChild.textContent = " " + text; log.scrollTop = log.scrollHeight; };
   let buffer = [], buffered = 0;
@@ -125,7 +138,10 @@ export async function startLiveCall(app, conversationId, { onEnded, avatarSeed }
       responseDone = false;
       sources.add(src);
       src.onended = () => {
-        if (sources.delete(src) && !sources.size && responseDone && phase === "speaking") showPhase("listening");
+        if (!sources.delete(src) || sources.size) return;
+        // Audio can drain before the server marks the turn complete.
+        portrait.outputDrained();
+        if (responseDone && phase === "speaking") showPhase("listening");
       };
       showPhase("speaking");
     } else if (ev.type === "speech_started") {
