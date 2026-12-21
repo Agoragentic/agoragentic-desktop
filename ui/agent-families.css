@@ -1,0 +1,11 @@
+.agent-families-page { max-width: 1100px; }
+.agent-families-hero h1 { margin-bottom: .25rem; }
+.agent-families-list { display: grid; gap: .65rem; margin: 1rem 0; }
+.agent-family-row { display: flex; align-items: center; justify-content: space-between; gap: 1rem; }
+.agent-family-row strong { min-width: 0; overflow-wrap: anywhere; }
+.agent-family-agents { display: grid; gap: .75rem; }
+.agent-family-agent { border-left: 3px solid var(--accent, #e8613a); }
+.agent-family-alert { color: #f6c56f; }
+.agent-family-permissions { white-space: pre-wrap; overflow-wrap: anywhere; max-height: 18rem; overflow: auto; color: var(--muted); }
+.agent-family-agent .row { flex-wrap: wrap; }
+.agent-family-agent .danger { color: #ff9d86; border-color: #743c32; }

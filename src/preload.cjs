@@ -23,6 +23,7 @@ for (const name of [
   "knowledge",
   "autopilot",
   "platforms",
+  "agentFamilies",
   "accounts",
   "googleWorkspace",
   "managed",

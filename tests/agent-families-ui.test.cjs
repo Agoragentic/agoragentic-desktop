@@ -1,0 +1,91 @@
+"use strict";
+const test = require("node:test");
+const assert = require("node:assert/strict");
+const fs = require("node:fs");
+const http = require("node:http");
+const { chromium } = require("playwright-core");
+const { createAgentFamilies } = require("../src/agent-families.cjs");
+
+const root = "11111111-1111-4111-8111-111111111111";
+const child = "22222222-2222-4222-8222-222222222222";
+
+test("preload exposes only a bounded family RPC and never the owner token", async () => {
+  const token = require("node:crypto").randomBytes(32).toString("hex");
+  let ipcCalls = 0;
+  const transport = createAgentFamilies({ token, fetchImpl: async (url, init) => {
+    assert.equal(url, "http://127.0.0.1:47831/v1/families");
+    assert.equal(init.headers.Authorization, "Bearer " + token);
+    return { ok: true, text: async () => JSON.stringify({ families: [] }) };
+  } });
+  const renderer = {};
+  const electron = {
+    contextBridge: { exposeInMainWorld(name, value) { renderer[name] = value; } },
+    ipcRenderer: { async invoke(channel, action, payload) {
+      assert.equal(channel, "desk:agentFamilies");
+      ipcCalls++;
+      try { return { ok: true, value: await transport.rpc(action, payload) }; }
+      catch (error) { return { ok: false, error: error.message }; }
+    } },
+  };
+  require("node:vm").runInNewContext(fs.readFileSync(require.resolve("../src/preload.cjs"), "utf8"), {
+    require(name) { assert.equal(name, "electron"); return electron; },
+    process: { platform: "win32", env: {} },
+  });
+  assert.deepEqual(Object.keys(renderer), ["workspace"]);
+  const { workspace } = renderer;
+  assert.equal(workspace.token, undefined);
+  assert.equal(workspace.process, undefined);
+  assert.equal(workspace.ipcRenderer, undefined);
+  assert.equal(JSON.stringify(workspace).includes(token), false);
+  assert.deepEqual(await workspace.agentFamilies("list", { token: "ignored" }), { families: [] });
+  await assert.rejects(workspace.agentFamilies("token"), /^Error: Unknown agent family action\.$/);
+  assert.equal(ipcCalls, 2);
+});
+
+test("rendered Agent families navigation uses the synthetic bridge and loopback server", async (t) => {
+  const calls = [];
+  const server = http.createServer((req, res) => {
+    calls.push({ method: req.method, path: req.url });
+    let body = "";
+    req.on("data", chunk => { body += chunk; });
+    req.on("end", () => {
+      res.setHeader("content-type", "application/json");
+      if (req.url === "/v1/families") return res.end(JSON.stringify({ families: [{ rootId: root, goal: "UI goal", state: "running" }] }));
+      if (req.url === `/v1/families/${root}`) return res.end(JSON.stringify({ rootId: root, ownerId: "owner", agents: [{ id: child, parent: null, depth: 0, state: "running", goal: "Root", verification: "verified", used: 1, remaining: 2, tools: ["read"], scopes: ["workspace"], permissions: { filesystem: "workspace" } }], receipts: [] }));
+      if (req.url === `/v1/families/${root}/actions`) return res.end(JSON.stringify({ ok: true, action: JSON.parse(body).action, reason: "Owner policy allowed pause." }));
+      res.statusCode = 404; res.end(JSON.stringify({ error: "missing" }));
+    });
+  });
+  await new Promise(resolve => server.listen(0, "127.0.0.1", resolve));
+  t.after(() => server.close());
+  const api = createAgentFamilies({ origin: `http://127.0.0.1:${server.address().port}`, token: "u".repeat(32) });
+  const source = fs.readFileSync(require.resolve("../ui/agent-families.js"), "utf8");
+  const chrome = [chromium.executablePath(), "/usr/bin/google-chrome", "/usr/bin/chromium",
+    "/Applications/Google Chrome.app/Contents/MacOS/Google Chrome",
+    "C:/Program Files/Google/Chrome/Application/chrome.exe",
+    "C:/Program Files (x86)/Microsoft/Edge/Application/msedge.exe"].find(fs.existsSync);
+  assert.ok(chrome, "Chrome or Edge is required for the rendered UI test");
+  const browser = await chromium.launch({ headless: true, executablePath: chrome });
+  t.after(() => browser.close());
+  const page = await browser.newPage();
+  await page.setContent("<main id='root'></main>");
+  await page.exposeFunction("familyRpc", (action, input) => api.rpc(action, input));
+  await page.evaluate(async code => {
+    const url = URL.createObjectURL(new Blob([code], { type: "text/javascript" }));
+    window.mountAgentFamilies = (await import(url)).mountAgentFamilies;
+    URL.revokeObjectURL(url);
+  }, source);
+  await page.evaluate(async () => { const app = { agentFamilies: (action, input) => window.familyRpc(action, input) }; window.familyCleanup = await window.mountAgentFamilies(document.querySelector("#root"), app); });
+  await page.getByRole("button", { name: "Inspect" }).click();
+  await page.getByText("Root", { exact: true }).waitFor();
+  assert.equal(await page.getByRole("status").getAttribute("aria-live"), "polite");
+  assert.equal(await page.getByText("Effective permissions").count(), 1);
+  await page.getByRole("button", { name: "Pause" }).click();
+  await page.getByText("Owner policy allowed pause.", { exact: true }).waitFor();
+  assert.equal(await page.getByRole("button", { name: "Pause" }).isEnabled(), true, "supported controls re-enable after refresh");
+  assert.ok(calls.some(call => call.method === "POST" && call.path === `/v1/families/${root}/actions`));
+  const beforeNavigation = calls.length;
+  await page.evaluate(() => { document.querySelector("#root").replaceChildren(); });
+  await new Promise(resolve => setTimeout(resolve, 5200));
+  assert.equal(calls.length, beforeNavigation, "refresh polling stops after navigation cleanup");
+});
