@@ -88,7 +88,10 @@ function createAgentFamilies({
   async function request(pathname, options = {}) {
     const controller = new AbortController();
     const timer = setTimeout(() => controller.abort(), REQUEST_TIMEOUT_MS);
+    const method = String(options.method || "GET").toUpperCase();
+    let requestStarted = false;
     try {
+      requestStarted = true;
       const response = await fetchImpl(base + pathname, {
         ...options, redirect: "error", signal: controller.signal,
         headers: { ...auth(), ...(options.headers || {}) },
@@ -109,11 +112,24 @@ function createAgentFamilies({
       if (Buffer.byteLength(text, "utf8") > MAX_RESPONSE_BYTES) throw Error("Family control response is too large.");
       let body = null;
       try { body = text ? JSON.parse(text) : null; } catch { body = null; }
-      if (!response.ok) throw Error(body?.error || body?.message || `Family control request failed (${response.status}).`);
+      if (!response.ok) {
+        const error = Error(body?.error || body?.message || `Family control request failed (${response.status}).`);
+        error.httpStatus = response.status;
+        throw error;
+      }
       if (!body || typeof body !== "object" || Array.isArray(body)) throw Error("Invalid family control response.");
       return body;
     } catch (error) {
-      if (error?.name === "AbortError") throw Error("Family control request timed out after 10 seconds.");
+      if (error?.name === "AbortError") {
+        const timeout = Error("Family control request timed out after 10 seconds.");
+        timeout.code = "FAMILY_REQUEST_TIMEOUT";
+        if (method === "POST") timeout.effectStatus = "unknown";
+        throw timeout;
+      }
+      if (method === "POST" && requestStarted && !error?.httpStatus) {
+        error.effectStatus = "unknown";
+        error.code ||= "FAMILY_ACTION_UNRESOLVED";
+      }
       throw error;
     } finally { clearTimeout(timer); }
   }
@@ -163,12 +179,21 @@ function createAgentFamilies({
         if (backendIdentity?.writerEpoch) body.expectedWriter = backendIdentity.writerEpoch;
       }
       if ((requirePostgres || backendIdentity?.authority === "postgresql") && command !== "revoke") body.expectedRevision = input.expectedRevision;
-      const response = await request("/v1/families/" + encodeURIComponent(rootId) + "/actions", {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify(body),
-      });
-      return checkDetail(response, rootId);
+      try {
+        const response = await request("/v1/families/" + encodeURIComponent(rootId) + "/actions", {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify(body),
+        });
+        return checkDetail(response, rootId);
+      } catch (error) {
+        if (command === "revoke" && (!error?.httpStatus || error.httpStatus >= 500)) {
+          error.effectStatus = "unknown";
+          error.code ||= "FAMILY_ACTION_UNRESOLVED";
+          if (!/unresolved/i.test(error.message || "")) error.message = "Family revoke outcome is unresolved. Do not retry. Inspect the owner service and manually reconcile the exact branch.";
+        }
+        throw error;
+      }
     }
     throw Error("Unknown agent family action.");
   }

@@ -50,10 +50,22 @@ verify a database or stop disconnected machines.
 
 A changed or missing epoch in a pinned session stops normal operation. Verify
 the new controller with its operator and restart Desktop to review it. Inspect
-any interrupted deployment or action before retrying. If the service cannot
-confirm revocation, treat it as unresolved and stop the affected workers via
-the operator. Existing PostgreSQL controllers without an epoch remain usable
-and display a notice that no independent writer fence is reported.
+any interrupted deployment or action before retrying. A lost or malformed
+emergency revoke response shows **Revoke outcome unresolved**.
+Desktop keeps the original root and target visible across page navigation
+in the same renderer session. Record the IDs before closing or reloading
+the app. It makes no automatic second POST and disables ordinary controls
+for that family. Use **Read-only reconcile** to inspect the pinned branch
+before another explicit confirmation for that target. Other branches retain
+emergency revoke.
+The warning clears only when the returned detail has the same root, backend
+identity and pinned writer epoch (where present), and every agent in the exact
+target branch is `revoked`. Known descendants must still be present with unique
+IDs. Every member must report a stopped deployment, no assigned worker
+and zero remaining turns. Otherwise inspect owner receipts and stop affected workers manually if
+needed. Separate unresolved branches remain visible together. Existing
+PostgreSQL controllers without an epoch remain usable and display a notice that
+no independent writer fence is reported.
 
 PG deployment is restricted to the verified `extract` model (with optional
 integer `sum`). The operator must explicitly consent to sharing submitted source

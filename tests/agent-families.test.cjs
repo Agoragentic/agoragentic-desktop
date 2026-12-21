@@ -86,6 +86,32 @@ test("rejects non-loopback origins, oversized responses and hung requests", asyn
   await assert.rejects(() => hung.rpc("list"), /timed out/);
 });
 
+test("does not retry an interrupted emergency revoke and marks its outcome unknown", async () => {
+  let calls = 0;
+  const api = createAgentFamilies({ token: "r".repeat(32), fetchImpl: async (_url, options) => {
+    calls++;
+    if (options.method === "POST") throw Error("loopback connection lost");
+    return { ok: true, status: 200, text: async () => JSON.stringify({ families: [] }) };
+  } });
+  await assert.rejects(
+    () => api.rpc("control", { rootId: root, target: root, action: "revoke" }),
+    error => error.code === "FAMILY_ACTION_UNRESOLVED" && error.effectStatus === "unknown" && /outcome is unresolved/.test(error.message),
+  );
+  assert.equal(calls, 1, "the transport made exactly one revoke POST");
+});
+
+test("treats 5xx, malformed revoke replies and post-response identity failures as unknown", async () => {
+  const replies = [
+    { ok: false, status: 503, text: async () => JSON.stringify({ error: "busy" }) },
+    { ok: true, status: 200, text: async () => "not-json" },
+    { ok: true, status: 200, text: async () => JSON.stringify({ rootId: child, authority: "postgresql", transport: "mtls", workerPlacement: "attached", workerPool: "a".repeat(32), observedAt: "2026-12-21T18:00:00.000Z", revision: 2, agents: [] }) },
+  ];
+  const api = createAgentFamilies({ token: "u".repeat(32), fetchImpl: async () => replies.shift() });
+  for (let i = 0; i < 3; i++) {
+    await assert.rejects(() => api.rpc("control", { rootId: root, target: root, action: "revoke" }), error => error.effectStatus === "unknown" && /unresolved/.test(error.message));
+  }
+});
+
 test("PostgreSQL owner mode validates identity, revision and emergency revoke", async () => {
   const pool = "0123456789abcdef0123456789abcdef";
   const observedAt = "2026-12-21T18:00:00.000Z";
@@ -164,9 +190,9 @@ test("external supervision pins both backend modes and verifies control acknowle
   await assert.rejects(pg.rpc("list"), /identity changed/);
   await assert.rejects(pg.rpc("snapshot", { rootId: root }), /identity changed/);
   const revoke = () => pg.rpc("control", { rootId: root, target: root, action: "revoke" });
-  await assert.rejects(revoke(), /identity changed/);
+  await assert.rejects(revoke(), /unresolved/);
   reply = { ...identity, rootId: child, revision: 8 };
-  await assert.rejects(revoke(), /different root/);
+  await assert.rejects(revoke(), /unresolved/);
   reply = { ...identity, rootId: root, revision: 8 };
   assert.equal((await revoke()).revision, 8);
   for (const altered of [{ maxWorkers: 3 }, { activeWorkers: 3 }, { observedAt: "today" },
