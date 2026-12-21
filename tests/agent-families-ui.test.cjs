@@ -134,8 +134,8 @@ test("renders multi-family service controls and the governed deployment form", a
     await page.evaluate(async () => { const app = { agentFamilies: (op, input) => window.familyRpc(op, input) }; window.familyCleanup = await window.mountAgentFamilies(document.querySelector("#root"), app); });
     await page.getByRole("button", { name: "Deploy family" }).click();
     await page.getByRole("heading", { name: "Deploy a governed family" }).waitFor();
-    await page.getByLabel("Goal").fill("sum these sources");
-    await page.getByLabel("Sources").fill("12\n30");
+    await page.getByRole("textbox", { name: "Goal", exact: true }).fill("sum these sources");
+    await page.getByRole("textbox", { name: "Sources", exact: true }).fill("12\n30");
     assert.equal(await page.getByLabel("Require approval for child spawns").isChecked(), true);
     assert.equal(await page.getByLabel("Allow spawn/manage delegation").isChecked(), false);
     await new Promise(resolve => setTimeout(resolve, 5200));
