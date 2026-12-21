@@ -58,6 +58,15 @@ function createAgentFamilies({
   }
   async function rpc(action, input = {}) {
     if (action === "list") return request("/v1/families");
+    if (action === "capabilities") return request("/v1/capabilities");
+    if (action === "preview") {
+      if (!input.mandate || typeof input.mandate !== "object" || Array.isArray(input.mandate)) throw Error("A family mandate is required.");
+      return request("/v1/families/preview", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ mandate: input.mandate }) });
+    }
+    if (action === "deploy") {
+      if (!input.mandate || typeof input.mandate !== "object" || Array.isArray(input.mandate) || typeof input.digest !== "string") throw Error("A family mandate and preview digest are required.");
+      return request("/v1/families", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ mandate: input.mandate, digest: input.digest }) });
+    }
     if (action === "snapshot") {
       if (!UUID_RE.test(String(input.rootId || ""))) throw Error("A valid family root ID is required.");
       return request("/v1/families/" + encodeURIComponent(input.rootId));

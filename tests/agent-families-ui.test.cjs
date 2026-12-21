@@ -110,3 +110,48 @@ test("rendered Agent families navigation uses the synthetic bridge and loopback 
   assert.doesNotMatch(await page.getByRole("status").innerText(), /A paused/);
   await page.evaluate(() => window.familyCleanup());
 });
+
+test("renders multi-family service controls and the governed deployment form", async () => {
+  const source = fs.readFileSync(require.resolve("../ui/agent-families.js"), "utf8");
+  const chrome = [chromium.executablePath(), "/usr/bin/google-chrome", "/usr/bin/chromium",
+    "/Applications/Google Chrome.app/Contents/MacOS/Google Chrome",
+    "C:/Program Files/Google/Chrome/Application/chrome.exe",
+    "C:/Program Files (x86)/Microsoft/Edge/Application/msedge.exe"].find(fs.existsSync);
+  assert.ok(chrome, "Chrome or Edge is required for the rendered UI test");
+  const browser = await chromium.launch({ headless: true, executablePath: chrome });
+  const page = await browser.newPage();
+  try {
+    await page.setContent("<main id='root'></main>");
+    await page.evaluate(async code => { const url = URL.createObjectURL(new Blob([code], { type: "text/javascript" })); window.mountAgentFamilies = (await import(url)).mountAgentFamilies; URL.revokeObjectURL(url); }, source);
+    const deployments = [];
+    await page.exposeFunction("familyRpc", async (action, input) => {
+      if (action === "supervisorStatus") return { mode: "external", state: "running", active: true, runtimeConfigured: false };
+      if (action === "list") return { supervisor: { accepting: true }, families: [{ rootId: root, goal: "A", state: "active" }, { rootId: child, goal: "B", state: "paused" }] };
+      if (action === "snapshot") return { rootId: root, ownerId: "owner", agents: [{ id: root, state: "active", depth: 0, goal: "A", tools: ["read"], scopes: ["source"], permissions: { tools: ["read"] } }], receipts: [] };
+      if (action === "deploy") { deployments.push(input.mandate); return { cancelled: true }; }
+      throw Error("unexpected");
+    });
+    await page.evaluate(async () => { const app = { agentFamilies: (op, input) => window.familyRpc(op, input) }; window.familyCleanup = await window.mountAgentFamilies(document.querySelector("#root"), app); });
+    await page.getByRole("button", { name: "Deploy family" }).click();
+    await page.getByRole("heading", { name: "Deploy a governed family" }).waitFor();
+    await page.getByLabel("Goal").fill("sum these sources");
+    await page.getByLabel("Sources").fill("12\n30");
+    assert.equal(await page.getByLabel("Require approval for child spawns").isChecked(), true);
+    assert.equal(await page.getByLabel("Allow spawn/manage delegation").isChecked(), false);
+    await new Promise(resolve => setTimeout(resolve, 5200));
+    assert.equal(await page.getByRole("heading", { name: "Deploy a governed family" }).count(), 1, "polling must not replace an edited deployment form");
+    const submit = page.getByRole("button", { name: "Preview and deploy" });
+    await submit.click();
+    await page.getByText("Deployment canceled.").waitFor();
+    await submit.click();
+    await page.waitForFunction(() => !document.querySelector("form button").disabled);
+    assert.equal(deployments.length, 2);
+    assert.deepEqual(deployments[0].tools, ["read", "finish"]);
+    assert.equal(deployments[1].requestId, deployments[0].requestId);
+    await page.getByLabel("Allow spawn/manage delegation").check();
+    await submit.click();
+    await page.waitForFunction(() => !document.querySelector("form button").disabled);
+    assert.ok(deployments[2].tools.includes("spawn"));
+    assert.notEqual(deployments[0].requestId, deployments[2].requestId);
+  } finally { await page.evaluate(() => window.familyCleanup?.()); await browser.close(); }
+});

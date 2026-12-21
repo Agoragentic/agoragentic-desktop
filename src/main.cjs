@@ -1,7 +1,9 @@
 "use strict";
 // Keep the owner bearer in the main process only. Drop it before starting any child process.
 const familyOwnerToken = process.env.AGORAGENTIC_FAMILY_TOKEN || "";
+const familyRuntimePath = process.env.AGORAGENTIC_FAMILY_RUNTIME || "";
 delete process.env.AGORAGENTIC_FAMILY_TOKEN;
+delete process.env.AGORAGENTIC_FAMILY_RUNTIME;
 require("./console-pipes.cjs").guardConsolePipes();
 const {
   app,
@@ -55,7 +57,7 @@ const { createPtcV2 } = require("./ptc-v2.cjs");
 const { createAgentWorkflows } = require("./agent-workflows.cjs");
 const { createAgentMemory } = require("./agent-memory.cjs");
 const { createPlatforms } = require("./platforms.cjs");
-const { createAgentFamilies } = require("./agent-families.cjs");
+const { createFamilySupervisor } = require("./family-supervisor.cjs");
 const { createAccountOAuth } = require("./account-oauth.cjs");
 const { createNotionHosted } = require("./notion-hosted.cjs");
 const root = path.join(__dirname, "..");
@@ -128,6 +130,9 @@ let mainWindow, refitZoom = () => {}, power = { backgroundAllowed: () => true },
   tray,
   presence,
   updater,
+  familySupervisor,
+  familyQuitBarrier = null,
+  familyQuitReleased = false,
   exiting = false;
 function show() {
   if (mainWindow) {
@@ -1088,7 +1093,28 @@ async function start() {
   });
   // Governed family controls stay on the local loopback and use an owner token
   // supplied to the main process. The renderer never receives the token.
-  const agentFamilies = createAgentFamilies({ token: familyOwnerToken });
+  familySupervisor = createFamilySupervisor({
+    runtimePath: familyRuntimePath,
+    ownerDirectory: path.join(directory, "agent-families"),
+    externalToken: familyOwnerToken,
+  });
+  const agentFamilies = familySupervisor;
+  app.on("before-quit", (event) => {
+    if (familyQuitReleased) return;
+    event.preventDefault();
+    if (familyQuitBarrier) return;
+    familyQuitBarrier = (async () => {
+      try {
+        await familySupervisor?.close();
+      } catch (error) {
+        const message = String(error?.message || error);
+        try { dialog.showErrorBox("Agoragentic Desktop", "The local family supervisor did not confirm shutdown.\n\n" + message); } catch {}
+      } finally {
+        familyQuitReleased = true;
+        setImmediate(() => app.quit());
+      }
+    })();
+  });
   function saveConnectorCredential({ provider, token }) {
     if (
       !connectorIds.has(provider) ||
@@ -2172,7 +2198,25 @@ async function start() {
     googleWorkspace: googleWorkspace.rpc,
     managed: managed.rpc,
     platforms,
-    agentFamilies: agentFamilies.rpc,
+    agentFamilies: async (action, payload = {}) => {
+      if (action !== "deploy") return agentFamilies.rpc(action, payload);
+      const preview = await agentFamilies.rpc("preview", payload);
+      const mandate = payload.mandate || {};
+      const summary = JSON.stringify({ mandate, digest: preview.digest }, null, 2);
+      if (summary.length > 65536) throw Error("Family mandate confirmation is too large to display safely.");
+      const choice = await dialog.showMessageBox(mainWindow, {
+        type: "question",
+        title: "Confirm governed family deployment",
+        message: "Deploy this exact family mandate?",
+        detail: summary,
+        buttons: ["Deploy family", "Cancel"],
+        defaultId: 1,
+        cancelId: 1,
+        noLink: true,
+      });
+      if (choice.response !== 0) return { cancelled: true, digest: preview.digest };
+      return agentFamilies.rpc("deploy", { ...payload, digest: preview.digest });
+    },
     market: (a, p) => market(a, p),
     projects:async(a,p)=>a==="setAgentModel"?projects(a,{id:p?.id,model:p?.choice?.kind==="default"?null:await resolveModelChoice(p?.choice||{})}):projects(a,p),
     settings,
