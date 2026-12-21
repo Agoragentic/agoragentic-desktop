@@ -19,8 +19,7 @@ function absoluteRuntime(value) {
   return resolved;
 }
 
-function createFamilySupervisor({ runtimePath, ownerDirectory, externalToken = "", externalOrigin = DEFAULT_ORIGIN, execPath = process.execPath, spawnImpl = spawn, stopTimeoutMs = STOP_TIMEOUT_MS } = {}) {
-  const shutdownTimeout = Math.max(1, Math.min(Number(stopTimeoutMs) || STOP_TIMEOUT_MS, STOP_TIMEOUT_MS));
+function createFamilySupervisor({ runtimePath, ownerDirectory, externalToken = "", externalOrigin = DEFAULT_ORIGIN, execPath = process.execPath, spawnImpl = spawn } = {}) {
   let configuredRuntime = "", configurationError = null;
   try { configuredRuntime = absoluteRuntime(runtimePath); } catch (error) { configurationError = error.message; }
   const external = TOKEN_RE.test(String(externalToken));
@@ -101,7 +100,6 @@ function createFamilySupervisor({ runtimePath, ownerDirectory, externalToken = "
         origin = "";
       }
       current.once("exit", exited);
-      current.once("close", exited);
     });
   }
 
@@ -113,13 +111,14 @@ function createFamilySupervisor({ runtimePath, ownerDirectory, externalToken = "
     adapter = null;
     origin = "";
     stopping = new Promise((resolve, reject) => {
-      const kill = setTimeout(() => { if (child === current) current.kill(); }, shutdownTimeout);
+      const kill = setTimeout(() => { if (child === current) current.kill(); }, STOP_TIMEOUT_MS);
       const limit = setTimeout(() => {
-        if (child === current) {
-          lastError = "Could not confirm supervisor shutdown.";
-          reject(Error(lastError));
-        }
-      }, shutdownTimeout * 2);
+        // A failed spawn can emit error and close without an exit event.
+        // Never let an absent child turn shutdown into an unbounded wait.
+        current.off("exit", done);
+        lastError = "Could not confirm supervisor shutdown.";
+        reject(Error(lastError));
+      }, STOP_TIMEOUT_MS * 2);
       function done() {
         clearTimeout(kill);
         clearTimeout(limit);

@@ -84,7 +84,8 @@ test("an external owner connection cannot be replaced by a renderer startup comm
   assert.equal(supervisor.status().mode, "external");
 });
 
-test("close is single-flight, bounded, and prevents a new managed worker", async () => {
+test("close is single-flight, bounded, and prevents a new managed worker", async t => {
+  t.mock.timers.enable({ apis: ["setTimeout"] });
   const dir = temp(), runtimePath = path.join(dir, "agent-os-local-runtime.mjs");
   fs.writeFileSync(runtimePath, "// synthetic installed runtime");
   const child = new EventEmitter();
@@ -93,19 +94,22 @@ test("close is single-flight, bounded, and prevents a new managed worker", async
   child.send = () => {};
   child.kill = () => {
     killCalls += 1;
-    setImmediate(() => child.emit("exit", null, "SIGTERM"));
   };
   const supervisor = createFamilySupervisor({
     runtimePath,
     ownerDirectory: dir,
     spawnImpl: () => child,
-    stopTimeoutMs: 10,
   });
   const started = supervisor.start();
   child.emit("message", { type: "family-ready", port: 41235 });
   await started;
   const first = supervisor.close();
   const second = supervisor.close();
+  t.mock.timers.tick(4999);
+  assert.equal(killCalls, 0);
+  t.mock.timers.tick(1);
+  assert.equal(supervisor.status().state, "stopping");
+  child.emit("exit", null, "SIGTERM");
   await Promise.all([first, second]);
   assert.equal(killCalls, 1);
   assert.equal(supervisor.status().state, "stopped");
@@ -120,11 +124,29 @@ test("close is single-flight, bounded, and prevents a new managed worker", async
     runtimePath,
     ownerDirectory: dir,
     spawnImpl: () => stubborn,
-    stopTimeoutMs: 10,
   });
   const unknownStart = unknown.start();
   stubborn.emit("message", { type: "family-ready", port: 41236 });
   await unknownStart;
-  await assert.rejects(unknown.close(), /Could not confirm supervisor shutdown/);
+  const timedOut = assert.rejects(unknown.close(), /Could not confirm supervisor shutdown/);
+  stubborn.emit("close", null, "SIGTERM");
+  t.mock.timers.tick(10000);
+  await timedOut;
   assert.equal(stubbornKills, 1);
+});
+
+test("a failed spawn during quit cannot leave shutdown pending", async t => {
+  t.mock.timers.enable({ apis: ["setTimeout"] });
+  const dir = temp(), runtimePath = path.join(dir, "agent-os-local-runtime.mjs");
+  fs.writeFileSync(runtimePath, "// synthetic installed runtime");
+  const child = new EventEmitter();
+  const supervisor = createFamilySupervisor({ runtimePath, ownerDirectory: dir, spawnImpl: () => child });
+  const starting = assert.rejects(supervisor.start(), /process error/);
+  const stopping = assert.rejects(supervisor.close(), /Could not confirm supervisor shutdown/);
+  child.emit("error", Error("synthetic failed spawn"));
+  child.emit("close", -1);
+  t.mock.timers.tick(10000);
+  await Promise.all([starting, stopping]);
+  assert.equal(supervisor.status().active, false);
+  await assert.rejects(supervisor.start(), /shutting down/);
 });
