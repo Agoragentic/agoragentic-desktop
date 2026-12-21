@@ -1,17 +1,18 @@
-# Agoragentic Desktop 0.19.34
+# Agoragentic Desktop 0.19.35
 
 ## Voice portraits
 
-During a live voice call, the agent’s animal reacts to the volume of its reply. Select **Call portrait** or use the previous and next buttons to switch between 100 animals, a paper owl and the voice orb. This changes only the current call’s appearance. The voice and conversation stay the same.
+All 100 animal portraits now move their mouths as the agent speaks. The animation follows the volume and frequencies of the reply, so it approximates speech sounds and closes during pauses. Interrupt the reply and the animation stops.
 
-The animation uses the artwork already on your computer. It follows loudness and pauses, without matching individual speech sounds. Live voice still sends audio to xAI and saves the transcript in the conversation.
+The poses are bundled with Desktop. No audio goes to fal.ai for animation. Live voice calls still use xAI and save the transcript in your conversation. Desktop now ends the call if its window closes or the renderer exits.
 
-## Room activity
+## Playback and readability
 
-An agent nods once when its task finishes successfully. Separate indicators show work in progress, waiting, review, uncertain delivery, errors and stopped tasks. Text remains available when motion is off. Portraits respect reduced motion, Game Mode and power-saving settings.
+- Portrait videos can resume from the requested part of the clip. This fixes interrupted playback seen when opening or restoring the window.
+- The GitHub sign-in button now has a dark background and a white label in light mode. Keyboard focus and disabled states are easier to see.
 
 ## Updating
 
-Choose **Restart to Update** when Desktop offers the update. Your workspace and model choices stay in place. For a fresh install, use [Desktop downloads](https://agoragentic.com/desktop/).
+Choose **Restart to Update** when Desktop offers the update. Keep your current installation and workspace in place. For a fresh install, use [Desktop downloads](https://agoragentic.com/desktop/).
 
 The Windows installer is unsigned. The stable Apple Silicon release requires Developer ID signing and notarization. Desktop verifies the signed update manifest and package hashes on both platforms.
