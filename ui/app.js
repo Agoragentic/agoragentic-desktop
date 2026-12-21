@@ -39,6 +39,7 @@ import { mountProviders } from "./providers.js";
 import { mountMarket } from "./market.js";
 import { mountProjects } from "./projects.js";
 import { mountAutopilot } from "./autopilot.js";
+import { mountAgentFamilies } from "./agent-families.js";
 import { mountDictation } from "./dictation.js";
 import { openRoomDetails } from "./conversation-context.js";
 
@@ -95,6 +96,7 @@ let currentDictation, currentActivity, currentAttachments, currentMentions;
 const labels = {
   goals:"Prime goals",profile:"Wiki",agents:"Agents",meetings:"Meetings",runtimes:"Runtimes",rooms:"Rooms & library",assistant:"Assistant tools",
   autopilot: "Agent activity",
+  families: "Agent families",
   chat: "Messages",
   work: "Work",
   market: "Marketplace",
@@ -431,6 +433,7 @@ async function navigate(name, integrationId, { historyScroll } = {}) {
     if (name==="rooms")return await mountRoomLibrary(root,app,{createAgent:openCreateAgent});
     if (name==="assistant")return await mountAssistantTools(root,app);
     if (name === "autopilot") return await mountAutopilot(root, app);
+    if (name === "families") return await mountAgentFamilies(root, app);
     if (name === "setup") {
       root.classList.add("setup-view");
       return mountSetup(root, { ...app, onFinish: () => navigate("chat"), onExit: previous === "settings" || previous === "models" ? () => navigate(previous) : undefined });

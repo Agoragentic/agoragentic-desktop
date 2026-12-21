@@ -1,4 +1,7 @@
 "use strict";
+// Keep the owner bearer in the main process only. Drop it before starting any child process.
+const familyOwnerToken = process.env.AGORAGENTIC_FAMILY_TOKEN || "";
+delete process.env.AGORAGENTIC_FAMILY_TOKEN;
 require("./console-pipes.cjs").guardConsolePipes();
 const {
   app,
@@ -52,6 +55,7 @@ const { createPtcV2 } = require("./ptc-v2.cjs");
 const { createAgentWorkflows } = require("./agent-workflows.cjs");
 const { createAgentMemory } = require("./agent-memory.cjs");
 const { createPlatforms } = require("./platforms.cjs");
+const { createAgentFamilies } = require("./agent-families.cjs");
 const { createAccountOAuth } = require("./account-oauth.cjs");
 const { createNotionHosted } = require("./notion-hosted.cjs");
 const root = path.join(__dirname, "..");
@@ -1082,6 +1086,9 @@ async function start() {
     decrypt,
     saveMarkdown: projectIO.saveMarkdown,
   });
+  // Governed family controls stay on the local loopback and use an owner token
+  // supplied to the main process. The renderer never receives the token.
+  const agentFamilies = createAgentFamilies({ token: familyOwnerToken });
   function saveConnectorCredential({ provider, token }) {
     if (
       !connectorIds.has(provider) ||
@@ -2165,6 +2172,7 @@ async function start() {
     googleWorkspace: googleWorkspace.rpc,
     managed: managed.rpc,
     platforms,
+    agentFamilies: agentFamilies.rpc,
     market: (a, p) => market(a, p),
     projects:async(a,p)=>a==="setAgentModel"?projects(a,{id:p?.id,model:p?.choice?.kind==="default"?null:await resolveModelChoice(p?.choice||{})}):projects(a,p),
     settings,
