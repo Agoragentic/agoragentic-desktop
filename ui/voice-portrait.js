@@ -3,6 +3,7 @@ import { PORTRAIT_NAMES } from "./agent-portraits-100.js";
 import { avatarElement, portraitIndex, setAvatarWorking } from "./avatar-gen.js";
 import { observePortraitGestures } from "./avatar-video.js";
 import { voiceOwl } from "./voice-owl.mjs";
+import { createSpeechStrip } from "./voice-shapes.js";
 
 export function createVoicePortrait(seed, playback) {
   const face = document.createElement("div");
@@ -28,7 +29,33 @@ export function createVoicePortrait(seed, playback) {
   let analyser, samples, animal, orb;
   let pose = "idle", motion = false, disposed = false, hasOutput = false;
   let frame = null, last = -Infinity, power = 0, shown = 0;
+  // One strip, loaded only for the selected animal during audible replies.
+  // Replacing the canvas releases its decoder rather than drawing over video.
+  let strip, painting = false;
+  function restoreLoop() {
+    if (!painting) return;
+    painting = false;
+    if (disposed) return;
+    const id = Number(choice.value);
+    animal = avatarElement(id, PORTRAIT_NAMES[id - 1], { talking: pose === "speaking" });
+    face.replaceChildren(animal);
+  }
+  function paintSpeech(target) {
+    if (!animal || strip === null) return;
+    try {
+      strip ??= createSpeechStrip(Number(choice.value), animal.title, analyser, playback.sampleRate);
+      if (strip?.paint(target) && !painting) {
+        animal._avatarLoop?.release();
+        face.replaceChildren(strip.canvas);
+        painting = true;
+      }
+    } catch {
+      strip = null;
+      restoreLoop();
+    }
+  }
   function clearMeter() {
+    restoreLoop();
     if (frame !== null) cancelAnimationFrame(frame);
     frame = null;
     last = -Infinity;
@@ -44,6 +71,7 @@ export function createVoicePortrait(seed, playback) {
     analyser = playback.createAnalyser?.();
     if (analyser) {
       analyser.fftSize = 512;
+      analyser.smoothingTimeConstant = .2;
       samples = new Float32Array(analyser.fftSize);
     }
   } catch { detachMeter(); }
@@ -60,6 +88,7 @@ export function createVoicePortrait(seed, playback) {
       samples.fill(0);
       const rms = Math.sqrt(sum / samples.length);
       const target = Number.isFinite(rms) && rms >= .006 ? Math.min(1, 6 * rms) : 0;
+      paintSpeech(target);
       // A crisp onset and softer release, independent of display refresh rate.
       const tau = target > power ? 28 : 95;
       power += (target - power) * (1 - Math.exp(-elapsed / tau));
@@ -83,6 +112,8 @@ export function createVoicePortrait(seed, playback) {
   });
 
   function show() {
+    painting = false;
+    strip = undefined;
     animal?._avatarLoop?.release();
     animal = orb = null;
     if (choice.value === "orb") {
@@ -126,7 +157,7 @@ export function createVoicePortrait(seed, playback) {
       const talking = pose === "speaking";
       face.dataset.pose = pose = next;
       if (orb) orb.dataset.state = pose;
-      if (animal && talking !== (pose === "speaking")) setAvatarWorking(face, !talking);
+      if (animal && !painting && talking !== (pose === "speaking")) setAvatarWorking(face, !talking);
       updateMeter();
     },
     dispose() {
@@ -136,6 +167,7 @@ export function createVoicePortrait(seed, playback) {
       choice.onchange = null;
       releaseMotion?.();
       motion = false;
+      strip = undefined;
       detachMeter();
       animal?._avatarLoop?.release();
     }

@@ -230,6 +230,7 @@ async function start() {
       return new Response("Missing resource", { status: 404 });
     try {
       const bytes=await fs.promises.readFile(path.join(ui,name));
+      if (path.extname(name) === ".mp4") return require("./avatar-media.cjs").avatarMediaResponse(bytes, request.headers.get("range"));
       return new Response(bytes,{headers:{"Content-Type":mimeTypes[path.extname(name)]||"application/octet-stream","X-Content-Type-Options":"nosniff"}});
     } catch {
       return new Response("Workspace asset unavailable",{status:404});
@@ -1271,7 +1272,7 @@ async function start() {
   // Live voice with xAI (as Linger's Grok Live). The key stays here; audio passes through IPC.
   voiceLive=require("./voice-live.cjs").createVoiceLive({...store,encrypt,decrypt,
     holdMic:()=>voice.hold(),
-    emit:(ev)=>{if(mainWindow&&!mainWindow.isDestroyed())mainWindow.webContents.send("desk:voice-live",ev);},
+    emit:(ev)=>{if(mainWindow&&!mainWindow.isDestroyed()&&!mainWindow.webContents.isCrashed())mainWindow.webContents.send("desk:voice-live",ev);},
     context:(conversationId)=>{
       const st=store.getState(),c=st.conversations.find(x=>x.id===conversationId);
       const agent=c?personalAgents?.context(c,{hosted:true}):null;
@@ -2256,7 +2257,7 @@ async function start() {
   else mainWindow.removeMenu();
   for (const event of ["hide", "show", "minimize", "restore"]) mainWindow.on(event, sendModelState);
   mainWindow.on("hide", voice.cancel);
-  mainWindow.on("hide", () => voiceLive?.end("window hidden"));
+  voiceLive.bindWindow(mainWindow);
   mainWindow.webContents.on("render-process-gone", voice.cancel);
   const clearGoogleScreen = () => { googleWorkspace.close(); screenPrivacy.rendererGone(); };
   mainWindow.webContents.on("render-process-gone",clearGoogleScreen);

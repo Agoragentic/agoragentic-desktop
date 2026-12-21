@@ -6,10 +6,22 @@ const out=process.env.AG_ARTWORK_SMOKE_DIR || fs.mkdtempSync(path.join(root,".sm
 fs.mkdirSync(out,{recursive:true});
 let app;
 (async()=>{
-  app=await _electron.launch({executablePath:process.argv[2]||require("electron"),args:process.argv[2]?[]:[root],
-    env:{...process.env,ELECTRON_RUN_AS_NODE:undefined,AGORAGENTIC_DESKTOP_DATA:path.join(out,"profile")},timeout:45000});
+  app=await _electron.launch({executablePath:process.argv[2]||require("electron"),args:process.argv[2]?["--mute-audio"]:[root,"--mute-audio"],
+    env:{...process.env,ELECTRON_RUN_AS_NODE:undefined,AGORAGENTIC_DESKTOP_DATA:path.join(out,"profile")},
+    // Allow cold launches from external media without extending any interaction deadline.
+    timeout:process.env.AG_ARTWORK_COLD_START === "1" ? 300000 : 45000});
   const page=await app.firstWindow();page.setDefaultTimeout(20000);
   const windowHandle=await app.browserWindow(page);
+  const seek = await app.evaluate(async ({ net }) => {
+    const url = "workspace://desktop/avatar-loop-007-idle.mp4";
+    const full = await net.fetch(url);
+    const source = Buffer.from(await full.arrayBuffer());
+    const partial = await net.fetch(url + "?wake=1", {headers:{Range:"bytes=1024-2047"}});
+    const segment = Buffer.from(await partial.arrayBuffer());
+    return [full.status, partial.status, partial.headers.get("content-range"), source.length,
+      segment.length, segment.equals(source.subarray(1024,2048))];
+  });
+  assert.deepEqual(seek,[200,206,"bytes 1024-2047/"+seek[3],seek[3],1024,true]);
   // A fresh renderer can be ready while its native window is still occluded
   // behind the preceding smoke test. Exercise real clicks and visible frames.
   await windowHandle.evaluate(win => { if (win.isMinimized()) win.restore(); win.show(); win.focus(); });
@@ -27,6 +39,8 @@ let app;
   await page.getByRole("button",{name:"New conversation",exact:true}).last().click();
   const hero=page.locator('.workroom-cover');
   await hero.waitFor();
+  const githubWelcome = await require("./check-github-welcome.cjs").checkGithubWelcome(page, out);
+  await hero.scrollIntoViewIfNeeded();
   const resource = level => windowHandle.evaluate((win, level) => win.webContents.send("desk:resource-state", {level}), level);
   await page.evaluate(async () => {
     window.playbackProbe = (await import("./avatar-video.js")).avatarPlaybackState;
@@ -59,7 +73,10 @@ let app;
       const state = window.playbackProbe();
       const active = document.querySelector(".agent-artwork canvas[data-avatar-loop]");
       return state.frameLimit === 8 && state.streams === 1 && state.keys[0]===active.dataset.avatarLoop+":idle";
-    },null,{polling:50,timeout:5000});
+    },null,{polling:50,timeout:5000}).catch(async error => {
+      console.error("Limited portrait failed", reason, JSON.stringify(await page.evaluate(()=>window.playbackProbe())));
+      throw error;
+    });
     const sample = await page.evaluate(async sampleNumber => {
       const [active,...rest] = document.querySelectorAll(".agent-artwork canvas[data-avatar-loop]");
       const stills = rest.map(c=>c.toDataURL());
@@ -110,6 +127,9 @@ let app;
     assert.ok((await portrait.evaluate(c=>c.toDataURL()))===paused,field+" must stop portrait frames");
     await resume();
     await page.waitForFunction(key=>window.artworkPower?.[key]===false,field,{polling:100});
+    // A live constrained sample can otherwise land immediately after the
+    // restore and correctly reduce playback to one canvas during this check.
+    await afterLiveSample();
     await resource("normal");
     try {
       await page.waitForFunction(previous=>document.querySelector('.agent-artwork canvas[data-avatar-loop]')?.toDataURL()!==previous,paused);
@@ -183,6 +203,8 @@ let app;
       },"away");
     const restored = await page.evaluate(async ()=>(await import("./avatar-video.js")).avatarPlaybackState());
     console.log("Portrait restore cycle",cycle + 1,restored);
+    assert.deepEqual(restored.recentErrors.filter(e => e.kind === "media" && e.code === 3), [],
+      "decoder failed during startup or restore, even if playback recovered");
     restores.push(restored);
   }
   console.log("Game Mode and native minimize/restore playback passed on "+process.platform);
@@ -240,11 +262,20 @@ let app;
   await page.waitForFunction(()=>innerWidth<800);
   assert.equal(await page.evaluate(()=>document.documentElement.scrollWidth>innerWidth),false);
   await page.screenshot({path:path.join(out,'workspace-narrow.png')});
-  const voicePortraits = await require("./smoke-voice-portraits.cjs").checkVoicePortraits(page, out);
+  // The reduced-motion case also set the app preference to off in this
+  // isolated profile. Return it to default for the live waveform case.
+  await page.evaluate(()=>localStorage.removeItem("agoragentic.portraitMotion"));
+  const voicePortraits = await require("./smoke-voice-portraits.cjs").checkVoicePortraits(page, out, {
+    checkWaveform:true,
+    prepareWaveform:async () => { await afterLiveSample(); await resource("normal"); },
+  });
   // Exercise the foreground transition last, after the frame and layout captures.
   if (process.platform === "darwin") {
     await require("./smoke-mac-game-mode.cjs").checkForeground(page, windowHandle);
   }
-  fs.writeFileSync(path.join(out,'receipt.json'),JSON.stringify({status:'passed',platform:process.platform,voicePortraits,playback,media,restores,limitedRuns,roomOwners,realAgentWork:false,checks:['real-chat-empty-state','three-animal-portraits','video-frames-change-without-hover','constrained-and-game-mode-one-active-portrait','critical-pressure-ipc-pauses-and-resumes','all-portraits-advance-after-game-mode-and-four-restores','every-bundled-idle-and-working-clip-decodes','synthetic-working-transition','no-logo-scene','reduced-motion-stops-frames','light-and-dark','narrow-no-overflow']},null,2));
+  const decoderErrors = await page.evaluate(() => window.playbackProbe().recentErrors.filter(e=>e.code===3));
+  assert.deepEqual(decoderErrors, [], "portrait playback must not report a decoder failure");
+  console.log("Portrait media checks", JSON.stringify({seek, clips:media.length, restores:restores.length, decoderErrors}));
+  fs.writeFileSync(path.join(out,'receipt.json'),JSON.stringify({status:'passed',platform:process.platform,githubWelcome,seek,decoderErrors,voicePortraits,playback,media,restores,limitedRuns,roomOwners,realAgentWork:false,checks:['real-chat-empty-state','three-animal-portraits','video-frames-change-without-hover','constrained-and-game-mode-one-active-portrait','critical-pressure-ipc-pauses-and-resumes','all-portraits-advance-after-game-mode-and-four-restores','every-bundled-idle-and-working-clip-decodes','synthetic-working-transition','no-logo-scene','reduced-motion-stops-frames','light-and-dark','narrow-no-overflow']},null,2));
   console.log('Artwork smoke passed: '+out);
 })().catch(e=>{fs.writeFileSync(path.join(out,'failure.txt'),String(e.stack||e.message));console.error(e.stack||e.message);process.exitCode=1;}).finally(async()=>{await app?.close().catch(()=>{});});
