@@ -87,15 +87,18 @@ function openStore(directory, { persistent = false } = {}) {
   fs.mkdirSync(directory, { recursive: true, mode: 0o700 });
   const legacy = path.join(directory, "workspace.json"), file = path.join(directory, "workspace.sqlite");
   let db, state, freshWorkspace = false, revision = 0, transaction = false, closed = false;
+  function workspaceVersion(connection) {
+    const version = connection.prepare("PRAGMA user_version").get().user_version;
+    if (version > 1) throw Error("This workspace needs a newer Desktop version.");
+    if (version < 0) throw Error("Unsupported workspace database version.");
+    return version;
+  }
   const connect = () => {
     if (closed) throw Error("The workspace is closed.");
     if (!db) {
       prepareWorkspaceDatabase(file);
       db = new DatabaseSync(file);
-      db.exec("PRAGMA journal_mode=WAL; PRAGMA synchronous=FULL; PRAGMA busy_timeout=5000;");
-      const v = db.prepare("PRAGMA user_version").get().user_version;
-      if (v > 1) { db.close(); db = null; throw Error("This workspace needs a newer Desktop version."); }
-      db.exec(WORKSPACE_SCHEMA);
+      db.exec("PRAGMA busy_timeout=5000; PRAGMA journal_mode=WAL; PRAGMA synchronous=FULL;");
     }
     return db;
   };
@@ -126,11 +129,19 @@ function openStore(directory, { persistent = false } = {}) {
     for (const id of old.keys()) { connection.prepare("DELETE FROM messages WHERE chat=?").run(id); connection.prepare("DELETE FROM chats WHERE id=?").run(id); }
   }
   try {
-    const connection = connect(), meta = connection.prepare("SELECT revision FROM meta WHERE id=1").get();
-    if (meta) { revision = committedRevision(connection); state = load(connection); }
-    else {
+    const connection = connect();
+    // Serialize first opens, then recheck in case another process finished initialization.
+    // Existing profiles only need a consistent read snapshot. Never replace missing history.
+    connection.exec(workspaceVersion(connection) === 0 ? "BEGIN IMMEDIATE" : "BEGIN");
+    if (workspaceVersion(connection) === 1) {
+      revision = committedRevision(connection);
+      state = load(connection);
+    } else {
+      connection.exec(WORKSPACE_SCHEMA);
       const populated = ["fields", "chats", "messages"].some(table => connection.prepare(`SELECT 1 FROM ${table} LIMIT 1`).get());
-      if (populated || connection.prepare("PRAGMA user_version").get().user_version !== 0) committedRevision(connection);
+      if (populated || connection.prepare("SELECT 1 FROM meta LIMIT 1").get()) {
+        throw Error("Workspace commit marker is missing or invalid. Original files are preserved; restore a verified backup before continuing.");
+      }
       const original = fs.existsSync(legacy) ? fs.readFileSync(legacy) : null;
       freshWorkspace = !original;
       state = original ? JSON.parse(original.toString("utf8")) : { version: 1, conversations: [], settings: { provider: "starter", endpoint: "http://127.0.0.1:1234/v1", model: "" } };
@@ -145,10 +156,11 @@ function openStore(directory, { persistent = false } = {}) {
         if (!fs.readFileSync(target).equals(backupBytes)) throw Error("Workspace migration backup could not be verified.");
       }
       state.desktopProfile ??= { schema: 1, id: randomUUID(), backgroundOnClose: false, backup: migrationBackup };
-      connection.exec("BEGIN IMMEDIATE");
-      try { persist(connection, null, state); connection.prepare("INSERT INTO meta(id,revision) VALUES(1,0)").run(); connection.exec("PRAGMA user_version=1; COMMIT"); }
-      catch (error) { connection.exec("ROLLBACK"); throw error; }
+      persist(connection, null, state);
+      connection.prepare("INSERT INTO meta(id,revision) VALUES(1,0)").run();
+      connection.exec("PRAGMA user_version=1");
     }
+    connection.exec("COMMIT");
   } catch (error) { db?.close(); db = null; throw error; }
   finally { release(); }
   const listeners = new Set();
@@ -163,6 +175,7 @@ function openStore(directory, { persistent = false } = {}) {
       let connection, change;
       try {
         connection = connect(); connection.exec("BEGIN IMMEDIATE");
+        if (workspaceVersion(connection) !== 1) throw Error("Unsupported workspace database version.");
         const current = committedRevision(connection);
         if (current !== revision) { state = load(connection); revision = current; }
         change = stateDraft(state); const returned = mutator(change.draft);

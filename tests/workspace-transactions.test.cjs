@@ -140,3 +140,103 @@ test("read-only recovery reader verifies an explicit rolling SQLite snapshot", a
   assert.throws(() => readWorkspaceFile(missing, { verifyIntegrity: true }));
   assert.equal(fs.existsSync(missing), false);
 });
+
+const { DatabaseSync } = require("node:sqlite");
+const { openRecoverableStore } = require("../src/workspace-recovery.cjs");
+
+function workspace(t) {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), "desktop-startup-"));
+  t.after(() => fs.rmSync(dir, { recursive: true, force: true, maxRetries: 3 }));
+  return { dir, db: path.join(dir, "workspace.sqlite"), legacy: path.join(dir, "workspace.json") };
+}
+
+function tables(file) {
+  const reader = new DatabaseSync(file, { readOnly: true });
+  try {
+    return reader.prepare("SELECT name FROM sqlite_master WHERE type='table' ORDER BY name").all().map(row => row.name);
+  } finally { reader.close(); }
+}
+
+test("an interrupted import leaves no partial schema and preserves the original for retry", t => {
+  const { dir, db, legacy } = workspace(t);
+  const source = JSON.stringify({ version: 1, settings: { provider: "starter" },
+    conversations: [{ id: "existing", messages: [{ content: "history" }] }] });
+  fs.writeFileSync(legacy, source);
+  // Exit after writing workspace rows, before committing the revision marker.
+  const child = require("node:child_process").spawnSync(process.execPath, ["-e", `
+    const { DatabaseSync } = require("node:sqlite");
+    const prepare = DatabaseSync.prototype.prepare;
+    DatabaseSync.prototype.prepare = function (sql, ...args) {
+      if (sql.startsWith("INSERT INTO meta")) process.exit(17);
+      return prepare.call(this, sql, ...args);
+    };
+    require(process.argv[1]).openStore(process.argv[2]);
+  `, require.resolve("../src/store.cjs"), dir], { timeout: 30000, windowsHide: true, encoding: "utf8" });
+  assert.ifError(child.error);
+  assert.equal(child.status, 17, child.stderr);
+  assert.deepEqual(tables(db), []);
+  assert.equal(fs.readFileSync(legacy, "utf8"), source);
+  const store = openStore(dir, { persistent: true });
+  try {
+    assert.equal(store.freshWorkspace, false);
+    const state = store.getState();
+    assert.deepEqual(state.conversations, JSON.parse(source).conversations);
+    assert.equal(fs.readFileSync(path.join(dir, state.desktopProfile.backup), "utf8"), source);
+    assert.deepEqual(readWorkspaceSnapshot(dir), state);
+  } finally { store.close(); }
+});
+
+test("a missing history table in a committed profile prompts recovery without repairing it in place", async t => {
+  const { dir, db } = workspace(t);
+  const store = openStore(dir);
+  store.updateState(s => { s.conversations.push({ id: "a", messages: [{ content: "history" }] }); });
+  store.close();
+  const damaged = new DatabaseSync(db);
+  try { damaged.exec("DROP TABLE messages"); } finally { damaged.close(); }
+  let prompted = false;
+  const dialog = { async showMessageBox(options) {
+    prompted = true;
+    assert.equal(options.cancelId, 0);
+    return { response: 0 };
+  } };
+  await assert.rejects(openRecoverableStore(dir, { dialog }).then(opened => opened?.close()), /no such table: messages/);
+  assert.ok(prompted);
+  assert.deepEqual(tables(db), ["chats", "fields", "meta"]);
+});
+
+test("a second opener observes the completed first import after waiting for the writer", t => {
+  const { dir } = workspace(t);
+  const exec = DatabaseSync.prototype.exec;
+  let firstId;
+  // Place the other opener exactly between the version probe and writer acquisition.
+  const hook = t.mock.method(DatabaseSync.prototype, "exec", function (sql, ...args) {
+    if (sql === "BEGIN IMMEDIATE") {
+      hook.mock.restore();
+      const first = openStore(dir);
+      firstId = first.getState().desktopProfile.id;
+      first.updateState(state => { state.settings.model = "chosen"; });
+      first.close();
+    }
+    return exec.call(this, sql, ...args);
+  });
+  const second = openStore(dir);
+  try {
+    assert.ok(firstId);
+    assert.equal(second.freshWorkspace, false);
+    assert.equal(second.getState().desktopProfile.id, firstId);
+    assert.equal(second.getState().settings.model, "chosen");
+  } finally { second.close(); }
+});
+
+test("a reset workspace version cannot trigger another legacy import or a stale write", t => {
+  const { dir, db, legacy } = workspace(t);
+  const store = openStore(dir);
+  fs.writeFileSync(legacy, JSON.stringify({ version: 1, conversations: [], settings: { provider: "legacy" } }));
+  const damaged = new DatabaseSync(db);
+  try { damaged.exec("PRAGMA user_version=0"); } finally { damaged.close(); }
+  assert.throws(() => openStore(dir), /commit marker/);
+  let ran = false;
+  assert.throws(() => store.updateState(() => { ran = true; }), /Unsupported workspace database version/);
+  assert.equal(ran, false);
+  store.close();
+});
