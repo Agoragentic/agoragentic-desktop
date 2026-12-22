@@ -5,6 +5,7 @@ const fs = require("node:fs");
 const http = require("node:http");
 const { chromium } = require("playwright-core");
 const { createAgentFamilies } = require("../src/agent-families.cjs");
+const { createFamilyRevokeStorage } = require("../src/family-revoke-storage.cjs");
 
 const root = "11111111-1111-4111-8111-111111111111";
 const child = "22222222-2222-4222-8222-222222222222";
@@ -75,7 +76,7 @@ test("rendered Agent families navigation uses the synthetic bridge and loopback 
     window.mountAgentFamilies = (await import(url)).mountAgentFamilies;
     URL.revokeObjectURL(url);
   }, source);
-  await page.evaluate(async () => { const app = { agentFamilies: (action, input) => window.familyRpc(action, input) }; window.familyCleanup = await window.mountAgentFamilies(document.querySelector("#root"), app); });
+  await page.evaluate(async () => { const app = { agentFamilies: (action, input) => action === "familyRevokeState" ? [] : window.familyRpc(action, input) }; window.familyCleanup = await window.mountAgentFamilies(document.querySelector("#root"), app); });
   await page.getByRole("button", { name: "Inspect" }).click();
   await page.getByText("Root", { exact: true }).waitFor();
   assert.equal(await page.getByRole("status").getAttribute("aria-live"), "polite");
@@ -92,6 +93,7 @@ test("rendered Agent families navigation uses the synthetic bridge and loopback 
   await page.evaluate(async () => {
     window.familyCleanup();
     const app = { async agentFamilies(op, input) {
+      if (op === "familyRevokeState") return [];
       if (op === "list") return { families: [{rootId: "A"}, {rootId: "B"}] };
       if (op === "control") return new Promise(resolve => { window.finishA = resolve; });
       return { rootId: input.rootId, agents: [{ id: input.rootId, state: "active" }] };
@@ -116,6 +118,7 @@ test("rendered Agent families navigation uses the synthetic bridge and loopback 
     window.mode = "active";
     window.commands = 0;
     const app = { async agentFamilies(op, input) {
+      if (op === "familyRevokeState") return [];
       if (op === "list") return { families: [{ rootId: "A" }, { rootId: "B" }] };
       if (op === "control") {
         window.commands++;
@@ -125,6 +128,8 @@ test("rendered Agent families navigation uses the synthetic bridge and loopback 
       const member = { state: window.mode === "active" ? "active" : "revoked", remaining: 0, deploymentState: "stopped", workerId: null };
       const agents = [{ ...member, id: input.rootId }];
       if (input.rootId === "A" && window.mode !== "missing") agents.push({ ...member, id: "C", parent: "A", workerId: window.mode === "worker" ? "working" : null });
+      if (window.mode === "new" || window.mode === "complete") agents.push({ ...member, id: "D", parent: "C", state: window.mode === "new" ? "active" : "revoked" });
+      if (window.mode === "moved") { agents[1].parent = null; agents[0].state = "active"; }
       return { rootId: input.rootId, ownerId: window.mode === "owner" ? "unrelated" : "owner", agents };
     } };
     return window.mountAgentFamilies(document.querySelector("#root"), app).then(stop => { window.familyCleanup = stop; });
@@ -140,13 +145,14 @@ test("rendered Agent families navigation uses the synthetic bridge and loopback 
   const warning = page.getByText("Revoke outcome unresolved", { exact: true });
   await warning.waitFor();
   await page.getByRole("heading", {name: "Family B"}).waitFor();
-  for (const mode of ["missing", "worker", "owner", "complete"]) {
+  for (const mode of ["missing", "worker", "owner", "new", "moved", "complete"]) {
     await page.evaluate(value => { window.mode = value; }, mode);
     await page.getByRole("button", { name: "Read-only reconcile" }).click();
     if (mode === "complete") await warning.waitFor({ state: "hidden" });
     else {
       await page.getByRole("status").filter({ hasText: "Revocation remains unresolved" }).waitFor();
       assert.equal(await warning.count(), 1);
+      if (mode === "moved") assert.equal(await page.getByRole("button", { name: "Revoke" }).first().isDisabled(), true);
     }
   }
   assert.equal(await page.evaluate(() => window.commands), 1);
@@ -164,15 +170,18 @@ test("keeps an interrupted revoke unresolved until a read-only exact-branch chec
   const page = await browser.newPage();
   let phase = "active";
   let controlCalls = 0;
+  const familyState = { agentFamilyUnresolved: [] };
+  const familyStorage = createFamilyRevokeStorage({ store: { getState: selector => structuredClone(selector(familyState)), updateState(mutator) { mutator(familyState); } } });
   page.on("dialog", dialog => dialog.accept());
   try {
     await page.setContent("<main id='root'></main>");
     await page.evaluate(async code => { const url = URL.createObjectURL(new Blob([code], { type: "text/javascript" })); window.mountAgentFamilies = (await import(url)).mountAgentFamilies; URL.revokeObjectURL(url); }, source);
     await page.exposeFunction("familyRpc", async (action, input) => {
+      if (action === "familyRevokeState") return familyStorage.snapshot();
       if (action === "supervisorStatus") return { mode: "external", state: "running", active: true };
       if (action === "list") return { supervisor: { authority: "sqlite", accepting: true }, families: [{ rootId: root, goal: "A", state: phase }] };
       if (action === "snapshot") return { rootId: root, ownerId: "owner", agents: [{ id: root, state: phase, depth: 0, goal: "A", deploymentState: phase === "revoked" ? "stopped" : "running", workerId: null, remaining: phase === "revoked" ? 0 : 2 }], receipts: [] };
-      if (action === "control") { controlCalls++; throw Error("Family revoke outcome is unresolved. Do not retry."); }
+      if (action === "control") { controlCalls++; if (input.familyIntent) familyStorage.remember(input.familyIntent); throw Error("Family revoke outcome is unresolved. Do not retry."); }
       throw Error("unexpected");
     });
     await page.evaluate(async () => { const app = { agentFamilies: (op, input) => window.familyRpc(op, input) }; window.familyCleanup = await window.mountAgentFamilies(document.querySelector("#root"), app); });
@@ -215,6 +224,7 @@ test("renders multi-family service controls and the governed deployment form", a
     const deployments = [], controls = [];
     const writerEpoch = "33333333-3333-4333-8333-333333333333";
     await page.exposeFunction("familyRpc", async (action, input) => {
+      if (action === "familyRevokeState") return [];
       if (action === "supervisorStatus") return { mode: "external", state: "running", active: true, runtimeConfigured: false };
       if (action === "list") return { supervisor: { writerEpoch, authority: "postgresql", transport: "mtls", workerPool: "0123456789abcdef0123456789abcdef", workerPlacement: "attached", activeWorkers: 1, maxWorkers: 2, unavailable: 0, families: 2, accepting: true, observedAt: "2026-12-21T18:00:00.000Z" }, families: [{ rootId: root, goal: "A", state: "active" }, { rootId: child, goal: "B", state: "paused" }] };
       if (action === "snapshot") return { writerEpoch, rootId: root, ownerId: "owner", workerPlacement: "attached", authority: "postgresql", transport: "mtls", workerPool: "0123456789abcdef0123456789abcdef", observedAt: "2026-12-21T18:00:00.000Z", revision: 9, agents: [{ id: root, state: "active", depth: 0, goal: "A", tools: ["read"], scopes: ["source"], permissions: { tools: ["read"] } }], receipts: [] };

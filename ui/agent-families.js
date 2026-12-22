@@ -3,8 +3,18 @@ const button = (text, handler, cls = "btn") => { const e = make("button", text, 
 const esc = value => String(value ?? "");
 
 // Navigation replaces the entire page root. Keep unresolved IDs in this
-// renderer session only. Never save bearer tokens, replies or family goals.
+// renderer session and merge the main process recovery record. Never save
+// bearer tokens, replies or family goals.
 const unresolved = new Map();
+const MAX_WARNINGS = 128; // 64 profile entries plus 64 memory-only entries
+let trackingLimited = false;
+function track(item) {
+  if ((!unresolved.has(item.key) && unresolved.size >= MAX_WARNINGS) || item.knownIds.length > 512) {
+    trackingLimited = true;
+    return;
+  }
+  unresolved.set(item.key, item);
+}
 
 export async function mountAgentFamilies(root, app) {
   const page = make("div", "", "agent-families-page");
@@ -18,10 +28,11 @@ export async function mountAgentFamilies(root, app) {
   let selected = null, selectedData = null, busy = false, editing = false, refreshSerial = 0, refreshing = false;
   let supervisor = null, supervisorInfo = null, canDeploy = false, changing = false;
   let stale = false;
+  let storageWarning = "";
   deploy.disabled = true;
   const identityKey = value => JSON.stringify([value?.authority || "sqlite", value?.transport || null, value?.workerPool || null, value?.writerEpoch || null, value?.ownerId || null]);
-  const pendingKey = (data, target) => JSON.stringify([identityKey(data), data.rootId, target]);
-  const pendingFor = rootId => [...unresolved.values()].some(item => item.rootId === rootId);
+  const pendingKey = (data, target) => `${identityKey(data)}|${data.rootId}|${target}`;
+  const pendingFor = rootId => trackingLimited || [...unresolved.values()].some(item => item.rootId === rootId);
   function markStale() {
     stale = true;
     for (const item of unresolved.values()) item.readyToConfirm = false;
@@ -53,6 +64,24 @@ export async function mountAgentFamilies(root, app) {
   function unresolvedError(error) {
     return error?.code === "FAMILY_ACTION_UNRESOLVED" || error?.effectStatus === "unknown" || /revoke outcome is unresolved/i.test(String(error?.message || ""));
   }
+  async function restoreUnresolved() {
+    for (const pending of unresolved.values()) pending.readyToConfirm = false;
+    try {
+      const saved = await app.agentFamilies("familyRevokeState");
+      for (const item of Array.isArray(saved?.rows) ? saved.rows : []) {
+        if (!item || item.key !== `${item.identity}|${item.rootId}|${item.target}` || !Array.isArray(item.knownIds)) continue;
+        const prior = unresolved.get(item.key);
+        if (prior?.sending) continue;
+        const knownIds = [...new Set([...(prior?.knownIds || []), ...item.knownIds])];
+        track({ ...item, knownIds, readyToConfirm: false, sending: false });
+      }
+      if (saved?.trackingLimited) trackingLimited = true;
+      if (saved?.warning) storageWarning = saved.warning;
+    } catch (error) {
+      storageWarning = "Could not restore interrupted family revoke state. Verify the owner receipts.";
+      setStatus(storageWarning, true);
+    }
+  }
   function freshRevokeInspection(data, pending) {
     if (!data || stale || !pending?.readyToConfirm || identityKey(data) !== pending.identity) return false;
     if ((data.revision ?? null) !== (pending.inspectedRevision ?? null)) return false;
@@ -73,13 +102,18 @@ export async function mountAgentFamilies(root, app) {
       stale = false;
       selected = pending.rootId;
       selectedData = data;
+      if (data.trackingLimited) trackingLimited = true;
+      if (data.familyRevokeWarning) storageWarning = data.familyRevokeWarning;
       if (exactRevocation(data, pending)) {
         if (unresolved.get(pending.key) === pending) unresolved.delete(pending.key);
         setStatus("Revocation confirmed for the exact branch under the pinned owner identity.");
       } else {
         const ids = data.agents.map(agent => agent?.id).filter(Boolean);
-        pending.readyToConfirm = ids.length === data.agents.length && new Set(ids).size === ids.length &&
-          pending.knownIds.length > 0 && pending.knownIds.every(id => ids.includes(id));
+        const branch = branchFor(data, pending.target);
+        const ready = ids.length === data.agents.length && new Set(ids).size === ids.length &&
+          pending.knownIds.length > 0 && pending.knownIds.every(id => branch.some(agent => agent.id === id));
+        pending.readyToConfirm = ready;
+        pending.inspectedIdentity = identityKey(data);
         pending.inspectedRevision = data.revision ?? null;
         pending.inspectedIds = ids;
         setStatus("Revocation remains unresolved. Do not retry. Inspect the owner receipts and stop affected workers manually if needed.", true);
@@ -120,6 +154,8 @@ export async function mountAgentFamilies(root, app) {
   function setStatus(text, error = false) { status.textContent = text; status.className = error ? "status chat-error" : "status"; }
   function renderService() {
     service.replaceChildren();
+    if (trackingLimited) service.append(make("p", "Revoke tracking is full. Some targets may be missing. Verify all owner receipts and restart Desktop before normal controls.", "chat-error"));
+    else if (storageWarning) service.append(make("p", storageWarning, "chat-error"));
     for (const pending of unresolved.values()) {
       if (pending.sending) continue;
       const warning = make("div", "", "agent-family-alert");
@@ -321,6 +357,8 @@ export async function mountAgentFamilies(root, app) {
       if (data.rootId !== rootId) throw Error("The selected family changed. Inspect it again.");
       stale = false;
       selectedData = data;
+      if (data.trackingLimited) trackingLimited = true;
+      if (data.familyRevokeWarning) { storageWarning = data.familyRevokeWarning; renderService(); }
       renderDetail(data);
       if (!quiet) setStatus("");
       return true;
@@ -367,26 +405,31 @@ export async function mountAgentFamilies(root, app) {
       key, rootId, target, identity: identityKey(selectedData), sending: true,
       knownIds: [...new Set([...(prior?.knownIds || []), ...branchFor(selectedData, target).map(agent => agent.id)])],
     } : null;
-    if (intent) unresolved.set(key, intent);
+    if (intent) track(intent);
     let message, failed = false, result;
     try {
       const expectedRevision = selectedData?.authority === "postgresql" && action !== "revoke" ? selectedData.revision : undefined;
       const writer = expectedRevision === undefined ? undefined : selectedData.writerEpoch;
       result = await app.agentFamilies("control", { rootId, target, action,
+        ...(intent ? { familyIntent: intent } : {}),
         ...(expectedRevision === undefined ? {} : { expectedRevision }),
         ...(writer ? { expectedWriter: writer } : {}) });
       if (intent) {
+        if (result?.trackingLimited) trackingLimited = true;
+        if (result?.familyRevokeWarning) storageWarning = result.familyRevokeWarning;
         if (!exactRevocation(result, intent)) {
           failed = true;
           message = "Revocation remains unresolved. Inspect the owner receipts.";
         } else {
-          unresolved.delete(key);
+          if (unresolved.get(key) === intent) unresolved.delete(key);
           message = "Revocation confirmed for the exact branch under the pinned owner identity.";
         }
       } else message = result?.reason || result?.message || `${action} completed.`;
     } catch (e) {
       message = e.message === "stale_revision" ? "The family changed. Review the latest state before trying again." : e.message;
       failed = true;
+      if (intent && /tracking is full/i.test(String(e.message || ""))) trackingLimited = true;
+      if (intent && /memory-only/i.test(String(e.message || ""))) storageWarning = "The profile could not save all warnings. Memory-only warnings are lost on restart. Verify owner receipts before closing Desktop.";
       if (intent && unresolvedError(e)) message = "Revocation remains unresolved. Inspect the owner receipts.";
     } finally {
       if (intent) intent.sending = false;
@@ -445,6 +488,7 @@ export async function mountAgentFamilies(root, app) {
       if (!editing) renderDetail(selectedData);
     } finally { refreshing = false; }
   }
+  await restoreUnresolved();
   await refresh();
   const timer = setInterval(() => { if (!page.isConnected) clearInterval(timer); else refresh().catch(() => {}); }, 5000);
   return () => clearInterval(timer);

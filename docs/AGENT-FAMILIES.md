@@ -52,16 +52,31 @@ A changed or missing epoch in a pinned session stops normal operation. Verify
 the new controller with its operator and restart Desktop to review it. Inspect
 any interrupted deployment or action before retrying. A lost or malformed
 emergency revoke response shows **Revoke outcome unresolved**.
-Desktop keeps the original root and target visible across page navigation
-in the same renderer session. Record the IDs before closing or reloading
-the app. It makes no automatic second POST and disables ordinary controls
+Desktop writes a bounded recovery record in the private profile before sending
+the revoke. The record contains only the root, target, owner and backend
+identity, writer epoch, pool and known descendant IDs. It contains no bearer
+token, goal, source or task data. The warning is restored after an app restart
+with confirmation readiness cleared. It makes no automatic second POST and disables ordinary controls
 for that family. Use **Read-only reconcile** to inspect the pinned branch
 before another explicit confirmation for that target. Other branches retain
-emergency revoke.
+emergency revoke. After a verified change of writer, an old warning stays
+pinned to the prior identity. It cannot certify the new writer's response
+or block a separately confirmed emergency stop under the new identity.
+Reconcile the original incident with the operator.
+The profile holds up to 64 unresolved branches with up to 512 known IDs
+each. If the profile cannot be written or is full, Desktop keeps a memory-only
+warning, labels that condition clearly and still allows the explicitly
+confirmed emergency stop. A restart cannot restore a memory-only record, so
+inspect the owner service before closing Desktop. The main process can hold
+up to 64 additional branch records in memory. If tracking fills up, Desktop
+preserves the existing records, displays a session warning and blocks ordinary
+family controls. Further emergency stops still go through, but targets may
+be absent from the list. Record each such target separately and reconcile
+all owner receipts before restarting. Reinspect any restored warnings.
 The warning clears only when the returned detail has the same root, backend
 identity and pinned writer epoch (where present), and every agent in the exact
 target branch is `revoked`. Known descendants must still be present with unique
-IDs. Every member must report a stopped deployment, no assigned worker
+IDs. This includes checks on newly observed descendants. Every member must report a stopped deployment, no assigned worker
 and zero remaining turns. Otherwise inspect owner receipts and stop affected workers manually if
 needed. Separate unresolved branches remain visible together. Existing
 PostgreSQL controllers without an epoch remain usable and display a notice that
