@@ -63,16 +63,18 @@ emergency revoke. After a verified change of writer, an old warning stays
 pinned to the prior identity. It cannot certify the new writer's response
 or block a separately confirmed emergency stop under the new identity.
 Reconcile the original incident with the operator.
-The profile holds up to 64 unresolved branches with up to 512 known IDs
-each. If the profile cannot be written or is full, Desktop keeps a memory-only
-warning, labels that condition clearly and still allows the explicitly
-confirmed emergency stop. A restart cannot restore a memory-only record, so
-inspect the owner service before closing Desktop. The main process can hold
-up to 64 additional branch records in memory. If tracking fills up, Desktop
-preserves the existing records, displays a session warning and blocks ordinary
-family controls. Further emergency stops still go through, but targets may
-be absent from the list. Record each such target separately and reconcile
-all owner receipts before restarting. Reinspect any restored warnings.
+Desktop can track up to 128 unresolved branches across all owners in one
+profile, with up to 512 known IDs each. With a writable profile all 128
+survive restart. Older versions can read only 64. Reconcile pending targets
+before switching to an older build. Never discard a profile to clear a warning.
+
+If saving fails, new warnings can be memory-only. Record the targets and
+check the owner service before closing Desktop. On reaching 128, record
+additional stops separately. If tracking overflows, Desktop preserves the
+prior records, displays a session warning and blocks ordinary controls.
+Explicitly confirmed emergency stops still go through. Reconcile all owner
+receipts before restarting and reinspect the restored warnings.
+
 The warning clears only when the returned detail has the same root, backend
 identity and pinned writer epoch (where present), and every agent in the exact
 target branch is `revoked`. Known descendants must still be present with unique

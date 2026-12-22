@@ -55,7 +55,8 @@ test("refuses malformed state, duplicate IDs, missing target and silent capacity
   }
   fullStorage.remember(intent);
   fullStorage.remember({ ...intent, target: child, knownIds: [child] });
-  assert.match(fullStorage.snapshot().warning, /Too many unresolved/);
+  assert.equal(fullStorage.snapshot().warning, null);
+  assert.equal(createFamilyRevokeStorage({ store: full.store }).snapshot().rows.length, 66);
   assert.equal(fullStorage.snapshot().rows.length, 66);
   for (const row of fullStorage.snapshot().rows.slice(0, 2)) fullStorage.observe(detail([stopped(row.target)]));
   assert.equal(fullStorage.snapshot().warning, null);
@@ -140,7 +141,7 @@ test("takes concurrent warnings from the committed profile inside the write tran
   }
 });
 
-test("bounds volatile overflow, keeps prior targets and still delivers an emergency stop", async () => {
+test("bounds persisted overflow, keeps prior targets and still delivers an emergency stop", async () => {
   const { store } = fake();
   const storage = createFamilyRevokeStorage({ store });
   const ids = Array.from({ length: 128 }, (_, i) => `00000000-0000-4000-8000-${String(i + 1).padStart(12, "0")}`);
@@ -151,7 +152,61 @@ test("bounds volatile overflow, keeps prior targets and still delivers an emerge
   const result = storage.snapshot();
   assert.equal(result.trackingLimited, true);
   assert.deepEqual(result.rows.map(item => item.target), ids);
-  assert.equal(createFamilyRevokeStorage({ store }).snapshot().rows.length, 64);
+  assert.equal(createFamilyRevokeStorage({ store }).snapshot().rows.length, 128);
   await assert.rejects(storage.dispatch(service, "control", { action: "resume", rootId: child, target }), /unresolved/);
   assert.equal(calls, 1);
+});
+
+test("keeps all 128 warnings after exit in the middle of a revoke", () => {
+  const directory = fs.mkdtempSync(path.join(os.tmpdir(), "family-exit-"));
+  let store;
+  try {
+    const previous = Array.from({ length: 127 }, (_, i) => {
+      const id = `00000000-0000-4000-8000-${String(i + 1).padStart(12, "0")}`;
+      return { identity, key: `${identity}|${id}|${id}`, rootId: id, target: id, knownIds: [id] };
+    });
+    store = openStore(directory, { persistent: true });
+    store.updateState(state => { state.agentFamilyUnresolved = previous; });
+    store.close();
+    store = null;
+    // Exit as soon as the control is dispatched, without a reply or a clean close.
+    const result = require("node:child_process").spawnSync(process.execPath, ["-e", `
+      const store = require(process.argv[1]).openStore(process.argv[3], { persistent: true });
+      const storage = require(process.argv[2]).createFamilyRevokeStorage({ store });
+      const payload = JSON.parse(process.argv[4]);
+      storage.dispatch({ rpc() { process.exit(17); } }, "control", payload);
+    `, require.resolve("../src/store.cjs"), require.resolve("../src/family-revoke-storage.cjs"),
+    directory, JSON.stringify({ action: "revoke", rootId: root, target, familyIntent: intent })],
+    { windowsHide: true, timeout: 15000 });
+    assert.equal(result.status, 17, result.stderr?.toString());
+    store = openStore(directory, { persistent: true });
+    const restored = createFamilyRevokeStorage({ store });
+    assert.match(restored.snapshot().warning, /128/);
+    assert.deepEqual(restored.snapshot().rows, [...previous, { ...intent, key: `${identity}|${root}|${target}` }]);
+    restored.remember({ ...intent, knownIds: [target] });
+    restored.observe(detail([stopped(target)]));
+    assert.equal(restored.snapshot().trackingLimited, false);
+    assert.equal(restored.snapshot().rows.length, 128);
+    restored.observe(detail([stopped(target), stopped(child, target)]));
+    assert.deepEqual(createFamilyRevokeStorage({ store }).snapshot().rows, previous);
+    assert.equal(restored.snapshot().warning, null);
+  } finally {
+    store?.close();
+    fs.rmSync(directory, { recursive: true, force: true });
+  }
+});
+
+test("bounds volatile overflow while profile writes are unavailable", () => {
+  const store = { getState: () => [], updateState() { throw Error("disk unavailable"); } };
+  const storage = createFamilyRevokeStorage({ store });
+  for (let i = 1; i <= 128; i++) {
+    const id = `00000000-0000-4000-8000-${String(i).padStart(12, "0")}`;
+    storage.remember({ ...intent, target: id, knownIds: [id] });
+  }
+  const before = storage.snapshot();
+  assert.equal(before.rows.length, 128);
+  assert.match(before.warning, /memory-only/);
+  storage.remember(intent);
+  assert.equal(storage.snapshot().trackingLimited, true);
+  assert.deepEqual(storage.snapshot().rows, before.rows);
 });
