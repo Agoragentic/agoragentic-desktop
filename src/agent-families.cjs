@@ -8,6 +8,12 @@ const MAX_RESPONSE_BYTES = 1024 * 1024;
 const REQUEST_TIMEOUT_MS = 10000;
 const WORKER_POOL_RE = /^[0-9a-f]{32}$/;
 
+function deploymentReference(requestId) {
+  return typeof requestId === "string" && /^[A-Za-z0-9_-]{1,96}$/.test(requestId)
+    ? "sha256:" + require("node:crypto").createHash("sha256").update(JSON.stringify(requestId)).digest("hex")
+    : "unavailable";
+}
+
 function isIsoDate(value) {
   return typeof value === "string" && Number.isFinite(Date.parse(value)) && new Date(value).toISOString() === value;
 }
@@ -168,9 +174,7 @@ function createAgentFamilies({
       } catch (error) {
         if (error.httpStatus >= 400 && error.httpStatus < 500 && error.httpStatus !== 408) throw error;
         // Match the owner service's hashRef(string). Only the message crosses the preload bridge.
-        const ref = typeof requestId === "string" && /^[A-Za-z0-9_-]{1,96}$/.test(requestId)
-          ? "sha256:" + require("node:crypto").createHash("sha256").update(JSON.stringify(requestId)).digest("hex")
-          : "unavailable";
+        const ref = deploymentReference(requestId);
         throw Object.assign(Error("Unconfirmed family deployment. Request " + ref), {
           effectStatus: "unknown", code: "FAMILY_DEPLOY_UNRESOLVED",
         });
@@ -210,7 +214,7 @@ function createAgentFamilies({
     }
     throw Error("Unknown agent family action.");
   }
-  return { rpc };
+  return { rpc, identity: () => backendIdentity && { ...backendIdentity } };
 }
 
-module.exports = { ACTIONS, DEFAULT_ORIGIN, WORKER_POOL_RE, createAgentFamilies, validatePgDetail, validatePgPreview, validatePgSupervisor };
+module.exports = { ACTIONS, DEFAULT_ORIGIN, WORKER_POOL_RE, createAgentFamilies, deploymentReference, validatePgDetail, validatePgPreview, validatePgSupervisor };

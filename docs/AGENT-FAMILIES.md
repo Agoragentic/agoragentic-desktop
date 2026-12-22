@@ -23,16 +23,44 @@ values, budget, depth, child, TTL, and spawn-review settings. Child
 The optional `objective: "sum"` mode is offered by the form for verified
 integer source totals when supported by the installed runtime.
 
-If the deployment reply is lost, **Deployment unconfirmed** closes the form
-and refreshes the family list without sending a second deployment. Record
-the request reference before closing Desktop. The warning lasts for this
-renderer session only. Select **Inspect** on the original supervisor and
-compare the request reference, owner, writer and deployment receipt. A
-matching reference helps locate a request but cannot establish its outcome
-alone. An empty list does not rule out a late commit. Keep the warning until
-you reconcile with the owner service. Emergency revoke remains available.
-**I checked the owner receipts** dismisses the warning and allows a new
-mandate. It sends no request and grants no approval.
+After native confirmation, Desktop saves one pending deployment in the
+private profile's `agent-families/deployment-pending.json` before sending it.
+This record contains a version, a unique attempt ID, a hashed request
+reference, the supervisor mode, worker pool and writer epoch. It contains
+no goals, source text, tokens or approval. A failed save blocks sending.
+The record normally clears after the renderer receives the matching reply.
+
+If a reply is lost or Desktop exits, reopen the same profile and select
+**Agent families**. **Deployment unconfirmed** prevents another deployment,
+including after restarting the app. The warning can appear even if the
+request never reached the service. No request is replayed automatically.
+
+1. Check the original supervisor. Only restart a managed supervisor when it
+   is safe to resume eligible work. Keep a separate copy of the request
+   reference. Emergency revoke and inspection remain available.
+2. Select **Inspect** and compare the request reference, owner, root and
+   original deployment receipt. Check the pool and writer for shared workers.
+3. Choose **I checked the owner receipts**. Desktop reads the family again.
+   It clears the matching attempt only when the original accepted deployment
+   receipt matches the owner, root and mandate on that service. This grants
+   no approval and sends no deployment.
+
+An empty list cannot rule out a late commit. An unreadable record, a
+different supervisor mode or writer, or missing evidence keeps deployment
+blocked. The service shows only the last 100 receipts. If the first receipt
+is no longer visible or the request never committed, preserve the profile
+and have the owner reconcile the full authoritative ledger. Confirm that
+the request has finished, including any work still in flight. If the outcome
+remains uncertain, leave deployment blocked.
+
+After independently resolving that exact incident, the owner can select
+**Review a missing receipt…**. A separate native dialog defaults to **Keep
+blocked**. Desktop checks the service and root list before and after this
+confirmation. It preserves the record as `deployment-owner-reviewed-<attempt>.json`.
+This is an owner decision. It does not certify absence, replay a mandate,
+approve a deployment or stop any existing family. A different profile or
+an older build may lack the warning. Do not use either to retry an uncertain
+request.
 
 The renderer receives only the bounded `agentFamilies` RPC. It never receives
 the owner token, runtime path, child process, or filesystem path used by the
