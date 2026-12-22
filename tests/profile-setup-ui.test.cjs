@@ -118,7 +118,13 @@ test("all seven profiles generate separate prompts and preview-only commands on 
   assert.equal(view.select.value, "explorer");
   assert.deepEqual(view.select.children.map(option => option.value), ids);
   assert.ok(view.prompt.readOnly && view.command.readOnly);
-  assert.ok(view.nodes.some(n => n.textContent?.includes("1.8.0 is unpublished")));
+  assert.equal(view.command.attributes["aria-label"], "Agoragentic 1.8.0 preview command");
+  const guidance = view.nodes.map(node => node.textContent).join(" ");
+  assert.match(guidance, /1\.8\.0 is available on npm/);
+  assert.match(guidance, /authorized project/);
+  assert.match(guidance, /Get permission first because npx may download the package/);
+  assert.match(guidance, /without applying the profile/);
+  assert.doesNotMatch(guidance, /unpublished|wait for release/i);
   const goals = new Set();
   for (const id of ids) {
     view.choose(id);
