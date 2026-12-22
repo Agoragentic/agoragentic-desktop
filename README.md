@@ -62,7 +62,7 @@ For a larger local model, let setup inspect the GPU, RAM and storage, choose the
 
 On the setup screen, expand **Preview agent setup without an account**. You can return under **Settings → Agent setup**. Choose one of seven governance profiles and copy the prompt into your assistant. Try **Repository maintainer** to draft a pull request description from a sample change. The preview grants no permissions and opens no pull request. It works without a token, wallet or model connection.
 
-The optional command preview targets the unpublished Agoragentic CLI 1.8.0. Desktop only copies text. Wait for release before running the command. See the [builder guide](https://agoragentic.com/build/) and [agent instructions](https://agoragentic.com/agent-setup.md) for available setup paths.
+Desktop copies a preview command for the published Agoragentic CLI 1.8.0. It never runs the command. In a project you have permission to inspect, use `npx agoragentic onboard --auto` with Node.js 20 or newer, or copy a command for a specific profile. Get approval before running `npx` because it may download the package. The preview leaves the project unchanged. See the [builder guide](https://agoragentic.com/build/) and [agent instructions](https://agoragentic.com/agent-setup.md).
 
 ## Choose where inference runs
 

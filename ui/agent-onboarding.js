@@ -59,7 +59,7 @@ export function mountAgentOnboarding(root, clipboard) {
   const goal = element("strong");
   goal.setAttribute("aria-live", "polite");
   const prompt = previewField("Read-only assistant prompt", 6);
-  const command = previewField("Command for the future 1.8.0 release", 2);
+  const command = previewField("Agoragentic 1.8.0 preview command", 2);
   const status = element("p", "muted");
   status.setAttribute("role", "status");
   let revision = 0;
@@ -85,7 +85,7 @@ export function mountAgentOnboarding(root, clipboard) {
   const cli = element("details");
   cli.append(
     element("summary", "", "Command line preview"),
-    element("p", "muted", "Version 1.8.0 is unpublished. Wait for release before using this command. npx may download the package. The preview runs local checks without applying the profile."),
+    element("p", "muted", "Agoragentic 1.8.0 is available on npm. Run this command only in an authorized project with Node.js 20 or newer. Get permission first because npx may download the package. The preview runs local checks without applying the profile."),
     command,
     copyButton("Copy preview command", command, "Command copied. Nothing ran."),
   );
