@@ -23,6 +23,17 @@ values, budget, depth, child, TTL, and spawn-review settings. Child
 The optional `objective: "sum"` mode is offered by the form for verified
 integer source totals when supported by the installed runtime.
 
+If the deployment reply is lost, **Deployment unconfirmed** closes the form
+and refreshes the family list without sending a second deployment. Record
+the request reference before closing Desktop. The warning lasts for this
+renderer session only. Select **Inspect** on the original supervisor and
+compare the request reference, owner, writer and deployment receipt. A
+matching reference helps locate a request but cannot establish its outcome
+alone. An empty list does not rule out a late commit. Keep the warning until
+you reconcile with the owner service. Emergency revoke remains available.
+**I checked the owner receipts** dismisses the warning and allows a new
+mandate. It sends no request and grants no approval.
+
 The renderer receives only the bounded `agentFamilies` RPC. It never receives
 the owner token, runtime path, child process, or filesystem path used by the
 supervisor. All family controls remain loopback-only and bearer-authenticated.

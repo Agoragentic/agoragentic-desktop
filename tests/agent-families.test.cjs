@@ -44,6 +44,32 @@ test("preview and deploy bind the mandate digest to the loopback service", async
   assert.deepEqual(JSON.parse(h.calls[1].init.body), { mandate, digest: "sha256:test" });
 });
 
+test("deployment failures retain only a request reference for read-only inspection and never replay", async () => {
+  const requestId = "desktop-" + "d".repeat(32);
+  const ref = "sha256:" + require("node:crypto").createHash("sha256").update(JSON.stringify(requestId)).digest("hex");
+  const replies = [
+    Object.assign(Error("timeout"), { name: "AbortError" }), Error("connection lost"),
+    new Response("{}", { status: 503 }), new Response("broken"), Response.json({ rootId: "bad" }),
+    new Response(JSON.stringify({ error: "preview_required" }), { status: 400 }),
+  ];
+  let posts = 0;
+  const api = createAgentFamilies({ token: "k".repeat(32), fetchImpl: async (_, options) => {
+    assert.equal(options.method, "POST");
+    posts++;
+    const value = replies.shift();
+    if (value instanceof Error) throw value;
+    return value;
+  } });
+  const send = () => api.rpc("deploy", { mandate: { requestId, goal: "private" }, digest: "digest" });
+  for (let i = 1; i <= 5; i++) {
+    await assert.rejects(send(), error => error.effectStatus === "unknown" &&
+      error.code === "FAMILY_DEPLOY_UNRESOLVED" && error.message === "Unconfirmed family deployment. Request " + ref);
+    assert.equal(posts, i);
+  }
+  await assert.rejects(send(), /preview_required/);
+  assert.equal(posts, 6);
+});
+
 test("invalid token, IDs and actions fail before network", async () => {
   const h = harness();
   const bad = createAgentFamilies({ token: "short", fetchImpl: async () => { throw Error("network"); } });

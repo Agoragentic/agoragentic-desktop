@@ -222,17 +222,29 @@ test("renders multi-family service controls and the governed deployment form", a
     await page.setContent("<main id='root'></main>");
     await page.evaluate(async code => { const url = URL.createObjectURL(new Blob([code], { type: "text/javascript" })); window.mountAgentFamilies = (await import(url)).mountAgentFamilies; URL.revokeObjectURL(url); }, source);
     const deployments = [], controls = [];
+    const requestRef = "sha256:" + "f".repeat(64);
     const writerEpoch = "33333333-3333-4333-8333-333333333333";
     await page.exposeFunction("familyRpc", async (action, input) => {
       if (action === "familyRevokeState") return [];
       if (action === "supervisorStatus") return { mode: "external", state: "running", active: true, runtimeConfigured: false };
       if (action === "list") return { supervisor: { writerEpoch, authority: "postgresql", transport: "mtls", workerPool: "0123456789abcdef0123456789abcdef", workerPlacement: "attached", activeWorkers: 1, maxWorkers: 2, unavailable: 0, families: 2, accepting: true, observedAt: "2026-12-21T18:00:00.000Z" }, families: [{ rootId: root, goal: "A", state: "active" }, { rootId: child, goal: "B", state: "paused" }] };
-      if (action === "snapshot") return { writerEpoch, rootId: root, ownerId: "owner", workerPlacement: "attached", authority: "postgresql", transport: "mtls", workerPool: "0123456789abcdef0123456789abcdef", observedAt: "2026-12-21T18:00:00.000Z", revision: 9, agents: [{ id: root, state: "active", depth: 0, goal: "A", tools: ["read"], scopes: ["source"], permissions: { tools: ["read"] } }], receipts: [] };
+      if (action === "snapshot") return { writerEpoch, requestRef, rootId: root, ownerId: "owner", workerPlacement: "attached", authority: "postgresql", transport: "mtls", workerPool: "0123456789abcdef0123456789abcdef", observedAt: "2026-12-21T18:00:00.000Z", revision: 9, agents: [{ id: root, state: "active", depth: 0, goal: "A", tools: ["read"], scopes: ["source"], permissions: { tools: ["read"] } }], receipts: [] };
       if (action === "control") { controls.push(input); return { reason: "Recorded pause" }; }
-      if (action === "deploy") { deployments.push(input.mandate); return { cancelled: true }; }
+      if (action === "deploy") {
+        deployments.push(input.mandate);
+        if (deployments.length === 4) return { error: "Unconfirmed family deployment. Request " + requestRef };
+        return { cancelled: true };
+      }
       throw Error("unexpected");
     });
-    await page.evaluate(async () => { const app = { agentFamilies: (op, input) => window.familyRpc(op, input) }; window.familyCleanup = await window.mountAgentFamilies(document.querySelector("#root"), app); });
+    await page.evaluate(async () => {
+      const app = { async agentFamilies(op, input) {
+        const reply = await window.familyRpc(op, input);
+        if (reply?.error) throw Error(reply.error);
+        return reply;
+      } };
+      window.familyCleanup = await window.mountAgentFamilies(document.querySelector("#root"), app);
+    });
     await page.getByText("Writer epoch · " + writerEpoch, { exact: true }).waitFor();
     await page.getByRole("button", { name: "Inspect" }).first().click();
     await page.getByRole("button", { name: "Pause" }).click();
@@ -266,5 +278,20 @@ test("renders multi-family service controls and the governed deployment form", a
     await page.waitForFunction(() => !document.querySelector("form button").disabled);
     assert.ok(deployments[2].tools.includes("spawn"));
     assert.notEqual(deployments[0].requestId, deployments[2].requestId);
+
+    // A missing deployment acknowledgement must leave the owner able to inspect and stop it.
+    await submit.click();
+    await page.getByText("Deployment unconfirmed", { exact: true }).waitFor();
+    assert.equal(await submit.count(), 0);
+    const create = page.getByRole("button", { name: "Deploy family", exact: true });
+    assert.equal(await create.isDisabled(), true);
+    await page.getByRole("button", { name: "Inspect" }).first().click();
+    await page.getByText("Request reference · " + requestRef, { exact: true }).waitFor();
+    assert.equal(await page.getByRole("button", { name: "Revoke" }).isEnabled(), true);
+    assert.equal(await create.isDisabled(), true);
+    assert.equal(deployments.length, 4);
+    assert.equal(controls.length, 1);
+    await page.getByRole("button", { name: "I checked the owner receipts" }).click();
+    assert.equal(await create.isEnabled(), true);
   } finally { await page.evaluate(() => window.familyCleanup?.()); await browser.close(); }
 });
