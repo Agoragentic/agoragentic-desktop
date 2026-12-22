@@ -38,6 +38,30 @@ function harness({ allow = true, limits } = {}) {
   return { x, account, queued, state: () => s };
 }
 
+test("reservation recovery and tool discovery work without protocol SDK imports", async t => {
+  const state = { wallet: { paymentReservations: [{ id: "held", status: "submitted" }] } };
+  let requests = 0;
+  const x = createX402({
+    getState: () => state, updateState: fn => fn(state),
+    fetchImpl: async () => { requests++; throw Error("Unexpected request"); },
+  });
+  assert.equal((await x.rpc("payments")).reservations[0].status, "unknown");
+  assert.equal(x.tools({}).length, 1);
+  for (const name of ["@x402/core/client", "@x402/evm", "@x402/evm/v1"]) {
+    assert.equal(Object.hasOwn(require.cache, require.resolve(name)), false, name);
+  }
+  // If a runtime dependency is missing, stop before the initial request.
+  const prototype = require("node:module").prototype;
+  const original = prototype.require;
+  t.mock.method(prototype, "require", function (name) {
+    if (name === "@x402/evm/v1") throw Error("Missing protocol dependency");
+    return original.call(this, name);
+  });
+  await assert.rejects(x.rpc("quote", { url: "https://example.invalid/" }), /Missing protocol dependency/);
+  assert.equal(requests, 0);
+  assert.equal(state.wallet.paymentReservations.length, 1);
+});
+
 test("a 402 is paid within limits after the trust check, with a signature that pays exactly what was shown", async () => {
   const api = await paidApi(); const h = harness();
   try {

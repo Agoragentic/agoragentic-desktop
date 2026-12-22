@@ -8,6 +8,7 @@ const esc = value => String(value ?? "");
 const unresolved = new Map();
 const MAX_WARNINGS = 128; // shared limit for saved and memory-only warnings
 let trackingLimited = false;
+let unconfirmedDeployment = "";
 function track(item) {
   if ((!unresolved.has(item.key) && unresolved.size >= MAX_WARNINGS) || item.knownIds.length > 512) {
     trackingLimited = true;
@@ -165,6 +166,19 @@ export async function mountAgentFamilies(root, app) {
       warning.append(button("Read-only reconcile", () => reconcileUnresolved(pending), "btn"));
       service.append(warning);
     }
+    if (unconfirmedDeployment) {
+      const warning = make("div", "", "agent-family-alert");
+      warning.append(make("strong", "Deployment unconfirmed"),
+        make("p", "Request " + unconfirmedDeployment),
+        make("p", "Do not resubmit. Inspect the original supervisor and compare the request reference and owner receipts. Record this reference before closing Desktop."));
+      const dismiss = button("I checked the owner receipts", () => {
+        unconfirmedDeployment = "";
+        renderService();
+      });
+      dismiss.disabled = busy || changing;
+      warning.append(dismiss);
+      service.append(warning);
+    }
     if (!supervisor) return;
     const state = supervisor.state || (supervisor.active ? "running" : "stopped");
     service.append(make("h2", "Family supervisor"), make("p", `${supervisor.mode || "unknown"} · ${state}`, "muted"));
@@ -186,7 +200,7 @@ export async function mountAgentFamilies(root, app) {
       actions.append(button("Stop local supervisor", () => changeService(false), "btn danger"));
     for (const action of actions.children) action.disabled = changing || busy;
     service.append(actions);
-    deploy.disabled = !supervisor.active || !canDeploy || changing || busy || editing;
+    deploy.disabled = !supervisor.active || !canDeploy || changing || busy || editing || !!unconfirmedDeployment;
   }
   function mandateFromForm(form) {
     const sources = {};
@@ -210,7 +224,7 @@ export async function mountAgentFamilies(root, app) {
     return mandate;
   }
   function openDeployment() {
-    if (busy || changing || editing || !canDeploy) return;
+    if (busy || changing || editing || !canDeploy || unconfirmedDeployment) return;
     refreshSerial++;
     editing = true;
     renderService();
@@ -246,7 +260,7 @@ export async function mountAgentFamilies(root, app) {
     goal.focus();
     form.addEventListener("submit", async event => {
       event.preventDefault();
-      if (busy || !editing || !canDeploy || !form.isConnected) return;
+      if (busy || !editing || !canDeploy || unconfirmedDeployment || !form.isConnected) return;
       busy = true;
       renderService();
       try {
@@ -268,7 +282,14 @@ export async function mountAgentFamilies(root, app) {
           setStatus(`Deployment accepted · ${result.rootId}`);
         }
       } catch (error) {
-        setStatus(error.message, true);
+        const lost = /^Unconfirmed family deployment\. Request (sha256:[a-f0-9]{64}|unavailable)$/.exec(error.message);
+        if (lost) {
+          unconfirmedDeployment = lost[1];
+          editing = false;
+          selected = selectedData = null;
+          detail.replaceChildren();
+          setStatus("The deployment may have succeeded. Inspect the listed families before continuing.", true);
+        } else setStatus(error.message, true);
       } finally {
         busy = false;
         for (const el of form.elements) el.disabled = false;
@@ -287,6 +308,7 @@ export async function mountAgentFamilies(root, app) {
     const pending = (data.agents || []).filter(agent => agent.pending).length;
     const suspended = (data.agents || []).filter(agent => agent.suspended).length;
     detail.append(make("h2", `Family ${esc(data.rootId)}`), make("p", `Owner ${esc(data.ownerId)} · expires ${esc(data.expires || "unknown")}`, "muted"));
+    if (/^sha256:[a-f0-9]{64}$/.test(data.requestRef)) detail.append(make("p", "Request reference · " + data.requestRef, "muted"));
     if (data.authority) detail.append(make("p", `${esc(data.authority)} · ${data.transport === "mtls" ? "worker mTLS" : esc(data.transport)} · worker pool ${esc(data.workerPool)} · observed ${esc(data.observedAt)} · revision ${esc(data.revision)}`, "muted"));
     detail.append(make("p", `Budget · daily limit ${data.dailyCostLimitMicros ?? "unknown"} micros · estimated ${data.estimatedCostMicros ?? "unknown"} micros`, "muted"));
     if (pending || suspended) detail.append(make("p", `Alerts · ${pending} pending approval${pending === 1 ? "" : "s"} · ${suspended} suspended agent${suspended === 1 ? "" : "s"}`, "agent-family-alert"));

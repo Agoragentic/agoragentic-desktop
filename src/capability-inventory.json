@@ -2017,7 +2017,7 @@
     "src/scheduled-chat.cjs": "3abb5529ecd41d8408bcecbdc294a358d4962ce567f5bcb38b7101d73790cc0c",
     "src/screen-privacy.cjs": "6f61b8c415942c82a0e41f29f880d91ea26138064639b58e70bf22438c617428",
     "src/selected-source-adapters.cjs": "9169922773d46c8eaeae988d909103cb9ac26d3c34b2634d4948a6170a182369",
-    "src/store.cjs": "4a32da1e5348bec855a676d8405fb1d218d880b573873145e515db45196fdf64",
+    "src/store.cjs": "63d5e1a982d6a8f544ed8fb501c3938d9b70fde3c2dbfbff8841dc31d5cbab0b",
     "src/subscription-runtimes.cjs": "d5cba886b8f96ee13adccf41e00cdd5761aa2895b972abb4b68591979c8fc5f6",
     "src/tailnet-companion.cjs": "7f57d4c5420a4f172750f895b29f5adf9c90d8bbf9777b3133881423827a027a",
     "src/tailnet-coordination.cjs": "d8e9a314f589f456ea0d1928b05ad90ffaf51ef18d342fb970ce63a060068c5a",
@@ -2032,7 +2032,7 @@
     "src/web-search.cjs": "e8d599ffbb914ef2b8a44a257f1ae649ae7834c64163af70cfbf6f2c6fc3e9ff",
     "src/workspace-backups.cjs": "64731818a19e84b1a135616ab6d505770d7621e2045bfb3c7c75305e910d96b1",
     "src/workspace-recovery.cjs": "004d75328617b62c91cf3b5b21bc6acc3d1fcfb3cd84b4b428cc96714153c501",
-    "src/x402-pay.cjs": "bf06ec507b03d925e7808a316b44bd75cdea30a898cbb9a193dd9edc596a0305",
+    "src/x402-pay.cjs": "be5e9142347ed9cf85d55a935512682340bde614f41d4c6214a83a819e36fc7b",
     "tests/account-oauth.test.cjs": "8dfc4bed1fd8f06d3ed755df7c71ce1c7da37e0db7ec1f5bfea91fe6724f07b8",
     "tests/agent-browser.test.cjs": "3ad2fb120a72f9d58a4a3265f70f5df898cf0d72758cd80095406c0960684982",
     "tests/agent-commerce.test.cjs": "91d1c946cb6b505ee6b7f7fa1af88ea71377b4b308e01b714d8dbdf9d150c14c",
@@ -2104,6 +2104,6 @@
     "tests/web-search.test.cjs": "119e3a25bd5066a6a11450f6ecc5e65bd6ebfbe2eb6a134b960cbec0acfb65a3",
     "tests/workspace-backups.test.cjs": "b0ce56521c448a0c02cb37bfc4b440d1062cce1b8aeae839dd131648845bdc90",
     "tests/workspace-recovery.test.cjs": "45270543e56a7cbad17db8fb910bbd4e5392a82c39c0fe522d0407130ab57204",
-    "tests/x402-pay.test.cjs": "da457fc02b92b5e30c93954d7348a0c4a14d313ff4b42cc0eac5d8490a424ad5"
+    "tests/x402-pay.test.cjs": "e1c62414d0c1ae52fcae0ac7b335a9e575c56f6d7701e2038eabe1350167a93f"
   }
 }

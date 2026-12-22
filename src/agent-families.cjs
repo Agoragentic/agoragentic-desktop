@@ -158,10 +158,23 @@ function createAgentFamilies({
     }
     if (action === "deploy") {
       if (!input.mandate || typeof input.mandate !== "object" || Array.isArray(input.mandate) || typeof input.digest !== "string") throw Error("A family mandate and preview digest are required.");
-      const result = await request("/v1/families", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ mandate: input.mandate, digest: input.digest }) });
-      if (result.writerEpoch !== backendIdentity?.writerEpoch)
-        throw Error("Unconfirmed family deployment. Check the writer and inspect the family before retrying.");
-      return result;
+      // A lost acknowledgement can hide a committed deployment. Never replay this POST.
+      const requestId = input.mandate.requestId;
+      try {
+        const result = await request("/v1/families", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ mandate: input.mandate, digest: input.digest }) });
+        if (result.writerEpoch !== backendIdentity?.writerEpoch || typeof result.rootId !== "string" || !UUID_RE.test(result.rootId))
+          throw Error("Invalid deployment acknowledgement.");
+        return result;
+      } catch (error) {
+        if (error.httpStatus >= 400 && error.httpStatus < 500 && error.httpStatus !== 408) throw error;
+        // Match the owner service's hashRef(string). Only the message crosses the preload bridge.
+        const ref = typeof requestId === "string" && /^[A-Za-z0-9_-]{1,96}$/.test(requestId)
+          ? "sha256:" + require("node:crypto").createHash("sha256").update(JSON.stringify(requestId)).digest("hex")
+          : "unavailable";
+        throw Object.assign(Error("Unconfirmed family deployment. Request " + ref), {
+          effectStatus: "unknown", code: "FAMILY_DEPLOY_UNRESOLVED",
+        });
+      }
     }
     if (action === "snapshot") {
       if (!UUID_RE.test(String(input.rootId || ""))) throw Error("A valid family root ID is required.");

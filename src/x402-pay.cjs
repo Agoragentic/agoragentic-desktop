@@ -1,7 +1,4 @@
 "use strict";
-const { x402Client, x402HTTPClient } = require("@x402/core/client");
-const { ExactEvmScheme } = require("@x402/evm");
-const { ExactEvmSchemeV1 } = require("@x402/evm/v1");
 const crypto = require("node:crypto");
 const { approvalExpired } = require("./mcp-connectors.cjs");
 
@@ -107,6 +104,11 @@ function createX402({ wallet, getState, updateState, trustCheck = async () => nu
     if (!/^https?:\/\/\S+$/i.test(String(url || ""))) throw Error("Give a full address starting with https://.");
     method = String(method || "GET").toUpperCase();
     if (method !== "GET" && method !== "POST") throw Error("Choose GET or POST.");
+    // Recover pending reservations at startup without loading the payment SDK.
+    // Resolve every dependency before requests, approvals or reservations.
+    const { x402Client, x402HTTPClient } = require("@x402/core/client");
+    const { ExactEvmScheme } = require("@x402/evm");
+    const { ExactEvmSchemeV1 } = require("@x402/evm/v1");
     let agentInfo = ensureAgent(who);
     if (agentInfo && approved?.address && String(approved.address).toLowerCase() !== agentInfo.budget.address.toLowerCase()) throw Error("The approved wallet address changed, so nothing was paid.");
     let intentKey;
