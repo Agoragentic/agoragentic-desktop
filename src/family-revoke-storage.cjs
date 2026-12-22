@@ -2,7 +2,9 @@
 
 const UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[1-5][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i;
 const POOL_RE = /^[0-9a-f]{32}$/;
-const MAX_ROWS = 64;
+// The owner registry can contain 128 roots. Keep the same total tracking
+// limit across saved records and the fallback for failed profile writes.
+const MAX_ROWS = 128;
 const MAX_IDS = 512;
 
 function cleanIdentity(value) {
@@ -78,6 +80,7 @@ function exactRevocation(data, pending) {
 
 function merge(map, item) {
   const prior = map.get(item.key);
+  if (!prior && map.size >= MAX_ROWS) return false;
   const knownIds = [...new Set([...(prior?.knownIds || []), ...item.knownIds])];
   if (knownIds.length > MAX_IDS) return false;
   map.set(item.key, { ...item, knownIds });
@@ -85,10 +88,11 @@ function merge(map, item) {
 }
 
 function createFamilyRevokeStorage({ store }) {
-  let memory = new Map();
+  const memory = new Map();
   let warning = null;
   let trackingLimited = false;
-  const full = "Family revoke tracking is full. Further targets may be missing, and some warnings are memory-only. Verify all owner receipts and restart Desktop before normal controls.";
+  const full = "Family revoke tracking is full. Further targets may be missing. Verify all owner receipts and restart Desktop before normal controls.";
+  const capacity = "All 128 revoke records are in use. Record additional emergency stops separately and check owner receipts for missing targets.";
   function combined(saved) {
     const map = new Map(saved.map(item => [item.key, item]));
     for (const item of memory.values()) if (!merge(map, item)) trackingLimited = true;
@@ -97,7 +101,8 @@ function createFamilyRevokeStorage({ store }) {
   function snapshot() {
     try {
       const saved = rows(store.getState(state => state.agentFamilyUnresolved));
-      return { rows: [...combined(saved).values()], warning: trackingLimited ? full : warning, trackingLimited };
+      const pending = combined(saved);
+      return { rows: [...pending.values()], warning: trackingLimited ? full : warning || (pending.size === MAX_ROWS ? capacity : null), trackingLimited };
     } catch {
       return { rows: [...memory.values()], trackingLimited, warning: trackingLimited ? full : "Saved family revoke state could not be read. New warnings are memory-only until the profile is repaired." };
     }
@@ -106,20 +111,17 @@ function createFamilyRevokeStorage({ store }) {
   // Re-read the latest profile inside the transaction. A retry may add
   // descendants, but must never discard any already recorded under this key.
   function persist(detail) {
-    let overflow;
     try {
       store.updateState(state => {
         const pending = combined(rows(state.agentFamilyUnresolved));
         if (detail) {
           for (const [key, item] of pending) if (exactRevocation(detail, item)) pending.delete(key);
         }
-        const next = [...pending.values()];
         if (trackingLimited) throw Error("Tracking capacity exhausted.");
-        state.agentFamilyUnresolved = next.slice(0, MAX_ROWS);
-        overflow = new Map(next.slice(MAX_ROWS).map(item => [item.key, item]));
+        state.agentFamilyUnresolved = [...pending.values()];
       });
-      memory = overflow;
-      warning = memory.size ? "Too many unresolved family revocations. Additional warnings are memory-only." : null;
+      memory.clear();
+      warning = null;
     } catch {
       warning = "Family revoke state could not be saved to the profile. New warnings are memory-only. Verify the owner receipts before closing Desktop.";
     }
@@ -128,7 +130,7 @@ function createFamilyRevokeStorage({ store }) {
     const item = base(input);
     // Leave all existing records intact at capacity. The main process and
     // renderer keep an explicit session warning for untracked shutdowns.
-    if ((!memory.has(item.key) && memory.size >= MAX_ROWS) || !merge(memory, item)) trackingLimited = true;
+    if (!merge(memory, item)) trackingLimited = true;
     else if (!trackingLimited) persist();
     return item;
   }

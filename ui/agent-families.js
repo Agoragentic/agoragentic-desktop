@@ -6,7 +6,7 @@ const esc = value => String(value ?? "");
 // renderer session and merge the main process recovery record. Never save
 // bearer tokens, replies or family goals.
 const unresolved = new Map();
-const MAX_WARNINGS = 128; // 64 profile entries plus 64 memory-only entries
+const MAX_WARNINGS = 128; // shared limit for saved and memory-only warnings
 let trackingLimited = false;
 function track(item) {
   if ((!unresolved.has(item.key) && unresolved.size >= MAX_WARNINGS) || item.knownIds.length > 512) {
@@ -103,7 +103,7 @@ export async function mountAgentFamilies(root, app) {
       selected = pending.rootId;
       selectedData = data;
       if (data.trackingLimited) trackingLimited = true;
-      if (data.familyRevokeWarning) storageWarning = data.familyRevokeWarning;
+      storageWarning = data.familyRevokeWarning || "";
       if (exactRevocation(data, pending)) {
         if (unresolved.get(pending.key) === pending) unresolved.delete(pending.key);
         setStatus("Revocation confirmed for the exact branch under the pinned owner identity.");
@@ -156,6 +156,7 @@ export async function mountAgentFamilies(root, app) {
     service.replaceChildren();
     if (trackingLimited) service.append(make("p", "Revoke tracking is full. Some targets may be missing. Verify all owner receipts and restart Desktop before normal controls.", "chat-error"));
     else if (storageWarning) service.append(make("p", storageWarning, "chat-error"));
+    else if (unresolved.size === MAX_WARNINGS) service.append(make("p", "All revoke records are in use. Record additional stops separately.", "chat-error"));
     for (const pending of unresolved.values()) {
       if (pending.sending) continue;
       const warning = make("div", "", "agent-family-alert");
@@ -416,7 +417,7 @@ export async function mountAgentFamilies(root, app) {
         ...(writer ? { expectedWriter: writer } : {}) });
       if (intent) {
         if (result?.trackingLimited) trackingLimited = true;
-        if (result?.familyRevokeWarning) storageWarning = result.familyRevokeWarning;
+        storageWarning = result?.familyRevokeWarning || "";
         if (!exactRevocation(result, intent)) {
           failed = true;
           message = "Revocation remains unresolved. Inspect the owner receipts.";
