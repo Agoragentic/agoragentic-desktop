@@ -1,11 +1,6 @@
 "use strict";
 const http = require("node:http"),
   crypto = require("node:crypto");
-const { auth } = require("@modelcontextprotocol/sdk/client/auth.js");
-const { Client } = require("@modelcontextprotocol/sdk/client/index.js");
-const {
-  StreamableHTTPClientTransport,
-} = require("@modelcontextprotocol/sdk/client/streamableHttp.js");
 const ORIGIN = "https://mcp.notion.com",
   RESOURCE = ORIGIN + "/mcp";
 function createNotionHosted({
@@ -131,6 +126,7 @@ function createNotionHosted({
   }
   async function connect() {
     if (pending) return status();
+    const { auth } = require("@modelcontextprotocol/sdk/client/auth.js");
     lastError = "";
     const s = {
       gen: ++generation,
@@ -219,6 +215,7 @@ function createNotionHosted({
       return s.tokens.access_token;
     if (!refreshing)
       refreshing = (async () => {
+        const { auth } = require("@modelcontextprotocol/sdk/client/auth.js");
         s.gen = generation;
         const out = await auth(client(s, false), {
           serverUrl: RESOURCE,
@@ -242,6 +239,8 @@ function createNotionHosted({
         : { id: String(p.pageId || "") };
     if (!search && !/^[a-f0-9]{32}$/i.test(args.id.replaceAll("-", "")))
       throw Error("Enter a Notion page ID.");
+    const { Client } = require("@modelcontextprotocol/sdk/client/index.js");
+    const { StreamableHTTPClientTransport } = require("@modelcontextprotocol/sdk/client/streamableHttp.js");
     for (let i = 0; i < 2; i++) {
       const token = await access(i !== 0),
         mcp = new Client({ name: "agoragentic-desktop", version: "0.3.0" });

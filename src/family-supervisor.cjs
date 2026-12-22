@@ -5,6 +5,7 @@ const path = require("node:path");
 const { randomUUID } = require("node:crypto");
 const { spawn } = require("node:child_process");
 const { createAgentFamilies, DEFAULT_ORIGIN } = require("./agent-families.cjs");
+const { createDeploymentRecovery } = require("./family-deployment-storage.cjs");
 
 const TOKEN_RE = /^[A-Za-z0-9_-]{32,128}$/;
 const RUNTIME_NAME = "agent-os-local-runtime.mjs";
@@ -19,11 +20,31 @@ function absoluteRuntime(value) {
   return resolved;
 }
 
-function createFamilySupervisor({ runtimePath, ownerDirectory, externalToken = "", externalOrigin = DEFAULT_ORIGIN, execPath = process.execPath, spawnImpl = spawn } = {}) {
+async function confirmOwnerResolution(record) {
+  const { dialog, BrowserWindow } = require("electron");
+  const window = BrowserWindow.getFocusedWindow();
+  if (!window || !window.webContents.getURL().startsWith("workspace://desktop/")) return false;
+  const result = await dialog.showMessageBox(window, {
+    type: "warning", title: "Review an unresolved family deployment",
+    message: "Have you verified the final outcome with the original owner service?",
+    detail: [
+      "Request " + record.requestRef,
+      "Supervisor " + record.mode + (record.workerPool ? " · pool " + record.workerPool + " · writer " + (record.writerEpoch || "unfenced") : ""),
+      "An empty list cannot rule out a later commit. Check the authoritative ledger and confirm no request is still in flight.",
+      "Only continue after resolving this exact incident. Desktop will archive the warning and allow new mandates. It will not retry or stop any family.",
+    ].join("\n\n"),
+    buttons: ["Keep blocked", "I verified the final outcome"], defaultId: 0, cancelId: 0, noLink: true,
+  });
+  return result.response === 1;
+}
+
+function createFamilySupervisor({ runtimePath, ownerDirectory, externalToken = "", externalOrigin = DEFAULT_ORIGIN,
+  execPath = process.execPath, spawnImpl = spawn, confirmResolution = confirmOwnerResolution } = {}) {
   let configuredRuntime = "", configurationError = null;
   try { configuredRuntime = absoluteRuntime(runtimePath); } catch (error) { configurationError = error.message; }
   const external = TOKEN_RE.test(String(externalToken));
   if (external) configuredRuntime = ""; // Never mix a managed process with an external owner session.
+  const deployment = createDeploymentRecovery(ownerDirectory, external ? "external" : "local", confirmResolution);
   let child = null, stopping = null, closing = false;
   let adapter = external ? createAgentFamilies({ token: externalToken, origin: externalOrigin }) : null;
   let origin = external ? externalOrigin : "";
@@ -133,13 +154,19 @@ function createFamilySupervisor({ runtimePath, ownerDirectory, externalToken = "
   }
 
   async function rpc(action, payload = {}) {
-    if (action === "supervisorStatus") return status();
+    if (action === "supervisorStatus") return { ...status(), pendingDeployment: deployment.status() };
+    if (action === "deploymentReceived") return deployment.received(payload);
     if (action === "supervisorStart") return start();
     if (action === "supervisorStop") return stop();
     if (action === "supervisorRestart") { await stop(); return start(); }
     if (!adapter) throw Error(configuredRuntime ? "Start the local family supervisor before using family controls." : "Family control service is unavailable.");
     if (action === "preview") return adapter.rpc("preview", payload);
-    if (action === "deploy") return adapter.rpc("deploy", payload);
+    if (action === "deploy") return deployment.deploy(adapter, payload);
+    if (action === "reconcileDeployment" || action === "reviewDeployment") {
+      const selected = adapter;
+      const check = action === "reviewDeployment" ? deployment.review : deployment.reconcile;
+      return check(selected, payload, () => adapter === selected && !closing);
+    }
     if (action === "capabilities") return adapter.rpc("capabilities", payload);
     return adapter.rpc(action, payload);
   }

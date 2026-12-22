@@ -8,7 +8,7 @@ const esc = value => String(value ?? "");
 const unresolved = new Map();
 const MAX_WARNINGS = 128; // shared limit for saved and memory-only warnings
 let trackingLimited = false;
-let unconfirmedDeployment = "";
+
 function track(item) {
   if ((!unresolved.has(item.key) && unresolved.size >= MAX_WARNINGS) || item.knownIds.length > 512) {
     trackingLimited = true;
@@ -30,6 +30,50 @@ export async function mountAgentFamilies(root, app) {
   let supervisor = null, supervisorInfo = null, canDeploy = false, changing = false;
   let stale = false;
   let storageWarning = "";
+  let unconfirmedDeployment = "", pendingDeployment = null;
+  async function reviewDeployment() {
+    if (busy || changing || !pendingDeployment?.attempt) return;
+    busy = true;
+    refreshSerial++;
+    renderService();
+    try {
+      const result = await app.agentFamilies("reviewDeployment", {
+        attempt: pendingDeployment.attempt, requestRef: pendingDeployment.requestRef,
+      });
+      if (result?.archived === true) {
+        pendingDeployment = null;
+        unconfirmedDeployment = "";
+        setStatus("Owner review recorded. No deployment was sent.");
+      } else setStatus("Review cancelled. Deployment remains blocked.");
+    } catch (error) {
+      setStatus(error.message, true);
+    } finally {
+      busy = false;
+      renderService();
+    }
+  }
+  async function acknowledgeDeployment() {
+    if (busy || changing || stale || !pendingDeployment?.attempt || !selectedData ||
+        selectedData.requestRef !== pendingDeployment.requestRef || selectedData.rootId !== selected) return;
+    busy = true;
+    refreshSerial++;
+    renderService();
+    try {
+      const result = await app.agentFamilies("reconcileDeployment", {
+        attempt: pendingDeployment.attempt, requestRef: pendingDeployment.requestRef,
+        rootId: selectedData.rootId, ownerId: selectedData.ownerId,
+      });
+      if (!result?.cleared) throw Error("Check the original supervisor and deployment receipt.");
+      pendingDeployment = null;
+      unconfirmedDeployment = "";
+      setStatus("Deployment receipt matched. No new deployment was sent.");
+    } catch (error) {
+      setStatus(error.message, true);
+    } finally {
+      busy = false;
+      renderService();
+    }
+  }
   deploy.disabled = true;
   const identityKey = value => JSON.stringify([value?.authority || "sqlite", value?.transport || null, value?.workerPool || null, value?.writerEpoch || null, value?.ownerId || null]);
   const pendingKey = (data, target) => `${identityKey(data)}|${data.rootId}|${target}`;
@@ -170,13 +214,18 @@ export async function mountAgentFamilies(root, app) {
       const warning = make("div", "", "agent-family-alert");
       warning.append(make("strong", "Deployment unconfirmed"),
         make("p", "Request " + unconfirmedDeployment),
-        make("p", "Do not resubmit. Inspect the original supervisor and compare the request reference and owner receipts. Record this reference before closing Desktop."));
-      const dismiss = button("I checked the owner receipts", () => {
-        unconfirmedDeployment = "";
-        renderService();
-      });
-      dismiss.disabled = busy || changing;
+        make("p", pendingDeployment?.error || "Do not resubmit. Inspect the original supervisor and compare the request reference, owner and deployment receipt. This warning survives restart."));
+      if (pendingDeployment?.workerPool) warning.append(make("p", "Original pool " + pendingDeployment.workerPool + " · writer " + (pendingDeployment.writerEpoch || "unfenced")));
+      const dismiss = button("I checked the owner receipts", acknowledgeDeployment);
+      dismiss.disabled = busy || changing || stale || !supervisor?.active || pendingDeployment?.busy ||
+        !pendingDeployment?.attempt || pendingDeployment.mode !== supervisor.mode ||
+        selectedData?.requestRef !== pendingDeployment.requestRef || selectedData?.rootId !== selected;
       warning.append(dismiss);
+      if (pendingDeployment?.attempt) {
+        const review = button("Review a missing receipt…", reviewDeployment);
+        review.disabled = busy || changing || pendingDeployment.busy || !supervisor?.active || pendingDeployment.mode !== supervisor.mode;
+        warning.append(review);
+      }
       service.append(warning);
     }
     if (!supervisor) return;
@@ -279,7 +328,14 @@ export async function mountAgentFamilies(root, app) {
           selected = result.rootId;
           selectedData = null;
           detail.replaceChildren();
-          setStatus(`Deployment accepted · ${result.rootId}`);
+          let recorded = true;
+          if (result.deploymentAttempt) {
+            try {
+              recorded = (await app.agentFamilies("deploymentReceived", { attempt: result.deploymentAttempt, rootId: result.rootId }))?.cleared === true;
+            } catch { recorded = false; }
+          }
+          if (recorded) setStatus(`Deployment accepted · ${result.rootId}`);
+          else setStatus("Deployment accepted. Inspect the owner receipt to clear the recovery record.", true);
         }
       } catch (error) {
         const lost = /^Unconfirmed family deployment\. Request (sha256:[a-f0-9]{64}|unavailable)$/.exec(error.message);
@@ -383,6 +439,7 @@ export async function mountAgentFamilies(root, app) {
       if (data.trackingLimited) trackingLimited = true;
       if (data.familyRevokeWarning) { storageWarning = data.familyRevokeWarning; renderService(); }
       renderDetail(data);
+      if (unconfirmedDeployment) renderService();
       if (!quiet) setStatus("");
       return true;
     } catch (e) {
@@ -479,7 +536,18 @@ export async function mountAgentFamilies(root, app) {
     try {
       const info = await app.agentFamilies("supervisorStatus").catch(() => null);
       if (serial !== refreshSerial || changing || busy) return;
-      if (info) supervisor = info;
+      if (info) {
+        supervisor = info;
+        if (Object.hasOwn(info, "pendingDeployment")) {
+          pendingDeployment = info.pendingDeployment;
+          unconfirmedDeployment = pendingDeployment?.requestRef || (pendingDeployment ? "unavailable" : "");
+          if (unconfirmedDeployment && editing) {
+            editing = false;
+            detail.replaceChildren();
+          }
+          renderService();
+        }
+      }
       if (info && !info.active) {
         supervisorInfo = null;
         canDeploy = false;

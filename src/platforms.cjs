@@ -1,9 +1,5 @@
 "use strict";
 const crypto = require("node:crypto");
-const { Client } = require("@modelcontextprotocol/sdk/client/index.js");
-const {
-  StreamableHTTPClientTransport,
-} = require("@modelcontextprotocol/sdk/client/streamableHttp.js");
 const { sha256Ref } = require("./risk-fork/canonical.mjs");
 function endpoint(value) {
   const url = new URL(value);
@@ -107,6 +103,8 @@ function createPlatforms({
   }
   async function mcp(server, action, signal) {
     if (openMcp) return openMcp(server, action, signal);
+    const { Client } = require("@modelcontextprotocol/sdk/client/index.js");
+    const { StreamableHTTPClientTransport } = require("@modelcontextprotocol/sdk/client/streamableHttp.js");
     const client = new Client({
       name: "agoragentic-desktop",
       version: "0.3.0",
