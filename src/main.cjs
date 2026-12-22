@@ -58,6 +58,7 @@ const { createAgentWorkflows } = require("./agent-workflows.cjs");
 const { createAgentMemory } = require("./agent-memory.cjs");
 const { createPlatforms } = require("./platforms.cjs");
 const { createFamilySupervisor } = require("./family-supervisor.cjs");
+const { createFamilyRevokeStorage } = require("./family-revoke-storage.cjs");
 const { WORKER_POOL_RE, validatePgPreview } = require("./agent-families.cjs");
 const { createAccountOAuth } = require("./account-oauth.cjs");
 const { createNotionHosted } = require("./notion-hosted.cjs");
@@ -1100,6 +1101,7 @@ async function start() {
     externalToken: familyOwnerToken,
   });
   const agentFamilies = familySupervisor;
+  const familyRevokeStorage = createFamilyRevokeStorage({ store });
   app.on("before-quit", (event) => {
     if (familyQuitReleased) return;
     event.preventDefault();
@@ -2200,7 +2202,7 @@ async function start() {
     managed: managed.rpc,
     platforms,
     agentFamilies: async (action, payload = {}) => {
-      if (action !== "deploy") return agentFamilies.rpc(action, payload);
+      if (action !== "deploy") return familyRevokeStorage.dispatch(agentFamilies, action, payload);
       const current = await agentFamilies.rpc("list");
       const supervisor = current?.supervisor || null;
       const postgres = supervisor?.authority === "postgresql";
