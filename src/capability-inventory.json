@@ -2031,7 +2031,7 @@
     "src/wallet.cjs": "390135bf0552de05499fbafcb518eb20498be168564111c0bd9842adfbae49a8",
     "src/web-search.cjs": "e8d599ffbb914ef2b8a44a257f1ae649ae7834c64163af70cfbf6f2c6fc3e9ff",
     "src/workspace-backups.cjs": "64731818a19e84b1a135616ab6d505770d7621e2045bfb3c7c75305e910d96b1",
-    "src/workspace-recovery.cjs": "004d75328617b62c91cf3b5b21bc6acc3d1fcfb3cd84b4b428cc96714153c501",
+    "src/workspace-recovery.cjs": "55a9889b9415b5019412d87f68fc25a031775660334b95b40c2c757b65a85b81",
     "src/x402-pay.cjs": "be5e9142347ed9cf85d55a935512682340bde614f41d4c6214a83a819e36fc7b",
     "tests/account-oauth.test.cjs": "8dfc4bed1fd8f06d3ed755df7c71ce1c7da37e0db7ec1f5bfea91fe6724f07b8",
     "tests/agent-browser.test.cjs": "3ad2fb120a72f9d58a4a3265f70f5df898cf0d72758cd80095406c0960684982",
