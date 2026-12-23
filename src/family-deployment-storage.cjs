@@ -25,6 +25,32 @@ function validate(record) {
   return record;
 }
 
+function syncDirectory(directory) {
+  if (process.platform === "win32") return;
+  const fd = fs.openSync(directory, "r");
+  try { fs.fsyncSync(fd); } finally { fs.closeSync(fd); }
+}
+
+function writeMarker(directory, record) {
+  fs.writeFileSync(path.join(directory, "deployment-pending.json"), JSON.stringify(record),
+    { flag: "wx", mode: 0o600, flush: true });
+  syncDirectory(directory);
+}
+
+// Recovery selects a new, empty workspace. Preserve only the local block on
+// another submission, never supervisor data or anything supplied by the archive.
+function carryDeploymentWarning(sourceProfile, childProfile) {
+  const pending = createDeploymentRecovery(path.join(sourceProfile, "agent-families")).status();
+  if (!pending) return;
+  const directory = path.join(childProfile, "agent-families");
+  fs.mkdirSync(directory, { mode: 0o700 });
+  // A damaged record must stay unverifiable without copying its raw contents.
+  const { version, attempt, requestRef, mode, workerPool, writerEpoch } = pending;
+  writeMarker(directory, pending.error ? { version: 1, unavailable: true } :
+    { version, attempt, requestRef, mode, workerPool, writerEpoch });
+  syncDirectory(childProfile);
+}
+
 // One pending request per private Desktop profile. The owner service only
 // discovers its own keyed SQLite files. No bearer, mandate, or reply is saved.
 function createDeploymentRecovery(directory, mode, confirmResolution) {
@@ -63,11 +89,7 @@ function createDeploymentRecovery(directory, mode, confirmResolution) {
         mode, workerPool: identity.workerPool ?? null, writerEpoch: identity.writerEpoch ?? null });
       fs.mkdirSync(directory, { recursive: true, mode: 0o700 });
       if (read()) throw Error(unavailable);
-      fs.writeFileSync(file, JSON.stringify(record), { flag: "wx", mode: 0o600, flush: true });
-      if (process.platform !== "win32") {
-        const fd = fs.openSync(directory, "r");
-        try { fs.fsyncSync(fd); } finally { fs.closeSync(fd); }
-      }
+      writeMarker(directory, record);
       return record;
     } catch { throw Error(unavailable); }
   }
@@ -171,4 +193,4 @@ function createDeploymentRecovery(directory, mode, confirmResolution) {
   return { status, deploy, received, reconcile, review };
 }
 
-module.exports = { createDeploymentRecovery };
+module.exports = { createDeploymentRecovery, carryDeploymentWarning };

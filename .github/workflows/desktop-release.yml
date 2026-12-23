@@ -163,6 +163,21 @@ jobs:
           if ($LASTEXITCODE) { exit $LASTEXITCODE }
           node scripts/smoke-wallet-installed.cjs $exe
           if ($LASTEXITCODE) { exit $LASTEXITCODE }
+      - name: Verify family deployment recovery in the installed Windows app
+        timeout-minutes: 5
+        shell: pwsh
+        env:
+          AG_FAMILY_SMOKE_DIR: ${{ runner.temp }}/desktop-family-recovery
+        run: |
+          $exe = (Resolve-Path (Join-Path $env:RUNNER_TEMP 'Desktop install test/Agoragentic Desktop.exe')).Path
+          node scripts/smoke-family-installed.cjs $exe
+      - name: Retain installed Windows family recovery evidence
+        uses: actions/upload-artifact@v4
+        with:
+          name: family-recovery-windows
+          path: ${{ runner.temp }}/desktop-family-recovery/receipt.json
+          if-no-files-found: error
+          retention-days: 7
       - name: Retain Windows Liquid qualification
         if: always()
         uses: actions/upload-artifact@v4

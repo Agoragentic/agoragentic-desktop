@@ -62,6 +62,25 @@ approve a deployment or stop any existing family. A different profile or
 an older build may lack the warning. Do not use either to retry an uncertain
 request.
 
+### Recovering history after workspace damage
+
+When Desktop recovers chat history into a fresh profile, it carries forward
+the current profile's pending deployment warning before selecting the new
+profile. A snapshot taken before the incident cannot clear the warning.
+Desktop ignores family files beside the chosen snapshot. An unreadable
+warning keeps deployment blocked without copying the damaged contents.
+If saving the warning fails, recovery leaves the original profile selected.
+
+Recovery leaves the original files in place. It does not move the managed
+supervisor's ledger, credentials, approvals, scheduled work or jobs. A new
+local supervisor can have an empty registry while earlier work still
+exists. Check the original owner ledger and any outstanding revocations
+with the operator before starting work. An external supervisor may still
+be running. Reconnect to that same supervisor to inspect or revoke.
+If you already recovered history using a version that lost the warning,
+preserve the original folder and reconcile there before attempting any
+deployment. Updating Desktop cannot reconstruct a missing warning.
+
 The renderer receives only the bounded `agentFamilies` RPC. It never receives
 the owner token, runtime path, child process, or filesystem path used by the
 supervisor. All family controls remain loopback-only and bearer-authenticated.
