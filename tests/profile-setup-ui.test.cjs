@@ -122,6 +122,8 @@ test("all seven profiles generate separate prompts and preview-only commands on 
   const guidance = view.nodes.map(node => node.textContent).join(" ");
   assert.match(guidance, /1\.8\.0 is available on npm/);
   assert.match(guidance, /authorized project/);
+  assert.match(guidance, /Node\.js 18\.0\.0 or newer/);
+  assert.match(guidance, /maintained Node\.js LTS/);
   assert.match(guidance, /Get permission first because npx may download the package/);
   assert.match(guidance, /without applying the profile/);
   assert.doesNotMatch(guidance, /unpublished|wait for release/i);
