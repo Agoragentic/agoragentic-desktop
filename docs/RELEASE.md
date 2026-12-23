@@ -1,15 +1,15 @@
-# Agoragentic Desktop 0.19.35
+# Agoragentic Desktop 0.19.36
 
-## Voice portraits
+## Plan a first task
 
-All 100 animal portraits now move their mouths as the agent speaks. The animation follows the volume and frequencies of the reply, so it approximates speech sounds and closes during pauses. Interrupt the reply and the animation stops.
+Open setup or Settings and choose one of seven governance profiles. Copy a read-only prompt for your assistant or a preview command for the published Agoragentic 1.8.0 CLI. If clipboard access is unavailable, Desktop selects the text so you can copy it manually.
 
-The poses are bundled with Desktop. No audio goes to fal.ai for animation. Live voice calls still use xAI and save the transcript in your conversation. Desktop now ends the call if its window closes or the renderer exits.
+Desktop leaves your project and permissions unchanged. Running the command in an authorized project is a separate step. The preview shows what the agent can do locally, what needs approval and what it must refuse.
 
-## Playback and readability
+## Agent families and workspace recovery
 
-- Portrait videos can resume from the requested part of the clip. This fixes interrupted playback seen when opening or restoring the window.
-- The GitHub sign-in button now has a dark background and a white label in light mode. Keyboard focus and disabled states are easier to see.
+- If an agent family deployment reply goes missing, Desktop keeps a record across restarts and blocks duplicate requests. Check your receipts before trying again. Use **Review a missing receipt…** if you still need to resolve the request.
+- When you open a workspace for the first time, Desktop now saves the profile and database setup together. If required history is missing, Desktop opens recovery.
 
 ## Updating
 

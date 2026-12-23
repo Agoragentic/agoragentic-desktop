@@ -85,7 +85,7 @@ export function mountAgentOnboarding(root, clipboard) {
   const cli = element("details");
   cli.append(
     element("summary", "", "Command line preview"),
-    element("p", "muted", "Agoragentic 1.8.0 is available on npm. Run this command only in an authorized project with Node.js 20 or newer. Get permission first because npx may download the package. The preview runs local checks without applying the profile."),
+    element("p", "muted", "Agoragentic 1.8.0 is available on npm. Run this command only in an authorized project with Node.js 18.0.0 or newer. For new installations, choose a maintained Node.js LTS release. Get permission first because npx may download the package. The preview runs local checks without applying the profile."),
     command,
     copyButton("Copy preview command", command, "Command copied. Nothing ran."),
   );
