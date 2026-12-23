@@ -83,6 +83,11 @@ function readWorkspaceFile(file, { verifyIntegrity = false } = {}) {
 function readWorkspaceSnapshot(directory) {
   return readWorkspaceFile(path.join(directory, "workspace.sqlite"));
 }
+// Main-process consumers can locate adjacent private recovery files without
+// adding a path to serialized workspace state or spread copies of the store.
+const directories = new WeakMap();
+function workspaceDirectory(store) { return directories.get(store); }
+
 function openStore(directory, { persistent = false } = {}) {
   fs.mkdirSync(directory, { recursive: true, mode: 0o700 });
   const legacy = path.join(directory, "workspace.json"), file = path.join(directory, "workspace.sqlite");
@@ -164,7 +169,7 @@ function openStore(directory, { persistent = false } = {}) {
   } catch (error) { db?.close(); db = null; throw error; }
   finally { release(); }
   const listeners = new Set();
-  return {
+  const store = {
     freshWorkspace,
     getState: selector => structuredClone(typeof selector === "function" ? selector(state) : state),
     readState: selector => structuredClone(selector(state)),
@@ -231,5 +236,7 @@ function openStore(directory, { persistent = false } = {}) {
     exportJson(destination) { atomic(destination, JSON.stringify(sanitizeWorkspaceForBackup(state))); },
     close() { if (db) { db.close(); db = null; } closed = true; listeners.clear(); },
   };
+  directories.set(store, path.resolve(directory));
+  return store;
 }
-module.exports = { openStore, readWorkspaceFile, readWorkspaceSnapshot, validate, atomic };
+module.exports = { openStore, workspaceDirectory, readWorkspaceFile, readWorkspaceSnapshot, validate, atomic };

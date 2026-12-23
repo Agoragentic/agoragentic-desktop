@@ -33,7 +33,7 @@ jobs:
           node --test --test-concurrency=1 tests/connector-startup.test.cjs tests/agent-families.test.cjs
           tests/family-supervisor.test.cjs tests/family-revoke-storage.test.cjs
           tests/family-deployment-recovery.test.cjs tests/agent-families-ui.test.cjs
-          tests/workspace-family-recovery.test.cjs
+          tests/workspace-family-recovery.test.cjs tests/workspace-family-revoke.test.cjs
       - name: Check Lab review and rollback with synthetic answers in Chrome
         run: node scripts/smoke-lab.cjs
       - name: Verify macOS platform behavior and interface wording

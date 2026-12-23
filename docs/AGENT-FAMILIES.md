@@ -126,6 +126,28 @@ profile, with up to 512 known IDs each. With a writable profile all 128
 survive restart. Older versions can read only 64. Reconcile pending targets
 before switching to an older build. Never discard a profile to clear a warning.
 
+### Recovering an emergency stop
+
+Desktop also saves pending stop identities in the active profile's private
+`family-revoke-pending.json`. This file holds up to 128 warnings and a
+tracking status. It contains no instructions, approvals, credentials or
+worker data. When a readable older workspace is opened, Desktop copies its
+pending stops into this file. It combines both records on restart. If one
+still contains a warning, the branch needs another check.
+
+History recovery carries pending stops from this local file before switching
+profiles. The selected archive cannot add or clear them. Changing owner or
+writer, checking only the root, or resolving a deployment warning does not
+resolve an interrupted stop. Use **Read-only reconcile** on the original
+service and check every known descendant. An incomplete or damaged stop
+record blocks ordinary controls across families. Inspection and emergency
+stops remain available. Preserve the original profile and have the operator
+reconcile the full ledger before returning to normal use.
+
+If only one copy was saved, protect it before closing Desktop. A history
+restore cannot reconstruct a warning stored only in a damaged database.
+This includes incidents predating the first successful copy.
+
 If saving fails, new warnings can be memory-only. Record the targets and
 check the owner service before closing Desktop. On reaching 128, record
 additional stops separately. If tracking overflows, Desktop preserves the
