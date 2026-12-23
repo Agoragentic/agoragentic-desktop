@@ -26,12 +26,12 @@ const rootId = randomUUID(), child = randomUUID(), ownerId = "synthetic-owner";
 const mandate = { approved: true, requestId: "desktop-" + randomUUID(), model: "extract",
   goal: "Review synthetic text", sources: { sample: "synthetic" }, tools: ["read", "finish"] };
 const digest = hash(mandate), requestRef = hash(mandate.requestId);
-let submissions = 0, revokes = 0, previews = 0, showReceipt = false, fixtureError;
+let submissions = 0, revokes = 0, previews = 0, showReceipt = false, showChild = false, fixtureError;
 function detail() {
   return { rootId, ownerId, mandateHash: digest, requestRef,
     receipts: showReceipt ? [{ seq: 1, actor: "owner", action: "deploy", rootId, target: rootId,
       ownerId, authority_source: digest, reconciliation_result: "accepted" }] : [],
-    agents: [rootId, child].map(id => ({ id, parent: id === rootId ? null : rootId,
+    agents: (showChild ? [rootId, child] : [rootId]).map(id => ({ id, parent: id === rootId ? null : rootId,
       state: revokes ? "revoked" : "idle", remaining: revokes ? 0 : 1, workerId: null,
       deploymentState: revokes ? "stopped" : "active" })) };
 }
@@ -64,7 +64,7 @@ const server = http.createServer(async (req, res) => {
     if (submissions && route === "POST /v1/families/" + rootId + "/actions") {
       assert.equal(++revokes, 1);
       assert.deepEqual(JSON.parse(body), { action: "revoke", target: rootId });
-      return send(detail());
+      return res.destroy(); // The stop is recorded, but its acknowledgement is lost too.
     }
     throw Error("Unexpected owner request.");
   } catch (error) {
@@ -143,10 +143,16 @@ async function exercise() {
   assert.equal(pending.requestRef, requestRef);
   assert.equal(pending.mode, "external");
   assert.equal(submissions, 1);
+  const stop = { action: "revoke", rootId, target: rootId,
+    familyIntent: { identity: ["sqlite", null, null, null, ownerId], rootId, target: rootId, knownIds: [rootId, child] } };
+  await assert.rejects(rpc(first, "control", stop), /unresolved/);
+  assert.equal(revokes, 1);
   await close();
 
   const marker = directory => path.join(directory, "agent-families", "deployment-pending.json");
   const original = fs.readFileSync(marker(profile));
+  const stopFile = directory => path.join(directory, "family-revoke-pending.json");
+  const originalStops = fs.readFileSync(stopFile(profile));
   const database = path.join(profile, "workspace.sqlite");
   fs.writeFileSync(database, "synthetic damage");
   // The damaged profile stays closed. Run the actual recovery helper from
@@ -162,6 +168,7 @@ async function exercise() {
   await close();
   assert.equal(path.dirname(recovered), profile);
   assert.deepEqual(fs.readFileSync(marker(recovered)), original);
+  assert.deepEqual(fs.readFileSync(stopFile(recovered)), originalStops);
   const page = await launch(profile, recovered);
   assert.deepEqual((await rpc(page, "supervisorStatus")).pendingDeployment, pending);
   const warning = await page.evaluate(async () => {
@@ -170,13 +177,18 @@ async function exercise() {
     document.body.append(host);
     const dispose = await mountAgentFamilies(host, window.workspace);
     try {
-      return { text: host.querySelector(".agent-family-alert")?.textContent,
+      return { text: host.textContent,
         blocked: host.querySelector(".agent-families-hero button")?.disabled,
         listed: !!host.querySelector(".agent-family-row") };
     } finally { dispose(); host.remove(); }
   });
   assert.ok(warning.text?.includes("Deployment unconfirmed") && warning.text.includes(requestRef));
   assert.ok(warning.blocked && warning.listed);
+  assert.ok(warning.text.includes("Revoke outcome unresolved"));
+  const pendingStops = await rpc(page, "familyRevokeState");
+  assert.deepEqual(pendingStops.rows.map(row => row.knownIds), [[rootId, child]]);
+  const resume = { action: "resume", rootId, target: rootId };
+  await assert.rejects(rpc(page, "control", resume), /unresolved/);
   await assert.rejects(submit(page), /Resolve the previous family deployment/);
   assert.equal(submissions, 1);
   const input = { attempt: pending.attempt, requestRef, rootId, ownerId };
@@ -184,8 +196,11 @@ async function exercise() {
   assert.equal((await rpc(page, "supervisorStatus")).pendingDeployment.attempt, pending.attempt);
   showReceipt = true;
   assert.equal((await rpc(page, "reconcileDeployment", input)).cleared, true);
-  const stopped = await rpc(page, "control", { action: "revoke", rootId, target: rootId,
-    familyIntent: { identity: ["sqlite", null, null, null, ownerId], rootId, target: rootId, knownIds: [rootId, child] } });
+  // Resolving deployment or seeing only the root stopped cannot clear the branch.
+  await rpc(page, "snapshot", { rootId });
+  await assert.rejects(rpc(page, "control", resume), /unresolved/);
+  showChild = true;
+  const stopped = await rpc(page, "snapshot", { rootId });
   assert.deepEqual(stopped.agents, detail().agents);
   assert.deepEqual((await rpc(page, "familyRevokeState")).rows, []);
   await close();
@@ -194,12 +209,15 @@ async function exercise() {
   assert.equal(revokes, 1);
   assert.equal(fs.existsSync(marker(recovered)), false);
   assert.deepEqual(fs.readFileSync(marker(profile)), original);
+  assert.deepEqual(fs.readFileSync(stopFile(profile)), originalStops);
+  assert.deepEqual(JSON.parse(fs.readFileSync(stopFile(recovered))).rows, []);
   assert.equal(fs.readFileSync(database, "utf8"), "synthetic damage");
   const receipt = { schema: "agoragentic.family-recovery-smoke.v1", version,
     revision: process.env.GITHUB_SHA || null, platform: process.platform, installed,
     owner: "synthetic-loopback", nativeDecision: "synthetic", recovery: "application-helper",
     submissions, revokes, warningRestored: true, duplicateRefused: true, missingReceiptBlocked: true,
-    receiptMatched: true, originalPreserved: true, workersStarted: 0 };
+    receiptMatched: true, originalPreserved: true, workersStarted: 0,
+    revokeWarningRestored: true, resumeBlocked: true, missingDescendantBlocked: true, branchReconciled: true };
   fs.writeFileSync(path.join(out, "receipt.json"), JSON.stringify(receipt, null, 2), { flag: "wx" });
   console.log(JSON.stringify(receipt));
 }

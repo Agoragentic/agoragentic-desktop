@@ -3,6 +3,7 @@ const fs=require("node:fs"),path=require("node:path"),crypto=require("node:crypt
 const {openStore,readWorkspaceFile,readWorkspaceSnapshot,atomic}=require("./store.cjs");
 const {historyArchive,importHistory}=require("./workspace-backups.cjs");
 const {carryDeploymentWarning}=require("./family-deployment-storage.cjs");
+const {carryRevokeWarnings}=require("./family-revoke-storage.cjs");
 const POINTER="recovered-profile.json", NAME=/^recovered-[a-f0-9-]{36}$/;
 // Only a complete, locally created child profile may be selected. Never follow archive paths.
 function resolveProfile(root){
@@ -29,6 +30,7 @@ function recoverHistory(root,snapshotFile){
   store=openStore(directory);const result=importHistory(store,archive);store.close();store=null;
   const state=readWorkspaceSnapshot(directory);if(state.conversations.length!==result.restored)throw Error("Recovered history verification failed.");
   carryDeploymentWarning(root,directory);
+  carryRevokeWarnings(root,directory);
   atomic(path.join(root,POINTER),JSON.stringify({version:1,directory:name,created:new Date().toISOString()}));
   return {directory,...result};
  }finally{store?.close();}
