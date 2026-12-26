@@ -1296,6 +1296,31 @@
       }
     },
     {
+      "id": "runtime:obscura",
+      "label": "Obscura · JavaScript page reader",
+      "category": "runtime",
+      "availability": "optional",
+      "defaultState": "off",
+      "action": "read",
+      "authentication": "Enable the verified download and allow public HTTPS access",
+      "detail": "Agents and watches can retry eligible loading screens in a separate process. Page scripts may contact other sites. Game Mode limits new reads to one at a time.",
+      "sources": [
+        "src/obscura.cjs",
+        "src/scan-scheduler.cjs",
+        "src/web-search.cjs"
+      ],
+      "tests": [
+        "tests/obscura.test.cjs",
+        "tests/scan-scheduler.test.cjs",
+        "tests/web-search.test.cjs"
+      ],
+      "testsPresent": true,
+      "testRun": "not-run",
+      "live": {
+        "status": "not-assessed"
+      }
+    },
+    {
       "id": "runtime:ollama",
       "label": "Ollama · loopback model server",
       "category": "runtime",
@@ -1965,9 +1990,9 @@
     "src/agent-browser.cjs": "ff62158b95877ccd065a03215f337bad46a3f017a902db402aa456ccc239f8d3",
     "src/agent-commerce.cjs": "500ad892fcb0388def891f0d5fbe7399de2fd5105de3cb1bfb09bd7ea49aa663",
     "src/agent-memory.cjs": "085f478edf104f227aa53c3b608cff6e6b7a0f12064acb62e487251858fa6411",
-    "src/assistant-tools.cjs": "1023b89ce086f0b4687852452d990f24b1582267634e3fdee7580e7ff920df0c",
+    "src/assistant-tools.cjs": "2e11dd4fb4bee4ac87030127fef45deab88972934934611e7cce74d06a7731dc",
     "src/backup-privacy.cjs": "4820866a2e6e403b04174f9afe7fd8b91997e4ea98ebfe0467d97024a065624a",
-    "src/capability-catalog.cjs": "7bdfdc7bb48cd460da42e8062deb0b7be99e612d11e65a93dccd448e6b9e5378",
+    "src/capability-catalog.cjs": "0b97cf4f4bb49e514c3e732c2e77e4f6aead139ebd46c386e02abe26aa95eb98",
     "src/chat-report.cjs": "beff700c73d71784a5bc4685709884d0fe8953602c800158138a21fe82baa705",
     "src/chat-schedules.cjs": "eca1f078cdd32a914cf115f045b30f85477e3f5069017caa22f652ef1cd6002e",
     "src/chat-work.cjs": "55f0b2f79aea2aaef0ef5cda35d02637d8cc8d85c59894dc68a4197e1edc11d3",
@@ -1988,7 +2013,7 @@
     "src/integration-discovery.cjs": "7af460eb4a8af67a38c3926d6e712ec0782bbbdffbbc46ecadbc26089412348a",
     "src/knowledge.cjs": "58e25d3d68ec31a26d9437d360f7efc9977c7b35b69647367f408d1fd21ee413",
     "src/local-server-models.cjs": "f8d1e53035afb2b189ff11e8dd673ad3b862ff18f7633453cc3e58f0169be5da",
-    "src/main.cjs": "e2f7162cbae94d3dc92f4776125470bac8b70af984d9786c976a247910c564d4",
+    "src/main.cjs": "b46844c0e3822d72d2e97c6f74169d87e3e9345ed056a0be288f94656ab0b77d",
     "src/managed-accounts.cjs": "22972b6a7e97d36801cddfee922af472c17e043d8e9185d17fb5a84070b10b12",
     "src/market.cjs": "9c83484a46000910c26ef9e9a546e7fa26d17c5bf617edadb21dd8e1553e2821",
     "src/mcp-connectors.cjs": "b5620c0cdf84becd412b7e3168f583362e427f6609651e936eb0408594824dfb",
@@ -1998,6 +2023,7 @@
     "src/messaging-service.cjs": "469525d63e12a86d007f33ef1545912e53dd4ae51bac3a2272d75bcc662f6788",
     "src/model-library.cjs": "a4d21dc17d1ff67c6d64469adb92c4662e2dbbe91fd18ee40b94a4a719fbf78c",
     "src/notion-hosted.cjs": "ce1dba0f7bcb9209978fd0a6ec6670687945ed687640b776a68f9e6a80ed28c4",
+    "src/obscura.cjs": "b2d0857bfdcda53f9e8aebf21f81a565decb6e871ba46f0354b4c6ba4d356489",
     "src/owner-memory.cjs": "9c063d24656379db5299d3bf973b446ccecedf5f4fe0bf7de713c41be3e1c169",
     "src/personal-agents.cjs": "d33750521cfb040244a263ed9eb8eb9b058c2c21bf8f3a735f0c7f60284b3a4e",
     "src/pi-runtime.cjs": "d7c4827537b120c7be33e84be1d777369ffb3216aa7385709a151795b40a90f7",
@@ -2013,7 +2039,7 @@
     "src/remote-workspace.cjs": "c61c5550c613a7a8ea64e9998bd4c00a57cfb38537275d5830c5e74f134af19b",
     "src/room-delegation.cjs": "bf1f99c2c073490032628d1fb1129a77cba38bb474013b56c01309c36f92ea87",
     "src/runtime-capabilities.cjs": "8b780fa96398b8164e56694188bea390e6a9e07bc405284e7c617a2f6d29fc35",
-    "src/scan-scheduler.cjs": "5ab0c2096be44f306e27e7872423e78535e0a634b086fae4a7bbe20d38ee0bf6",
+    "src/scan-scheduler.cjs": "083bbbefbfd918ff93c5f99344b58f4aa236441b7ebd2bbec94b225fcef7aac8",
     "src/scheduled-chat.cjs": "3abb5529ecd41d8408bcecbdc294a358d4962ce567f5bcb38b7101d73790cc0c",
     "src/screen-privacy.cjs": "6f61b8c415942c82a0e41f29f880d91ea26138064639b58e70bf22438c617428",
     "src/selected-source-adapters.cjs": "9169922773d46c8eaeae988d909103cb9ac26d3c34b2634d4948a6170a182369",
@@ -2029,7 +2055,7 @@
     "src/wallet-connect.cjs": "f7bfe7535873877d00950f986fe710b155b9ae4d8f2d68fd8ae301f4f6457496",
     "src/wallet-funding.cjs": "a82d3db022e2b0d3ae0f5bb581403f611f89d23f431d61be7cb1f0e893ff5bb2",
     "src/wallet.cjs": "390135bf0552de05499fbafcb518eb20498be168564111c0bd9842adfbae49a8",
-    "src/web-search.cjs": "e8d599ffbb914ef2b8a44a257f1ae649ae7834c64163af70cfbf6f2c6fc3e9ff",
+    "src/web-search.cjs": "7f678fb2a5caa5e40f18fb26103079f6c2ffd20125b603d30b8cd95d2aafc46d",
     "src/workspace-backups.cjs": "64731818a19e84b1a135616ab6d505770d7621e2045bfb3c7c75305e910d96b1",
     "src/workspace-recovery.cjs": "35c841357d01fa5278e5897c6dc85a04377456b27318ccc45e260be7843aed08",
     "src/x402-pay.cjs": "be5e9142347ed9cf85d55a935512682340bde614f41d4c6214a83a819e36fc7b",
@@ -2071,6 +2097,7 @@
     "tests/messaging-replies.test.cjs": "c9fd6ae1663138a8029ade075615aaa1a131d19b42ec07d71b3cc6a4f841ff28",
     "tests/messaging-service.test.cjs": "df774c557e3d0fb3c8884c32a2d7269f9fbb81b2373ee6c6bb33d0118bc68b7a",
     "tests/model-library.test.cjs": "330f2361f5d44110070794115081adb788445b47f920bef24ea08ef97b8dff77",
+    "tests/obscura.test.cjs": "122727b54161af8438fe49a813b87ede798219add4afff4e797a33579b179a10",
     "tests/owner-memory.test.cjs": "9216f3a2e1641aefe5ce4680c1ea5711889194e659082965399e111b339e302b",
     "tests/personal-agents.test.cjs": "7f0e67dd04ca34da1f2dd8d29f050d23b6ff352af231747718fcf2c95b947f0f",
     "tests/pi-runtime.test.cjs": "5166544760512f809d74e14951e051b073c1dac36cc7260e1b04d094966056fa",

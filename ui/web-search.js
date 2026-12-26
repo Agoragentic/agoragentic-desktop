@@ -24,7 +24,37 @@ export async function mountWebSearch(root, app) {
     section.replaceChildren();
     const h = el("h2", "", "Web search"); h.id = "web-search-title";
     const first = snap.backends.find((b) => b.id === snap.order[0]);
-    section.append(h, el("p", "muted", "Agents search the web with the first ready backend, in this order: " + snap.order.map((id) => snap.backends.find((b) => b.id === id).name).join(", ") + ". They read pages from this PC unless a backend that reads pages is ready. Now searching with " + first.name + "."), status);
+    section.append(h, el("p", "muted", "Agents search the web with the first ready backend, in this order: " + snap.order.map((id) => snap.backends.find((b) => b.id === id).name).join(", ") + ". Page reads start on this computer unless you select an external reader. Now searching with " + first.name + "."), status);
+    const reader = snap.reader;
+    if (reader?.supported) {
+      const card = el("article", "web-search-card" + (reader.enabled ? " is-ready" : ""));
+      const title = el("div", "mcp-card-top");
+      const ready = reader.installed && reader.enabled;
+      const label = ready ? (reader.limit ? "Automatic" : "Waiting for memory") : reader.enabled ? "Download needed" : "Off";
+      title.append(el("strong", "", "JavaScript pages · Obscura"), el("span", "mcp-state " + (ready ? "is-ok" : "is-off"), label));
+      card.append(title, el("p", "muted", "For public HTTPS pages that show only a loading screen, Desktop can open the page again and run its scripts locally. Sites can load additional resources. Your saved logins stay separate."));
+      card.append(el("p", "muted", "Game Mode limits automatic reads to one at a time. Turning this off keeps the download."));
+      const change = button(ready ? "Turn off" : reader.installed ? "Enable automatic reading" : "Download and enable (≈44 MB)", async () => {
+        change.disabled = true;
+        status.textContent = ready ? "Turning off…" : "Checking Obscura " + reader.version + "…";
+        try {
+          await app.webSearch("obscura", { enabled: !ready });
+          await render();
+          status.textContent = ready ? "Obscura is off." : "Obscura is ready for automatic reads.";
+        } catch (error) {
+          change.disabled = false;
+          status.textContent = error.message;
+        }
+      });
+      const actions = el("div", "agent-card-actions");
+      actions.append(change);
+      if (reader.enabled && !reader.installed) actions.append(button("Turn off", async () => {
+        try { await app.webSearch("obscura", { enabled: false }); await render(); }
+        catch (error) { status.textContent = error.message; }
+      }));
+      card.append(actions);
+      section.append(card);
+    }
     const grid = el("div", "web-search-grid");
     for (const b of snap.backends) {
       const card = el("article", "web-search-card" + (b.ready ? " is-ready" : ""));
