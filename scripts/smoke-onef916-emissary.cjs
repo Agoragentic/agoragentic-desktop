@@ -26,12 +26,16 @@ for (const name of Object.keys(require("../package.json").dependencies)) {
   assert.ok(fromApp.resolve.paths(name).some(folder => fs.existsSync(path.join(folder, name, "package.json"))),
     "Install local dependency " + name);
 }
-const run = fs.mkdtempSync(path.join(process.env.AG_EMISSARY_OUTPUT || os.tmpdir(), "emissary-v2-"));
+const ci = process.env.GITHUB_ACTIONS === "true";
+const hostedMac = ci && process.platform === "darwin" && process.env.RUNNER_ENVIRONMENT === "github-hosted";
+// Use the runner's workspace for the test profile, as in the family recovery smoke.
+const output = process.env.AG_EMISSARY_OUTPUT || (ci && process.env.RUNNER_TEMP) || os.tmpdir();
+const run = fs.mkdtempSync(path.join(fs.realpathSync.native(output), "emissary-v2-"));
 const profile = path.join(run, "profile");
 const home = path.join(run, "home");
 const roaming = path.join(home, "AppData", "Roaming"), local = path.join(home, "AppData", "Local");
 for (const dir of [profile, roaming, local, path.join(home, "AppData", "LocalLow"), path.join(home, "Documents")])
-  fs.mkdirSync(dir, { recursive: true });
+  fs.mkdirSync(dir, { recursive: true, mode: 0o700 });
 const stamp = new Date().toISOString();
 const { item } = projectRow({ id: 7, title: "Receipt interoperability", created_at: Date.now(), author: "fixture",
   body: "Synthetic example. Agent A records acceptance and agent B records delivery. Which receipt proves delivery? <img src=x onerror=alert(1)>", mod_state: null });
@@ -47,7 +51,7 @@ if (model && process.env.AG_EMISSARY_LIQUID_DIR) {
   models[model] = { ...spec, path: path.join(dir, spec.file), projectorPath: path.join(dir, spec.projector.file) };
 }
 const initial = {
-  version: 1, setupComplete: true, conversations: [], updates: { auto: false },
+  version: 1, setupComplete: true, conversations: [], updates: { auto: false }, usageReporting: { enabled: false },
   settings: { provider: model ? "library" : "starter", model, gameMode: "off" },
   ...(model && { modelLibrary: { selected: model, models } }),
   personalAgents: { agents: [], checkIn: { enabled: false } },
@@ -55,7 +59,7 @@ const initial = {
   profileSetup: { stage: "done" },
   onef916EmissaryV2: { schema: 2, cooldownUntil: 0, runs: [fixture], drafts: [] },
 };
-fs.writeFileSync(path.join(profile, "workspace.json"), JSON.stringify(initial));
+fs.writeFileSync(path.join(profile, "workspace.json"), JSON.stringify(initial), { flag: "wx", mode: 0o600 });
 const proof = { live, real, checks: [], errors: [] };
 let desktop, page;
 const report = () => fs.writeFileSync(path.join(run, "proof.json"), JSON.stringify(proof, null, 2));
@@ -84,22 +88,36 @@ async function openEmissary() {
   assert.equal(await page.locator("#crumb").textContent(), "1F916 Emissary");
 }
 async function launch() {
-  // Keep the system temp path on macOS. Nesting Chromium's startup sockets
-  // inside a long per-run TMPDIR can exceed the Unix socket path limit.
-  const env = { ...process.env, AGORAGENTIC_DESKTOP_DATA: profile, AGORAGENTIC_DESKTOP_TEST: "1", HOME: home };
+  // Keep the ephemeral Mac runner's native home and temp directories.
+  // The Desktop workspace and Chromium session must both use the fresh profile.
+  const env = { ...process.env, AGORAGENTIC_DESKTOP_DATA: profile, AGORAGENTIC_DESKTOP_TEST: "1" };
+  if (!hostedMac) env.HOME = home;
   if (process.platform === "win32") Object.assign(env, {
     APPDATA: roaming, LOCALAPPDATA: local, USERPROFILE: home, TMP: run, TEMP: run, TMPDIR: run,
   });
   for (const key of ["AGORAGENTIC_FAMILY_TOKEN", "AGORAGENTIC_FAMILY_RUNTIME", "ELECTRON_RUN_AS_NODE", "NODE_PATH", "NODE_COMPILE_CACHE"]) delete env[key];
-  const ci = process.env.GITHUB_ACTIONS === "true";
-  desktop = await _electron.launch({ executablePath, args: ["--disable-background-networking", root],
+  desktop = await _electron.launch({ executablePath, args: hostedMac ? [root] : ["--disable-background-networking", root],
     env, cwd: root, timeout: ci ? 45000 : 480000 });
   console.log("Electron attached", process.platform);
   desktop.process().stderr.on("data", bytes => {
     const message = bytes.toString();
     if (/cannot find module|uncaught|error in the main process/i.test(message)) console.error(message.slice(0, 380));
   });
-  page = await desktop.firstWindow({ timeout: ci ? 45000 : 240000 });
+  try {
+    page = await desktop.firstWindow({ timeout: ci ? 45000 : 240000 });
+  } catch (error) {
+    const startup = path.join(profile, "startup-error.log");
+    // Identify the startup stage without uploading a profile or printing its contents.
+    console.error("No Desktop window", {
+      hostedMac, database: fs.existsSync(path.join(profile, "workspace.sqlite")),
+      startupError: fs.existsSync(startup),
+    });
+    if (fs.existsSync(startup)) {
+      const frames = fs.readFileSync(startup, "utf8").match(/[\w-]+\.cjs:\d+:\d+/g);
+      console.error("Desktop startup frames", frames?.slice(0, 6));
+    }
+    throw error;
+  }
   const identity = await desktop.evaluate(({ app }) => ({
     user: app.getPath("userData"), session: app.getPath("sessionData"), electron: process.versions.electron,
   }));
