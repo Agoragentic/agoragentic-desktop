@@ -705,6 +705,11 @@ async function start() {
     app.once("before-quit",()=>{clearTimeout(first);clearInterval(hourly);});
   }
   // Schedules from chat (Nod): offers to repeat a check, Run now, a projected monthly cost, and ideas.
+  // A manual public read and a tool-free local draft. Never create a watch or a chat.
+  const emissary = require("./onef916-emissary.cjs").createEmissary({
+    readState: store.readState, updateState: store.updateState, getLocalRunner,
+  });
+  app.once("before-quit", emissary.close);
   const scans=require("./scan-scheduler.cjs").createScanScheduler({...store,
     search:(input)=>webSearch.search(input), open:(input)=>webSearch.open(input),
     canRead:(id,tool)=>{const c=store.getState().conversations?.find(x=>x.id===id);if(!c)return false;
@@ -2169,6 +2174,7 @@ async function start() {
     guides:(a,p)=>guides.rpc(a,p),
     schedules:(a,p)=>schedules.rpc(a,p),
     scans:(a,p)=>scans.rpc(a,p),
+    emissary: emissary.rpc,
     agentBrowser:(a,p)=>agentBrowser.rpc(a,p),
     vault:(a,p)=>vault.rpc(a,p),
     wallet:(a,p)=>wallet.rpc(a,p),

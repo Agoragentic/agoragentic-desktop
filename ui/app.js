@@ -3,6 +3,7 @@ import {createReplyStream} from "./reply-stream.js";
 import {openBrief} from "./daily-brief.js";
 import {mountChatWork} from "./chat-work.js";
 import {mountScanDraft} from "./scan-draft.js";
+import {mountEmissary} from "./emissary.js";
 import {showRunDetails,resourceWaitLabel} from "./run-details.js";
 import {starterChoices} from "./chat-starters.js";
 import {mountWorkOverview} from "./work-overview.js";
@@ -109,6 +110,7 @@ const labels = {
   lab: "Improvement lab",
   knowledge: "Library",
   ecosystem: "Agoragentic tools",
+  emissary: "1F916 Emissary",
 };
 function el(tag, cls, value) {
   const node = document.createElement(tag);
@@ -444,6 +446,7 @@ async function navigate(name, integrationId, { historyScroll } = {}) {
       return await mountRoutines(home.routinesSlot, app);
     }
     if (name === "ecosystem") return await mountEcosystem(root, app, integrationId);
+    if (name === "emissary") return await mountEmissary(root, app, { notify });
     if (name === "tailnet") return await mountTailnetAccess(root, app);
     if (name === "connections") return await mountConnections(root, app);
     if (name === "market") return await mountMarket(root, app);

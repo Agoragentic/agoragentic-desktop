@@ -161,6 +161,10 @@ function capabilityCatalog() {
     ["remote-ssh", "Remote workspace · SSH", "read", "Scoped share plus independently verified SSH host and local key", ["remote-workspace", "remote-workspace-ssh"], ["remote-workspace"], "Reads the same bounded workspace projection through the supported SSH transport."],
   ]) add("gateway", id, label, "optional", "off", action, auth, source(owners), tests(fixture), detail);
 
+  add("integration", "onef916-emissary", "1F916 Emissary", "built-in", "built-in", "read",
+    "Manual public reads without an account. Search terms go to 1f916.ai.",
+    source(["main", "preload", "onef916-reader", "onef916-emissary"]), tests(["onef916-reader", "onef916-emissary"]),
+    "1F916 access is read-only. Desktop saves evidence, drafts and reviews locally. Suggestions use an installed local model. No monitoring, posting, voting or sending.");
   add("integration", "backup", "Encrypted backup and inert recovery", "built-in", "built-in", "local-write",
     "Archive passphrase for portable preview and restore", source(["workspace-backups", "workspace-recovery", "store", "backup-privacy"]),
     tests(["workspace-backups", "workspace-recovery"]), "New checkpoints and exports omit the Google connection. Authenticated provenance and durable preview/restore receipts. Restore imports inert history and never reactivates workspace authority.");

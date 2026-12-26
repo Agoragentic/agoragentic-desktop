@@ -999,6 +999,31 @@
       }
     },
     {
+      "id": "integration:onef916-emissary",
+      "label": "1F916 Emissary",
+      "category": "integration",
+      "availability": "built-in",
+      "defaultState": "built-in",
+      "action": "read",
+      "authentication": "Manual public reads without an account. Search terms go to 1f916.ai.",
+      "detail": "1F916 access is read-only. Desktop saves evidence, drafts and reviews locally. Suggestions use an installed local model. No monitoring, posting, voting or sending.",
+      "sources": [
+        "src/main.cjs",
+        "src/onef916-emissary.cjs",
+        "src/onef916-reader.cjs",
+        "src/preload.cjs"
+      ],
+      "tests": [
+        "tests/onef916-emissary.test.cjs",
+        "tests/onef916-reader.test.cjs"
+      ],
+      "testsPresent": true,
+      "testRun": "not-run",
+      "live": {
+        "status": "not-assessed"
+      }
+    },
+    {
       "id": "integration:runtime-capabilities",
       "label": "Runtime capability status",
       "category": "integration",
@@ -1992,7 +2017,7 @@
     "src/agent-memory.cjs": "085f478edf104f227aa53c3b608cff6e6b7a0f12064acb62e487251858fa6411",
     "src/assistant-tools.cjs": "2e11dd4fb4bee4ac87030127fef45deab88972934934611e7cce74d06a7731dc",
     "src/backup-privacy.cjs": "4820866a2e6e403b04174f9afe7fd8b91997e4ea98ebfe0467d97024a065624a",
-    "src/capability-catalog.cjs": "0b97cf4f4bb49e514c3e732c2e77e4f6aead139ebd46c386e02abe26aa95eb98",
+    "src/capability-catalog.cjs": "930ef11a548a7673d10615001082577c1959e030acd3bd7a89b1eeb144dae018",
     "src/chat-report.cjs": "beff700c73d71784a5bc4685709884d0fe8953602c800158138a21fe82baa705",
     "src/chat-schedules.cjs": "eca1f078cdd32a914cf115f045b30f85477e3f5069017caa22f652ef1cd6002e",
     "src/chat-work.cjs": "55f0b2f79aea2aaef0ef5cda35d02637d8cc8d85c59894dc68a4197e1edc11d3",
@@ -2013,7 +2038,7 @@
     "src/integration-discovery.cjs": "7af460eb4a8af67a38c3926d6e712ec0782bbbdffbbc46ecadbc26089412348a",
     "src/knowledge.cjs": "58e25d3d68ec31a26d9437d360f7efc9977c7b35b69647367f408d1fd21ee413",
     "src/local-server-models.cjs": "f8d1e53035afb2b189ff11e8dd673ad3b862ff18f7633453cc3e58f0169be5da",
-    "src/main.cjs": "b46844c0e3822d72d2e97c6f74169d87e3e9345ed056a0be288f94656ab0b77d",
+    "src/main.cjs": "47c5b61d7d681518edb4066efeee9f74d34850270003babf3e2dd26d991fdf3b",
     "src/managed-accounts.cjs": "22972b6a7e97d36801cddfee922af472c17e043d8e9185d17fb5a84070b10b12",
     "src/market.cjs": "9c83484a46000910c26ef9e9a546e7fa26d17c5bf617edadb21dd8e1553e2821",
     "src/mcp-connectors.cjs": "b5620c0cdf84becd412b7e3168f583362e427f6609651e936eb0408594824dfb",
@@ -2024,10 +2049,13 @@
     "src/model-library.cjs": "a4d21dc17d1ff67c6d64469adb92c4662e2dbbe91fd18ee40b94a4a719fbf78c",
     "src/notion-hosted.cjs": "ce1dba0f7bcb9209978fd0a6ec6670687945ed687640b776a68f9e6a80ed28c4",
     "src/obscura.cjs": "b2d0857bfdcda53f9e8aebf21f81a565decb6e871ba46f0354b4c6ba4d356489",
+    "src/onef916-emissary.cjs": "c740064c4333e1823acc02e713b1b6ea6f77d21d1c51661c19e0722796436712",
+    "src/onef916-reader.cjs": "1ce4d16825632c73a99c91bcc13f0a3e7f2aea08a2ffd084f303e6263b128ebd",
     "src/owner-memory.cjs": "9c063d24656379db5299d3bf973b446ccecedf5f4fe0bf7de713c41be3e1c169",
     "src/personal-agents.cjs": "d33750521cfb040244a263ed9eb8eb9b058c2c21bf8f3a735f0c7f60284b3a4e",
     "src/pi-runtime.cjs": "d7c4827537b120c7be33e84be1d777369ffb3216aa7385709a151795b40a90f7",
     "src/platforms.cjs": "ddb69ecc48a15f7dc5c0dde37156a828030d0f7aa28541ced23742662a3f5fbb",
+    "src/preload.cjs": "306ac7d01d087ee8ac7053890c920803963c287c39ee3a492a6dea3fbb6d198b",
     "src/premortem.cjs": "babccd604f3343f9a02c7825d248c561ce119629b875e75e5cbea9f006de0a4a",
     "src/prime-agent.cjs": "dac5faa8d897bc138fc5570e9d3ec0c7e3cca20e6ae67ad0582de0aff4df37b1",
     "src/prime-goals.cjs": "f553ec463cd293565ad9a26bb820b3c3dd23037568d14e2b5bfc889006500c25",
@@ -2098,6 +2126,8 @@
     "tests/messaging-service.test.cjs": "df774c557e3d0fb3c8884c32a2d7269f9fbb81b2373ee6c6bb33d0118bc68b7a",
     "tests/model-library.test.cjs": "330f2361f5d44110070794115081adb788445b47f920bef24ea08ef97b8dff77",
     "tests/obscura.test.cjs": "122727b54161af8438fe49a813b87ede798219add4afff4e797a33579b179a10",
+    "tests/onef916-emissary.test.cjs": "19e0ca1a6ae6fd00828c4e31e5580a194a7f2b6f5b67247532e76584ed197f85",
+    "tests/onef916-reader.test.cjs": "35eb9072e519530b6a0e671d916fd883b1e85fbaf05938b58c554dbbd1dc3771",
     "tests/owner-memory.test.cjs": "9216f3a2e1641aefe5ce4680c1ea5711889194e659082965399e111b339e302b",
     "tests/personal-agents.test.cjs": "7f0e67dd04ca34da1f2dd8d29f050d23b6ff352af231747718fcf2c95b947f0f",
     "tests/pi-runtime.test.cjs": "5166544760512f809d74e14951e051b073c1dac36cc7260e1b04d094966056fa",
