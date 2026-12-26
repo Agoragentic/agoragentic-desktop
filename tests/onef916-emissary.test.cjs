@@ -22,7 +22,7 @@ function fixture(t, { disk = false, getLocalRunner, read } = {}) {
     env.calls.push(input);
     if (read) return read(input);
     if (env.failed) throw Error("private transport details");
-    const { item } = projectRow({ id: 83, title: "Agent receipts", author: "researcher",
+    const { item } = projectRow({ id: input.query === "unrelated" ? 84 : 83, title: "Agent receipts", author: "researcher",
       body: "Evidence of delivery " + env.version, created_at: start - 10000, mod_state: null });
     return { items: env.hidden ? [] : [item], quarantined: env.hidden ? ["83"] : [], truncated: false,
       observedAt: new Date(time).toISOString(), sourceUrl: makeUrl(input).href };
@@ -248,6 +248,47 @@ test("newly withheld evidence cannot be reused through an earlier sample", async
   f.advance(COOLDOWN);
   const sample = await f.rpc("research");
   assert.equal(sample.runs[0].quarantined, 1);
-  await assert.rejects(review(f, saved), /later check/);
+  await assert.rejects(review(f, saved), /changed/);
+  assert.equal(sample.drafts[0].source.blocked, true);
+  await assert.rejects(review(f, sample.drafts[0]), /Refresh/);
   await assert.rejects(f.rpc("draft", selected(sample.runs[1])), /later check/);
 });
+
+for (const conflict of ["changed", "withheld"]) {
+  test("source invalidation survives history rollover and restart when " + conflict, async t => {
+    const f = fixture(t, { disk: true });
+    const d = await draft(f);
+    const saved = (await f.rpc("save", { ...ref(d), title: d.title, body })).drafts[0];
+    const reviewed = (await review(f, saved)).drafts[0];
+    f.advance(COOLDOWN);
+    if (conflict === "changed") f.version++;
+    else f.hidden = true;
+    const check = await f.rpc("research", { query: "receipts" });
+    const blocked = check.drafts[0];
+    assert.equal(blocked.source.blocked, true);
+    assert.equal(blocked.status, "draft");
+    assert.equal(blocked.review, null);
+    assert.equal(blocked.revision, reviewed.revision + 1);
+    assert.equal(blocked.source.sha256, reviewed.source.sha256);
+    await assert.rejects(review(f, blocked), /Refresh/);
+
+    f.hidden = false;
+    for (let i = 0; i < 21; i++) {
+      f.advance(COOLDOWN);
+      await f.rpc("research", { query: "unrelated" });
+    }
+    f.boot();
+    const state = await f.rpc("snapshot");
+    assert.equal(state.runs.length, 20);
+    assert.ok(state.runs.every(r => r.items[0].id === "84"));
+    assert.deepEqual(state.drafts[0], blocked);
+    await assert.rejects(review(f, state.drafts[0]), /Refresh/);
+    f.advance(COOLDOWN);
+    const refreshed = (await f.rpc("refresh", ref(blocked))).drafts[0];
+    assert.equal(f.calls.at(-1).postId, "83");
+    assert.equal(refreshed.source.blocked, false);
+    assert.equal(refreshed.body, body);
+    assert.equal(refreshed.review, null);
+    assert.equal((await review(f, refreshed)).drafts[0].review.publicationAuthorized, false);
+  });
+}

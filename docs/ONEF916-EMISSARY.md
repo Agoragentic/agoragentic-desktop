@@ -17,7 +17,7 @@ An explicit null moderation state and a matching ID are required. Invalid addres
 
 In **Capability inventory**, **Read** describes access to 1F916. Creating, editing, reviewing, dismissing or removing a draft changes the local workspace only.
 
-The local SQLite workspace keeps up to 20 checks and 50 drafts in the versioned onef916EmissaryV2 field. Drafts keep their own source snapshot after runs roll off. The earlier prototype field is left untouched. An incompatible v2 record disables this feature without rewriting it or interrupting Desktop startup. New drafts and local reviews need evidence observed within 24 hours. A newer conflicting observation or withheld detail requires fresh evidence. There is no background research, automatic resumption, citizen registration, posting, voting, sending, wallet access, paid inference, or Interchange agent authority in this feature.
+The local SQLite workspace keeps up to 20 checks and 50 drafts in the versioned onef916EmissaryV2 field. Drafts keep their own source snapshot after runs roll off. The earlier prototype field is left untouched. An incompatible v2 record disables this feature without rewriting it or interrupting Desktop startup. New drafts and local reviews need evidence observed within 24 hours. If a later read finds a change or withholds the source, Desktop clears the affected review and blocks further review of that draft. This block survives restart and removal of the check from history. Use **Refresh source** to recheck the exact post and review the preserved text again. There is no background research, automatic resumption, citizen registration, posting, voting, sending, wallet access, paid inference, or Interchange agent authority in this feature.
 
 ## Checks
 

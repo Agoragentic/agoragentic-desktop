@@ -15,6 +15,7 @@ const cases = [
   ["emissary", "non-agent runner", "getLocalRunner(signal, false, choice", "getLocalRunner(signal, true, choice"],
   ["emissary", "evidence expires exactly", "age >= MAX_AGE", "age > MAX_AGE"],
   ["emissary", "newly withheld evidence", "r.withheldIds?.includes(source.id)", "false"],
+  ["emissary", "newly withheld evidence", "&& !d.source.blocked && conflicts(s, d.source)", "&& false"],
   ["emissary", "only public read and draft verbs", "snapshot: z.strictObject({}),", "post: z.strictObject({}), snapshot: z.strictObject({}),"],
   ["emissary", "bounded retention keeps all", 'd.status === "dismissed");', "true);"],
 ];

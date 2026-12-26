@@ -143,12 +143,14 @@ function createEmissary({ readState, updateState, getLocalRunner, now = Date.now
   function snapshot() {
     const data = read();
     // A crashed process never resumes requests. Recovery is lazy and local.
-    if (!active && data.runs.some(r => r.status === "running")) {
+    // Reconcile older workspaces before the next read can evict a conflict.
+    if (!active && (data.runs.some(r => r.status === "running") || data.drafts.some(d => needsBlock(data, d)))) {
       write(s => {
         for (const r of s.runs) if (r.status === "running") {
           r.status = "interrupted";
           r.error = INTERRUPTED;
         }
+        blockConflictingDrafts(s);
       });
       return snapshot();
     }
@@ -159,11 +161,31 @@ function createEmissary({ readState, updateState, getLocalRunner, now = Date.now
     const age = now() - Date.parse(source.observedAt);
     if (source.blocked || !Number.isFinite(age) || age < 0 || age >= MAX_AGE)
       throw Error("Refresh this source before drafting or reviewing. Evidence is valid for 24 hours.");
+    if (conflicts(s, source))
+      throw Error("A later check changed or could not confirm this source. Use a fresh check.");
+  }
+
+  function conflicts(s, source) {
     for (const r of s.runs) {
       if (r.id === source.runId) break;
       const newer = r.items.find(i => i.id === source.id);
-      if (r.withheldIds?.includes(source.id) || (newer && newer.sha256 !== source.sha256) || (r.postId === source.id && r.status !== "completed"))
-        throw Error("A later check changed or could not confirm this source. Use a fresh check.");
+      if (r.withheldIds?.includes(source.id) || (newer && newer.sha256 !== source.sha256) ||
+          (r.postId === source.id && r.status !== "completed")) return true;
+    }
+    return false;
+  }
+
+  function needsBlock(s, d) {
+    return d.status !== "dismissed" && !d.source.blocked && conflicts(s, d.source);
+  }
+
+  // History is bounded independently of drafts. Keep each conflict on the
+  // affected revision until an explicit refresh replaces its evidence.
+  function blockConflictingDrafts(s) {
+    for (const d of s.drafts) {
+      if (!needsBlock(s, d)) continue;
+      d.source.blocked = true;
+      invalidate(d, iso());
     }
   }
 
@@ -217,6 +239,7 @@ function createEmissary({ readState, updateState, getLocalRunner, now = Date.now
         } else d.source.blocked = true;
         invalidate(d, iso());
       }
+      blockConflictingDrafts(s);
     });
     if (!result) throw Error(FAILED);
   }
