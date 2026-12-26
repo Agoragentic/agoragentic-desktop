@@ -171,3 +171,31 @@ confirmation. Consent is Desktop review metadata and is validated then removed
 before sending the mandate. Desktop checks the preview digest format, worker pool
 and 120-second expiry before displaying the confirmation. If new deployments
 are on hold, the owner can still inspect and revoke healthy families.
+
+### Installed Windows acceptance with a local runtime
+
+This optional maintainer check uses the installed build matching this checkout,
+a trusted compatible runtime supplied by the operator, and the repository's
+Playwright dependency. Run in a disposable Windows session with no Desktop
+process open. Use a short, private scratch path whose parent already exists.
+The final directory must be new. Never point it at a regular workspace.
+
+```powershell
+$env:AGORAGENTIC_FAMILY_RUNTIME = $trustedRuntimePath
+$env:AG_FAMILY_SMOKE_DIR = Join-Path $privateScratch ([guid]::NewGuid().ToString('N').Substring(0, 10))
+node scripts/smoke-family-managed.cjs $installedDesktopExe
+```
+
+Supply absolute paths for all three variables in a fresh shell. The test starts
+the managed supervisor, cancels a mandate, checks the preview again and then
+accepts only the matching synthetic inventory task. It allows automatic
+delegation for that task. It checks the verified sum of 44 across five agents,
+child permissions and worker receipts. It revokes the family, restarts the
+supervisor, compares the saved receipts and stops the supervisor.
+
+A successful run leaves `receipt.json` and the disposable profile under
+`AG_FAMILY_SMOKE_DIR`. Protect the full profile as local data. The decision
+in the native dialog is supplied by the test. The check covers local extract
+workers. It does not qualify attended approval, model inference, remote
+workers or production deployment. CI exercises the receipt and decision
+checks with fixtures and requires no private runtime.

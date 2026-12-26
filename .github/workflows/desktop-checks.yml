@@ -34,6 +34,7 @@ jobs:
           tests/family-supervisor.test.cjs tests/family-revoke-storage.test.cjs
           tests/family-deployment-recovery.test.cjs tests/agent-families-ui.test.cjs
           tests/workspace-family-recovery.test.cjs tests/workspace-family-revoke.test.cjs
+          tests/smoke-family-managed.test.cjs
       - name: Check Lab review and rollback with synthetic answers in Chrome
         run: node scripts/smoke-lab.cjs
       - name: Verify macOS platform behavior and interface wording
