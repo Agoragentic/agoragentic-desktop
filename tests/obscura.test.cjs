@@ -183,3 +183,23 @@ test("Connections enables and disables the reader without changing search keys",
   assert.ok(find(root, /^Enable automatic reading$/));
   assert.deepEqual(store.getState().webSearch, { keys: { brave: "sealed" }, obscura: false });
 });
+
+test("automatic reading ignores hidden shell text and extracts visible rendered content", async () => {
+  const body = '<main hidden>stale</main><script src="/app.js"></script>';
+  const h = fixture({ body, rendered: '<header><h1>todos</h1></header><main hidden>Toggle All Input</main>' });
+  await h.enable();
+  await assert.rejects(h.web.open({ url, backend: "direct" }), { code: "page_unreadable" });
+  assert.deepEqual(h.calls, []);
+  const result = await h.web.open({ url });
+  assert.deepEqual([result.backend, result.text, h.calls], ["Obscura", "# todos", [url]]);
+  const hidden = fixture({ rendered: '<main hidden>unfinished</main>' });
+  await hidden.enable();
+  await assert.rejects(hidden.web.open({ url }), { code: "page_unreadable", backend: "Obscura" });
+});
+
+test("visible fallback copy prevents an unnecessary automatic render", async () => {
+  const h = fixture({ body: '<main style="display:none">Loading…</main><article>Ready</article><script></script>' });
+  await h.enable();
+  const result = await h.web.open({ url });
+  assert.deepEqual([result.backend, result.text, h.calls], ["Direct", "Ready", []]);
+});

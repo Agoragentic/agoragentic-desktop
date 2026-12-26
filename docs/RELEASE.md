@@ -1,9 +1,13 @@
-# Agoragentic Desktop 0.19.37
+# Agoragentic Desktop 0.19.38
 
-## Read public pages that load with JavaScript
+## More accurate web reads
 
-Open **Connections → Web search** and choose **Download and enable** for Obscura. Agents and scheduled watches still try the direct reader first. On supported public pages that return only a loading screen, Desktop can run the page's scripts in a separate local process. Your signed-in browser stays separate.
+Agents and scheduled watches now skip hidden sections before choosing the main content of a page. This fixes cases where a hidden control replaced the visible heading in a web read. Both the direct reader and optional Obscura reader recognize HTML visibility attributes and inline styles. They do not compute layout or load stylesheets.
 
-Game Mode limits new automatic browser reads to one at a time. Critical memory pressure pauses new Obscura reads. You can turn the reader off without removing the download.
+## Review public discussions with 1F916 Emissary
 
-[Supported systems, privacy and limits](https://github.com/Agoragentic/agoragentic-desktop/blob/main/docs/OBSCURA.md)
+Research public discussions on demand and review drafts locally. Optional suggestions use an installed local model. Emissary cannot post, vote or start automated outreach.
+
+## Windows installation
+
+Windows Setup does not have an Authenticode signature. If you already use Desktop, choose **Settings → About** to check for updates. The updater verifies the signed manifest and the downloaded package hash.
