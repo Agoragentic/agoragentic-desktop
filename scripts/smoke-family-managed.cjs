@@ -26,6 +26,11 @@ function fixture(executablePath, out, binding) {
   assert.ok(fs.statSync(executablePath).isFile());
   assert.equal(real(path.dirname(out)).toLowerCase(), path.dirname(out).toLowerCase());
   fs.mkdirSync(out, { mode: 0o700 });
+  // Windows resolves known folders relative to USERPROFILE before Desktop
+  // selects its own workspace. Electron needs both directories to exist.
+  const roaming = path.join(out, "AppData", "Roaming");
+  const local = path.join(out, "AppData", "Local");
+  for (const dir of [roaming, local]) fs.mkdirSync(dir, { recursive: true, mode: 0o700 });
   function fresh(name) {
     assert.match(name, /^[a-z]+$/);
     const dir = path.join(out, name);
@@ -41,7 +46,7 @@ function fixture(executablePath, out, binding) {
   async function launch(directory = profile, expected = directory) {
     assert.ok(!desktop && path.dirname(real(directory)).toLowerCase() === real(out).toLowerCase());
     const env = { ...binding, CI: "1", AGORAGENTIC_DESKTOP_TEST: "1", AGORAGENTIC_DESKTOP_DATA: directory,
-      TEMP: out, TMP: out, TMPDIR: out, HOME: out, USERPROFILE: out, APPDATA: out, LOCALAPPDATA: out,
+      TEMP: out, TMP: out, TMPDIR: out, HOME: out, USERPROFILE: out, APPDATA: roaming, LOCALAPPDATA: local,
       PATH: path.join(process.env.SystemRoot, "System32") + ";" + process.env.SystemRoot };
     for (const key of ["SystemRoot", "WINDIR", "COMSPEC", "PATHEXT", "NUMBER_OF_PROCESSORS", "PROCESSOR_ARCHITECTURE"])
       if (process.env[key]) env[key] = process.env[key];
