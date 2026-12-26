@@ -49,6 +49,14 @@ test("the inventory covers executable registries and labels discovery and author
   assert.equal(byId.get("gateway:remote-ssh").defaultState, "off");
   assert.equal(byId.get("gateway:remote-ssh").live.status, "not-assessed");
   assert.equal(byId.get("integration:backup").live.status, "not-assessed");
+  const emissary = byId.get("integration:onef916-emissary");
+  assert.equal(emissary.action, "read");
+  assert.equal(emissary.defaultState, "built-in");
+  assert.equal(emissary.live.status, "not-assessed");
+  assert.match(emissary.authentication, /Search terms go to 1f916\.ai/);
+  assert.match(emissary.detail, /read-only\. Desktop saves evidence, drafts and reviews locally/);
+  assert.match(emissary.detail, /No monitoring, posting, voting or sending/);
+  assert.deepEqual(emissary.tests, ["tests/onef916-emissary.test.cjs", "tests/onef916-reader.test.cjs"]);
   assert.equal(byId.get("integration:directory").action, "none");
   assert.equal(catalog.upstream.executable, false);
   assert.equal(catalog.upstream.count, require("../src/upstream-integrations.json").entries.length);

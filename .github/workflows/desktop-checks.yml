@@ -58,6 +58,11 @@ jobs:
           tests/owner-memory.test.cjs tests/usage.test.cjs
       - name: Check guidance adoption and factual replay
         run: node --test tests/lab.test.cjs tests/lab-autopilot.test.cjs tests/skill-replay.test.cjs tests/skill-replay-facts.test.cjs tests/room-workflow.test.cjs tests/autopilot.test.cjs tests/loopers-gate.test.cjs
+      - name: Test read-only 1F916 research and local draft review
+        run: node --test --test-concurrency=1 tests/onef916-reader.test.cjs tests/onef916-emissary.test.cjs
+      - name: Verify Emissary guard regressions are detected
+        if: runner.os == 'Linux'
+        run: node scripts/check-onef916-guards.cjs
       - name: Check main process and UI syntax
         run: node scripts/check-source-syntax.cjs
       - name: Check PTC V2 boundary and renderer integration
@@ -134,6 +139,9 @@ jobs:
         env:
           AG_FAMILY_SMOKE_DIR: ${{ runner.temp }}/desktop-family-recovery
         run: node scripts/smoke-family-installed.cjs
+      - name: Exercise Emissary review and restart in Electron with synthetic evidence
+        timeout-minutes: 3
+        run: node scripts/smoke-onef916-emissary.cjs
       - name: Verify packaged Gmail and Calendar controls with a synthetic publisher
         env:
           AG_GOOGLE_PUBLISHER_PACKAGE_DIR: ${{ runner.temp }}/desktop-google-package

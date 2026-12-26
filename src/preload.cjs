@@ -52,6 +52,7 @@ for (const name of [
   "guides",
   "schedules",
   "scans",
+  "emissary",
   "agentBrowser",
   "vault",
   "wallet",
