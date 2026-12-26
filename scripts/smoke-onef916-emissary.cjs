@@ -84,22 +84,34 @@ async function openEmissary() {
   assert.equal(await page.locator("#crumb").textContent(), "1F916 Emissary");
 }
 async function launch() {
-  const env = { ...process.env, AGORAGENTIC_DESKTOP_DATA: profile, AGORAGENTIC_DESKTOP_TEST: "1",
-    APPDATA: roaming, LOCALAPPDATA: local, HOME: home, USERPROFILE: home, TMP: run, TEMP: run, TMPDIR: run };
+  // Keep the system temp path on macOS. Nesting Chromium's startup sockets
+  // inside a long per-run TMPDIR can exceed the Unix socket path limit.
+  const env = { ...process.env, AGORAGENTIC_DESKTOP_DATA: profile, AGORAGENTIC_DESKTOP_TEST: "1", HOME: home };
+  if (process.platform === "win32") Object.assign(env, {
+    APPDATA: roaming, LOCALAPPDATA: local, USERPROFILE: home, TMP: run, TEMP: run, TMPDIR: run,
+  });
   for (const key of ["AGORAGENTIC_FAMILY_TOKEN", "AGORAGENTIC_FAMILY_RUNTIME", "ELECTRON_RUN_AS_NODE", "NODE_PATH", "NODE_COMPILE_CACHE"]) delete env[key];
-  desktop = await _electron.launch({ executablePath, args: [root, "--user-data-dir=" + profile, "--disable-background-networking"],
-    env, cwd: root, timeout: 480000 });
-  console.log("Electron attached", await desktop.evaluate(({ app }) => ({ ready: app.isReady(), app: app.getName(), version: app.getVersion() })));
+  const ci = process.env.GITHUB_ACTIONS === "true";
+  desktop = await _electron.launch({ executablePath, args: ["--disable-background-networking", root],
+    env, cwd: root, timeout: ci ? 45000 : 480000 });
+  console.log("Electron attached", process.platform);
   desktop.process().stderr.on("data", bytes => {
     const message = bytes.toString();
     if (/cannot find module|uncaught|error in the main process/i.test(message)) console.error(message.slice(0, 380));
   });
-  page = await desktop.firstWindow({ timeout: 240000 });
-  page.setDefaultTimeout(90000);
+  page = await desktop.firstWindow({ timeout: ci ? 45000 : 240000 });
+  const identity = await desktop.evaluate(({ app }) => ({
+    user: app.getPath("userData"), session: app.getPath("sessionData"), electron: process.versions.electron,
+  }));
+  const canonical = fs.realpathSync.native;
+  assert.equal(canonical(identity.user), canonical(profile));
+  assert.equal(canonical(identity.session), canonical(profile));
+  console.log("Verified disposable profile on Electron", identity.electron);
+  page.setDefaultTimeout(ci ? 30000 : 90000);
   page.on("pageerror", e => proof.errors.push(e.message.slice(0, 150)));
   await page.waitForFunction(() => typeof window.workspace?.emissary === "function");
   const about = await page.evaluate(() => window.workspace.settings("get"));
-  assert.equal(path.resolve(about.dataDirectory), profile);
+  assert.equal(canonical(about.dataDirectory), canonical(profile));
   proof.desktop = about.about.version;
   proof.electron = about.about.electron;
   await openEmissary();
