@@ -46,6 +46,12 @@ test("the inventory covers executable registries and labels discovery and author
   }
   assert.equal(byId.get("connector:viewer-drive").action, "read");
   assert.equal(byId.get("connector:viewer-drive").live.status, "historical-observation");
+  const reader = byId.get("runtime:obscura");
+  assert.equal(reader.availability, "optional");
+  assert.equal(reader.defaultState, "off");
+  assert.equal(reader.action, "read");
+  assert.ok(reader.sources.includes("src/obscura.cjs"));
+  assert.ok(reader.tests.includes("tests/obscura.test.cjs"));
   assert.equal(byId.get("gateway:remote-ssh").defaultState, "off");
   assert.equal(byId.get("gateway:remote-ssh").live.status, "not-assessed");
   assert.equal(byId.get("integration:backup").live.status, "not-assessed");
