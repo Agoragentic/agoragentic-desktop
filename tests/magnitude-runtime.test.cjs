@@ -8,12 +8,17 @@ const os = require("node:os");
 const { EventEmitter } = require("node:events");
 const { createMagnitudeRuntime, artifact } = require("../src/magnitude-runtime.cjs");
 
-function fixture(t) {
+function fixture(t, complete = false) {
   const directory = fs.mkdtempSync(path.join(os.tmpdir(), "desktop-mag-test-"));
   t.after(() => fs.rmSync(directory, { recursive: true, force: true }));
   const data = Buffer.from("synthetic release");
   const digest = data => crypto.createHash("sha256").update(data).digest("hex");
   const pin = { bytes: data.length, sha256: digest(data), url: "https://download.invalid" };
+  if (complete) {
+    pin.target = "test-host";
+    pin.engine = { ...pin, url: pin.url + "/engine" };
+    pin.manifest = { ...pin.engine, url: pin.url + "/manifest" };
+  }
   const modelPath = path.join(directory, "one.gguf");
   fs.writeFileSync(modelPath, "synthetic GGUF");
   fs.writeFileSync(path.join(directory, "not-shared.gguf"), "other");
@@ -22,13 +27,21 @@ function fixture(t) {
   const runtime = f.runtime = createMagnitudeRuntime({
     directory, platform: process.platform, folders: { home:directory, local:directory }, pin, stopMs: 20, closed: async port => port === 51111 && !f.lingering, getPort: async () => 51111,
     request: async (url, opts) => {
-      if (url === pin.url) return new Response(f.data);
+      if (url === pin.url || url === pin.manifest?.url) return new Response(f.data);
+      if (url === pin.engine?.url) return new Response(f.engineData ?? f.data);
       assert.equal(url, "http://127.0.0.1:51111/inference/v1/models");
       assert.equal(opts.redirect, "error");
       f.onListing?.();
       return Response.json({ data: f.imports ? [{ id:"test", reasoning:{ supported_efforts:["none"] } }] : f.empty });
     },
     run: async (exe, args, opts) => {
+      if (args[0] === "-xzf" && args[1].endsWith(".icn")) {
+        assert.equal(path.basename(args[3]), pin.engine.sha256);
+        const catalog = path.join(args[3], "catalog");
+        fs.mkdirSync(catalog);
+        fs.writeFileSync(path.join(catalog, "model-planner-inputs.bundle"), "synthetic planner");
+        return;
+      }
       if (args[0] === "-xzf") {
         fs.writeFileSync(path.join(args[3], "magnitude-launcher.exe"), "synthetic launcher");
         fs.writeFileSync(path.join(args[3], process.platform === "win32" ? "magnitude.exe" : "magnitude"), "synthetic executable");
@@ -55,6 +68,11 @@ function fixture(t) {
       assert.equal(env.GITHUB_TOKEN, undefined);
       assert.equal(env.NODE_OPTIONS, undefined);
       const config = JSON.parse(fs.readFileSync(path.join(env.MAGNITUDE_DEV_DATA_DIR, "config.json")));
+      if (complete) {
+        const releases = path.join(env.MAGNITUDE_DEV_DATA_DIR, "releases");
+        assert.deepEqual(fs.readFileSync(path.join(releases, "manifests", "0.3.29", "magnitude-release.json")), data);
+        assert.ok(fs.existsSync(path.join(releases, "artifacts", "0.3.29", pin.target, "icn-base-" + pin.target, pin.engine.sha256, "catalog", "model-planner-inputs.bundle")));
+      }
       assert.equal(config.network.enabled, false);
       assert.equal(config.autoDownloadUpdates, false);
       assert.deepEqual(config.providers, {});
@@ -77,6 +95,9 @@ test("managed releases are pinned for Windows x64 and Apple Silicon only", () =>
     assert.match(pin.sha256, /^[0-9a-f]{64}$/);
     assert.match(pin.url, /^https:\/\/github.com\/magnitudedev\/magnitude\/releases\/download\//);
     assert.ok(pin.bytes > 1000000);
+    assert.match(pin.engine.sha256, /^[0-9a-f]{64}$/);
+    assert.equal(pin.manifest.bytes, 10704);
+    assert.ok(pin.engine.url.endsWith("magnitude-icn-base-" + pin.target + ".tar.gz"));
   }
   assert.equal(artifact("darwin", "x64"), null);
   assert.equal(artifact("linux", "x64"), null);
@@ -124,12 +145,47 @@ test("isolated install, startup, single verified file, warm reuse and cleanup", 
   assert.deepEqual(config, { endpoint: "http://127.0.0.1:51111/inference/v1", model: "test", noReasoning: true });
   assert.equal(await f.runtime.connect(f.plan, f), config);
   assert.equal(f.launches, 1);
+  fs.writeFileSync(path.join(f.shared, "metadata"), "synthetic sidecar");
   await f.runtime.stop();
   assert.equal(f.killed, true);
   assert.equal(f.runtime.current(), null);
   assert.equal(fs.existsSync(f.shared), false);
   assert.equal(fs.existsSync(f.env.HOME), false);
   assert.equal(fs.readFileSync(f.plan.modelPath, "utf8"), "synthetic GGUF");
+});
+
+test("native engine installation requires the correct ICN and verifies the cache before launch", async t => {
+  const f = fixture(t, true);
+  f.engineData = Buffer.alloc(f.data.length);
+  await assert.rejects(f.runtime.install(f), /pinned release/);
+  assert.equal((await f.runtime.status()).installed, false);
+  f.engineData = f.data;
+  await f.runtime.install(f);
+  await f.runtime.connect(f.plan, f);
+  await f.runtime.stop();
+  const root = path.join(f.directory, "inference", "magnitude");
+  fs.writeFileSync(path.join(root, fs.readdirSync(root).find(name => name.endsWith(".icn"))), Buffer.alloc(f.data.length));
+  await assert.rejects(f.runtime.connect(f.plan, f), /archive changed/);
+  assert.equal(f.launches, 1);
+  assert.equal((await f.runtime.status()).corrupt, true);
+});
+
+test("cleanup stops if another directory replaces the model share", async t => {
+  const f = fixture(t);
+  await f.runtime.install(f);
+  await f.runtime.connect(f.plan, f);
+  const original = f.shared + "-moved";
+  fs.renameSync(f.shared, original);
+  fs.mkdirSync(f.shared);
+  try {
+    await assert.rejects(f.runtime.stop(), /folder changed/);
+    assert.ok(fs.existsSync(f.shared));
+  } finally {
+    if (fs.existsSync(f.shared)) fs.rmdirSync(f.shared);
+    fs.renameSync(original, f.shared);
+  }
+  await f.runtime.stop();
+  assert.equal(fs.statSync(f.plan.modelPath).nlink, 1);
 });
 
 test("an existing Windows CLI profile stays untouched", { skip: process.platform !== "win32" }, async t => {

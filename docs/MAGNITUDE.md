@@ -4,7 +4,7 @@ Magnitude is optional. Desktop still includes its offline starter and its own mo
 
 ## Let Desktop choose a text engine
 
-In **Settings → Computers → Inference Manager** choose **Download Magnitude from GitHub**. On Windows x64 and Apple silicon, Desktop verifies the platform-specific CLI 0.3.29 archive before installation and again before extraction. No system installation or provider account is needed. Select a downloaded GGUF model and choose **Compare this library model**. The comparison can use substantial memory. Wait until Game Mode is off and the work engine is idle.
+In **Settings → Computers → Inference Manager** choose **Download Magnitude from GitHub**. On Windows x64 and Apple silicon, Desktop downloads the CLI 0.3.29, release manifest and inference engine from GitHub (about 274 MB on Windows or 183 MB on Mac). It checks their sizes and SHA-256 digests and verifies the cached files before use. A new private session includes engine extraction in its startup time. No system installation or provider account is needed. Select a downloaded GGUF model and choose **Compare this library model**. The comparison can use substantial memory. Wait until Game Mode is off and the work engine is idle.
 
 Desktop asks both engines four fixed questions locally. A wrong answer, an interrupted run or a change of model leaves the previous decision intact. Successful results enable automatic selection for that exact model digest, platform, backend, device and app/runtime version. The first reply includes startup time. The warm value is the median of three more replies. The settings panel shows the measurements and last decision. Disable Magnitude there to keep using the built-in engine.
 

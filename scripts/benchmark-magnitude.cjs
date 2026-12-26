@@ -32,14 +32,14 @@ function summarize(samples) {
   };
 }
 
-async function infer(config, [prompt, expected]) {
-  const signal = AbortSignal.timeout(120000);
+async function infer(config, [prompt, expected], cold = false) {
+  const signal = AbortSignal.timeout(cold && !config.backend ? 300000 : 120000);
   const started = performance.now();
   const response = await fetch(config.endpoint + "/chat/completions", {
     method: "POST", redirect: "error", signal,
     headers: { "content-type": "application/json", ...(config.token ? { Authorization: "Bearer " + config.token } : {}) },
     body: JSON.stringify({ model: config.model, messages: [{ role: "user", content: prompt }], temperature: 0,
-      max_tokens: 512, stream: true, stream_options: { include_usage: true },
+      max_tokens: 128, stream: true, stream_options: { include_usage: true },
       ...(config.backend ? { chat_template_kwargs: { enable_thinking: false } } : config.noReasoning ? { reasoning_effort: "none" } : {}) }),
   });
   assert.ok(response.ok, "Chat returned HTTP " + response.status);
@@ -53,7 +53,8 @@ async function infer(config, [prompt, expected]) {
 }
 
 async function measure(config, start) {
-  const first = await infer(config, cases[0]);
+  const first = await infer(config, cases[0], true);
+  console.log("First reply", config.backend || "magnitude", first.totalMs, "ms", { exact: first.exact });
   const coldMs = round(performance.now() - start);
   const warm = [];
   for (const task of cases.slice(1)) warm.push(await infer(config, task));
@@ -121,16 +122,23 @@ async function main() {
     if (words) console.log("CLI status", words.slice(0, 20).join(" "));
   } });
   const signal = AbortSignal.timeout(8 * 60000);
+  let phase = "download";
   try {
     await runtime.install({ signal });
+    phase = "start";
+    console.log("Magnitude downloads verified");
     const launch = performance.now();
     const config = await runtime.connect({ modelPath, sha256: digest }, { signal });
     const server = { id: "magnitude", label: "Magnitude", endpoint: config.endpoint };
     const startupMs = round(performance.now() - launch);
+    phase = "discovery";
+    console.log("Magnitude model listed", { startupMs, noReasoning: config.noReasoning });
     let selection;
     const rpc = createDesktopRuntimes({ resources, loopbackEndpoints: [server], selectServer: value => { selection = value; } });
     const [found] = await rpc("discoverServers");
     assert.deepEqual(found.models, [config.model]);
+    phase = "generation";
+    console.log("Magnitude discovery passed");
     report.magnitude = { version: VERSION, model: config.model, startupMs, ...await measure(config, performance.now()) };
     report.magnitude.coldMs = round(report.magnitude.coldMs + startupMs);
     console.log("Magnitude", summarize(report.magnitude.warm));
@@ -145,12 +153,16 @@ async function main() {
     const balanced = chooseEngine({ mode: "balanced", game: false, pressure: false, background: false, vision: false, warm: true, comparison });
     report.routing = { comparison, gaming, balanced, automatic: chooseEngine({ comparison }), performance: chooseEngine({ mode: "performance", comparison }) };
     save();
+    phase = "testServer";
     const proof = await rpc("testServer", { id: server.id, model: config.model });
     assert.ok(proof.runnable, proof.reason);
     await rpc("selectServer", proof);
     assert.deepEqual(selection, { endpoint: server.endpoint, model: config.model });
     report.discoveryTestAndSelection = true;
     save();
+  } catch (error) {
+    console.error("Magnitude phase failed", phase, error.name);
+    throw error;
   } finally { await runtime.dispose(); }
 }
 main().catch(error => { console.error(error.message); process.exitCode = 1; });

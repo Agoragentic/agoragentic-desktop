@@ -35,7 +35,7 @@ async function measure(session, started, { clock, signal, check, request }) {
     check();
     const t = times.length ? clock() : started;
     const response = await request(config.endpoint + "/chat/completions", {
-      method: "POST", redirect: "error", signal: AbortSignal.any([signal, AbortSignal.timeout(120000)]),
+      method: "POST", redirect: "error", signal: AbortSignal.any([signal, AbortSignal.timeout(!times.length && config.backend === "magnitude" ? 300000 : 120000)]),
       headers: { "Content-Type": "application/json", ...(config.token ? { Authorization: "Bearer " + config.token } : {}) },
       body: JSON.stringify({ model: config.model, messages: [{ role: "user", content: prompt }],
         temperature: 0, max_tokens: 256, stream: false, ...requestOptions(config) }),

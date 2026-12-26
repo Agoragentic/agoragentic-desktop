@@ -15,12 +15,20 @@ const releases = {
   "darwin-arm64": ["darwin-arm64", "01e4b0ccdb084f6811437b2d4cd151afa7d5607910fcd81e2a9f3c03e1628a3b", 67740653],
 };
 
+const engines = {
+  "windows-x64-msvc": ["f864aa45c5d3978250333bdd610240a47b99e26922dc2a1d1d8cc08c53591d25", 177903884],
+  "darwin-arm64": ["aa56633a93b2abad3b36ab34a8411ae44eabf3a530b9dfe9157f9be1805c7eac", 115567343],
+};
+
 function artifact(platform, arch) {
   const row = releases[platform + "-" + arch];
   if (!row) return null;
   const [target, sha256, bytes] = row;
-  return { sha256, bytes, url: "https://github.com/magnitudedev/magnitude/releases/download/%40magnitudedev/cli%40" +
-    VERSION + "/magnitude-cli-only-" + target + ".tar.gz" };
+  const base = "https://github.com/magnitudedev/magnitude/releases/download/%40magnitudedev/cli%40" + VERSION + "/";
+  const [engineHash, engineBytes] = engines[target];
+  return { sha256, bytes, url: base + "magnitude-cli-only-" + target + ".tar.gz", target,
+    manifest: { url: base + "magnitude-release.json", bytes: 10704, sha256: "35cdf88a1ef1e9c2981297212b8a540f0c69dba9faa0170af4c4856badd1fe00" },
+    engine: { url: base + "magnitude-icn-base-" + target + ".tar.gz", bytes: engineBytes, sha256: engineHash } };
 }
 
 async function download(pin, dest, signal, request) {
@@ -114,38 +122,61 @@ function createMagnitudeRuntime({ directory, platform = process.platform, arch =
   folders = { home: require("node:os").homedir(), local: process.env.LOCALAPPDATA }, onDiagnostic } = {}) {
   const root = path.join(directory, "inference", "magnitude");
   const archive = path.join(root, VERSION + "-" + platform + "-" + arch + ".tgz");
+  const payloads = pin ? [[pin, archive]] : [];
+  if (pin?.engine) payloads.push([pin.manifest, archive + ".json"], [pin.engine, archive + ".icn"]);
+  const tar = platform === "win32" ? path.join(process.env.SystemRoot, "System32", "tar.exe") : "/usr/bin/tar";
   let session, binary, extracting, stopping, starting, closing;
   let invalid = false;
   const status = async () => {
-    const file = pin && await fsp.lstat(archive).catch(() => null);
-    const corrupt = invalid || !!file && (!file.isFile() || file.size !== pin.bytes);
-    return { supported: !!pin, installed: !!file && !corrupt, corrupt, windows: platform === "win32" };
+    const files = await Promise.all(payloads.map(([, file]) => fsp.lstat(file).catch(() => null)));
+    const corrupt = invalid || files.some((file, i) => file && (!file.isFile() || file.size !== payloads[i][0].bytes));
+    return { supported: !!pin, installed: !!pin && files.every(Boolean) && !corrupt, corrupt, windows: platform === "win32" };
   };
   async function install({ signal }) {
     if (!pin) throw Error("Magnitude requires Windows x64 or Apple silicon.");
     await fsp.mkdir(root, { recursive: true, mode: 0o700 });
-    const temp = path.join(root, crypto.randomUUID() + ".part");
-    try {
-      await download(pin, temp, AbortSignal.any([signal, AbortSignal.timeout(300000)]), request);
-      signal.throwIfAborted();
-      await fsp.rename(temp, archive);
-      invalid = false;
-    } finally { await fsp.rm(temp, { force: true }); }
+    signal = AbortSignal.any([signal, AbortSignal.timeout(600000)]);
+    for (const [spec, file] of payloads) {
+      const temp = path.join(root, crypto.randomUUID() + ".part");
+      try {
+        await download(spec, temp, signal, request);
+        signal.throwIfAborted();
+        await fsp.rename(temp, file);
+      } finally { await fsp.rm(temp, { force: true }); }
+    }
+    invalid = false;
   }
-  // Keep only the pinned archive between launches. Verify it again before
-  // extracting into a fresh private directory, never search PATH for a CLI.
+  async function verify(spec, file, signal) {
+    const hash = crypto.createHash("sha256");
+    for await (const chunk of fs.createReadStream(file, { signal })) hash.update(chunk);
+    if (hash.digest("hex") !== spec.sha256) { invalid = true; throw Error("Reinstall Magnitude. Its archive changed."); }
+  }
+  // Seed the pinned CLI's release cache in the private profile. A CLI-only
+  // install otherwise downloads ICN during the first request of every session.
+  async function stageEngine(dataDir, signal) {
+    if (!pin.engine) return;
+    const [manifest, engine] = payloads.slice(1);
+    await verify(...manifest, signal);
+    await verify(...engine, signal);
+    const manifestDir = path.join(dataDir, "releases", "manifests", VERSION);
+    const dir = path.join(dataDir, "releases", "artifacts", VERSION, pin.target, "icn-base-" + pin.target, pin.engine.sha256);
+    await fsp.mkdir(manifestDir, { recursive: true, mode: 0o700 });
+    await fsp.copyFile(manifest[1], path.join(manifestDir, "magnitude-release.json"), fs.constants.COPYFILE_EXCL);
+    await fsp.mkdir(dir, { recursive: true, mode: 0o700 });
+    await run(tar, ["-xzf", engine[1], "-C", dir], { windowsHide: true, timeout: 120000, signal });
+    if (!(await fsp.lstat(path.join(dir, "catalog", "model-planner-inputs.bundle"))).isFile())
+      throw Error("Magnitude inference files are missing.");
+  }
+  // Never search PATH for a CLI.
   async function extract(signal) {
     if (binary) return binary;
     const state = await status();
     if (state.corrupt) throw Error("Reinstall Magnitude. Its archive changed.");
     if (!state.installed) throw Error("Install Magnitude first.");
-    const hash = crypto.createHash("sha256");
-    for await (const chunk of fs.createReadStream(archive, { signal })) hash.update(chunk);
-    if (hash.digest("hex") !== pin.sha256) { invalid = true; throw Error("Reinstall Magnitude. Its archive changed."); }
+    await verify(pin, archive, signal);
     extracting = await fsp.mkdtemp(path.join(root, "run-"));
     const dir = path.join(extracting, "cli", VERSION);
     await fsp.mkdir(dir, { recursive: true, mode: 0o700 });
-    const tar = platform === "win32" ? path.join(process.env.SystemRoot, "System32", "tar.exe") : "/usr/bin/tar";
     await run(tar, ["-xzf", archive, "-C", dir], { windowsHide: true, timeout: 120000, signal });
     const file = path.join(dir, platform === "win32" ? "magnitude.exe" : "magnitude");
     if (!(await fsp.lstat(file)).isFile()) throw Error("Missing Magnitude executable.");
@@ -186,9 +217,18 @@ function createMagnitudeRuntime({ directory, platform = process.platform, arch =
     await item.command?.release();
     // Only the new directories made for this invocation. The model itself is
     // never copied, modified, moved or removed from the library.
-    const absent = error => { if (error.code !== "ENOENT") throw error; };
-    if (item.link) await fsp.unlink(item.link).catch(absent);
-    if (item.shared) await fsp.rmdir(item.shared).catch(absent);
+    if (item.shared) {
+      // Magnitude can add sidecars beside the link. Never clean a directory
+      // that was swapped out while the service ran.
+      const info = await fsp.lstat(item.shared, { bigint: true }).catch(error => {
+        if (error.code !== "ENOENT") throw error;
+      });
+      if (info) {
+        if (!info.isDirectory() || info.dev !== item.identity?.dev || info.ino !== item.identity?.ino)
+          throw Error("Magnitude staging folder changed. Cleanup paused.");
+        await fsp.rm(item.shared, { recursive: true, force: true, maxRetries: 3 });
+      }
+    }
     if (item.home) await fsp.rm(item.home, { recursive: true, force: true, maxRetries: 3 });
     if (item === session) session = null;
   }
@@ -222,6 +262,7 @@ function createMagnitudeRuntime({ directory, platform = process.platform, arch =
       item.home = await fsp.mkdtemp(prefix);
       const env = environment(item.home, port);
       await fsp.mkdir(env.MAGNITUDE_DEV_DATA_DIR, { mode: 0o700 });
+      await stageEngine(env.MAGNITUDE_DEV_DATA_DIR, signal);
       await fsp.writeFile(path.join(env.MAGNITUDE_DEV_DATA_DIR, "config.json"), JSON.stringify({
         pinnedVersion: VERSION, autoDownloadUpdates: false, network: { enabled: false },
         modelsDirectory: path.join(item.home, "models"), providers: {},
@@ -229,9 +270,9 @@ function createMagnitudeRuntime({ directory, platform = process.platform, arch =
       // The CLI watches a folder. Expose a single verified file through a
       // same-volume link and refuse filesystems that cannot isolate the model.
       item.shared = await fsp.mkdtemp(path.join(path.dirname(plan.modelPath), ".desktop-inference-"));
+      item.identity = await fsp.lstat(item.shared, { bigint: true });
       const link = path.join(item.shared, path.basename(plan.modelPath));
       await fsp.link(plan.modelPath, link);
-      item.link = link;
       signal.throwIfAborted();
       const options = { env, cwd: item.home, windowsHide: true };
       if (platform === "win32") item.command = await prepareWindowsLauncher(file, folders);
@@ -280,7 +321,7 @@ function createMagnitudeRuntime({ directory, platform = process.platform, arch =
     } catch (error) {
       await stop();
       if (signal.aborted) signal.throwIfAborted();
-      if (error.message.startsWith("Magnitude already has")) throw error;
+      if (invalid || error.message.startsWith("Magnitude already has")) throw error;
       throw Error("Could not start an isolated Magnitude session. " +
         (error.code === "EXDEV" || error.code === "EPERM" ? "Choose a writable library with hard link support." :
           error.message?.startsWith("Magnitude ") ? error.message : "Check that the model is supported."));
