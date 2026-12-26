@@ -6,7 +6,7 @@
     "package": "package.json"
   },
   "normalization": "UTF-8 text with CRLF/CR converted to LF before hashing; paths sorted with ordinal code-unit comparison.",
-  "productionPackageCount": 402,
+  "productionPackageCount": 404,
   "productionPackages": [
     {
       "location": ".",
@@ -2601,6 +2601,18 @@
       "libc": null
     },
     {
+      "location": "node_modules/entities",
+      "name": "entities",
+      "version": "9.0.0",
+      "integrity": "sha512-oJFNDJg3kTPwAD1cNn2+WmUq4wFoo09npc3Ydf1D7ED4smRiWrsKnaLxykrTWgyGEcusc87P5dxlAleol9kpkg==",
+      "license": "BSD-2-Clause",
+      "optional": false,
+      "bundled": false,
+      "os": null,
+      "cpu": null,
+      "libc": null
+    },
+    {
       "location": "node_modules/es-define-property",
       "name": "es-define-property",
       "version": "1.0.1",
@@ -3721,6 +3733,18 @@
       "name": "p-try",
       "version": "2.2.0",
       "integrity": "sha512-R4nPAVTAU0B9D35/Gk3uJf/7XYbQcyohSKdvAxIRSNghFl4e71hVoGnBNQz9cWaXxO2I10KTC+3jMdvvoKw6dQ==",
+      "license": "MIT",
+      "optional": false,
+      "bundled": false,
+      "os": null,
+      "cpu": null,
+      "libc": null
+    },
+    {
+      "location": "node_modules/parse5",
+      "name": "parse5",
+      "version": "8.1.1",
+      "integrity": "sha512-EcR/6WDcU7b2N3vQSxKALCk9lXGtUMQxXio008OEMBE0kavu/7JLfBEeFPzi43nMqVDSbEn3QCK+BMCc9zO//w==",
       "license": "MIT",
       "optional": false,
       "bundled": false,
@@ -4951,6 +4975,13 @@
       "requested": "0.1.11",
       "version": "0.1.11",
       "integrity": "sha512-sxZ/3cX7IQYJ48EamH5p+IcvDl65i6z1sNAHRTconqxSGp5wifaQ9ao2BNaSMmwqTV9uuEvjAwk6f/QzYYqWUQ==",
+      "license": "MIT"
+    },
+    {
+      "name": "parse5",
+      "requested": "8.1.1",
+      "version": "8.1.1",
+      "integrity": "sha512-EcR/6WDcU7b2N3vQSxKALCk9lXGtUMQxXio008OEMBE0kavu/7JLfBEeFPzi43nMqVDSbEn3QCK+BMCc9zO//w==",
       "license": "MIT"
     },
     {

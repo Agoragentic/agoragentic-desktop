@@ -10,7 +10,9 @@ const { htmlToText } = require("../src/web-search.cjs");
 const FIXTURES = Object.freeze({
   static: { path: "/static", expected: "obscura-static-proof" },
   javascript: { path: "/javascript", expected: "obscura-js-proof" },
-  dynamic: { path: "/dynamic", expected: "obscura-dynamic-proof" }
+  dynamic: { path: "/dynamic", expected: "obscura-dynamic-proof" },
+  todomvc: { path: "/todomvc", expected: "todos" },
+  visibility: { path: "/visibility", expected: "Visible status visible-inline-proof" }
 });
 const REPS = 3;
 // Cold startup includes native loading, profile creation and shutdown on a
@@ -25,7 +27,16 @@ const outputPath = arg("out", path.join(process.cwd(), "obscura-benchmark.json")
 function fixture(route) {
   if (route === "/static") return "<!doctype html><title>Static</title><main>obscura-static-proof</main>";
   if (route === "/javascript") return "<!doctype html><title>JavaScript</title><main id=out>loading</main><script>document.querySelector('#out').textContent='obscura-js-proof'</script>";
-  return "<!doctype html><title>Dynamic</title><main id=out>loading</main><script>setTimeout(()=>document.querySelector('#out').textContent='obscura-dynamic-proof',120)</script>";
+  if (route === "/dynamic") return "<!doctype html><title>Dynamic</title><main id=out>loading</main><script>setTimeout(()=>document.querySelector('#out').textContent='obscura-dynamic-proof',120)</script>";
+  if (route === "/todomvc") return `<!doctype html><title>TodoMVC</title>
+    <div id="app">Loading</div><script>
+      document.querySelector('#app').innerHTML = '<section class="todoapp"><header><h1>todos</h1></header>' +
+        '<main class="main" hidden=""><label>Toggle All Input</label><ul><li>hidden-todo-proof</li></ul></main></section>';
+    </script>`;
+  return `<!doctype html><title>Visibility</title><main>
+    <p style="display:none"><span>display-none-proof</span></p>
+    <p style="visibility:hidden">visibility-hidden-proof</p><p hidden>hidden-attribute-proof</p>
+    <p>Visible status</p><p>visible-inline-proof</p></main>`;
 }
 function server() {
   return http.createServer((request, response) => {
@@ -94,7 +105,11 @@ async function trial(engine, origin, spec, warm = false) {
       value = warm ? data.warm : data;
       if (warm) elapsedMs = value.elapsedMs;
     }
-    if (value.text.trim() !== spec.expected) throw Error("Incorrect " + engine + " content for " + spec.path);
+    // Compare exact words against the same oracle for both engines. Chromium
+    // uses body.innerText, independent of the HTML parser used by Desktop.
+    const visible = spec.path === "/todomvc" ? value.text.trim().replace(/^# /, "") :
+      spec.path === "/visibility" ? value.text.trim().replace(/\s+/g, " ") : value.text.trim();
+    if (visible !== spec.expected) throw Error("Incorrect " + engine + " content for " + spec.path);
     if (process.env.BENCHMARK_DEBUG) console.log("Complete", engine, measured.elapsedMs, measured.samples);
     return { engine, fixture: spec.path, mode: warm ? "warm" : "cold", correct: true, elapsedMs,
       ...(warm ? {} : { peakRssBytes: measured.peakRssBytes, cpuMs: measured.cpuMs, samples: measured.samples }) };
@@ -132,10 +147,10 @@ async function main() {
   summary.warmChromiumJsMs = +median(results.filter(r => r.mode === "warm").map(r => r.elapsedMs)).toFixed(2);
   const report = { schema: "agoragentic.desktop.obscura-benchmark.v2", generatedAt: new Date().toISOString(),
     platform: { os: process.platform, arch: process.arch, node: process.version }, versions, repetitions: REPS,
-    scope: "Synthetic loopback. Cold includes startup through exit. Warm measures second JS navigation only.",
+    scope: "Synthetic loopback. Cold includes startup through exit. Warm measures second JS navigation only. Visibility fixtures assert visible markers and reject hidden DOM/style content.",
     summary, results };
   fs.mkdirSync(path.dirname(outputPath), { recursive: true });
   fs.writeFileSync(outputPath, JSON.stringify(report, null, 2) + "\n");
-  console.log("BENCHMARK " + JSON.stringify({ platform: report.platform, versions, summary, rows: results.length }));
+  console.log("BENCHMARK " + JSON.stringify({ platform: report.platform, versions, summary, fixtures: Object.keys(FIXTURES), rows: results.length }));
 }
 main().catch(error => { console.error(error.stack || error); process.exitCode = 1; });

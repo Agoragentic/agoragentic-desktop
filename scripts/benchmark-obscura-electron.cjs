@@ -5,7 +5,7 @@ const { app, BrowserWindow } = require("electron");
 // Accept a port and one of the built-in pages only. Electron on Windows
 // treats URLs on its command line as protocol launches.
 const [port, route, mode, profile] = process.argv.slice(2);
-if (!/^\d+$/.test(port) || +port < 1024 || +port > 65535 || !["/static", "/javascript", "/dynamic"].includes(route))
+if (!/^\d+$/.test(port) || +port < 1024 || +port > 65535 || !["/static", "/javascript", "/dynamic", "/todomvc", "/visibility"].includes(route))
   throw Error("A loopback fixture is required.");
 if (!profile || !require("node:path").isAbsolute(profile)) throw Error("An isolated profile directory is required.");
 const page = "http://127.0.0.1:" + port + route;

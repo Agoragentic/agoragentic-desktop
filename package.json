@@ -222,6 +222,7 @@
     "agoragentic-harness-core": "0.4.3",
     "agoragentic-micro-ecf": "0.1.6",
     "agoragentic-premortem-golden-loop": "0.1.11",
+    "parse5": "8.1.1",
     "qrcode": "^1.5.4",
     "sherpa-onnx-node": "2.0.3",
     "viem": "^2.58.8",

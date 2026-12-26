@@ -29,14 +29,84 @@ function decode(s) {
     return ENTITIES[e.toLowerCase()] ?? m;
   });
 }
-// Readable text from an HTML page: drops scripts, styles and navigation chrome, keeps headings, paragraphs and links' text.
+// Read the same inert HTML snapshot for direct and rendered pages. No scripts,
+// linked stylesheets or browser state are loaded here. Only explicit HTML and
+// inline visibility are available. aria-hidden alone does not hide visual text.
+const OMIT = new Set(["head", "title", "script", "style", "noscript", "svg", "template", "iframe", "nav", "footer", "form"]);
+const BREAK_AFTER = new Set(["p", "div", "tr", "li", "section", "blockquote", "pre", "summary", "article", "main"]);
+function inlineVisibility(style, inherited) {
+  if (!style) return inherited;
+  const rules = new Map();
+  for (const declaration of style.replace(/\/\*[\s\S]*?\*\//g, "").toLowerCase().split(";")) {
+    const match = /^\s*(display|visibility|content-visibility)\s*:\s*([a-z-]+)\s*(!\s*important)?\s*$/.exec(declaration);
+    if (!match) continue;
+    const [, key, value, important] = match;
+    if (important || !rules.get(key)?.important) rules.set(key, { value, important });
+  }
+  if (rules.get("display")?.value === "none" || rules.get("content-visibility")?.value === "hidden") return "skip";
+  const visibility = rules.get("visibility")?.value;
+  if (visibility === "hidden" || visibility === "collapse") return "invisible";
+  if (visibility === "visible" || visibility === "initial") return "visible";
+  return inherited;
+}
+
 function htmlToText(html) {
-  const title = decode((/<title[^>]*>([\s\S]*?)<\/title>/i.exec(html)?.[1] || "").trim());
-  let body = (/<main[\s\S]*?<\/main>/i.exec(html) || /<article[\s\S]*?<\/article>/i.exec(html) || /<body[\s\S]*<\/body>/i.exec(html) || [html])[0];
-  body = body.replace(/<(script|style|noscript|svg|template|iframe|nav|footer|form)\b[\s\S]*?<\/\1>/gi, " ").replace(/<!--[\s\S]*?-->/g, " ")
-    .replace(/<h([1-6])[^>]*>/gi, (_, n) => "\n\n" + "#".repeat(+n) + " ").replace(/<\/h[1-6]>/gi, "\n")
-    .replace(/<li[^>]*>/gi, "\n- ").replace(/<(br|\/p|\/div|\/tr|\/li|\/section|\/blockquote|\/pre)[^>]*>/gi, "\n").replace(/<[^>]+>/g, " ");
-  const text = decode(body).split("\n").map((l) => l.replace(/[ \t\f\v]+/g, " ").trim()).filter((l, i, a) => l || a[i - 1]).join("\n").replace(/\n{3,}/g, "\n\n").trim();
+  // Lazy-load the parser so opening Desktop does not pay for an unused reader.
+  const doc = require("parse5").parse(html);
+  const root = doc.childNodes.find(n => n.tagName === "html");
+  const head = root.childNodes.find(n => n.tagName === "head");
+  const titleNode = head?.childNodes.find(n => n.tagName === "title");
+  const title = titleNode?.childNodes.map(n => n.value).join("").trim() || "";
+
+  // Track spans in a single pass. A hidden or empty landmark cannot win over
+  // another main, a readable article, or the visible text of the whole body.
+  const parts = [], ranges = {};
+  const stack = [{ node: root, visibility: "visible" }];
+  let words = 0;
+  while (stack.length) {
+    const frame = stack.pop();
+    const { node, visibility } = frame;
+    const tag = node.tagName;
+    if (frame.end) {
+      if (words === frame.words) {
+        parts.length = frame.start;
+        continue;
+      }
+      if (tag === "main" || tag === "article") {
+        if (!ranges[tag] || frame.start < ranges[tag][0]) ranges[tag] = [frame.start, parts.length];
+      }
+      parts.push(frame.heading || BREAK_AFTER.has(tag) ? "\n" : " ");
+      continue;
+    }
+    if (node.nodeName === "#text") {
+      if (visibility === "visible") {
+        parts.push(node.value);
+        if (/\S/.test(node.value)) words++;
+      }
+      continue;
+    }
+    if (!tag || OMIT.has(tag) || node.attrs.some(a => a.name === "hidden")) continue;
+    const mode = inlineVisibility(node.attrs.find(a => a.name === "style")?.value, visibility);
+    if (mode === "skip") continue;
+    if (tag === "br") { parts.push("\n"); continue; }
+    let children = node.childNodes;
+    if ((tag === "dialog" || tag === "details") && !node.attrs.some(a => a.name === "open")) {
+      const summary = tag === "details" && children.find(n => n.tagName === "summary");
+      if (!summary) continue;
+      children = [summary];
+    }
+    if (!children.length) continue;
+    const heading = /^h[1-6]$/.test(tag);
+    stack.push({ node, end: true, start: parts.length, words, heading });
+    if (heading) parts.push("\n\n" + "#".repeat(+tag[1]) + " ");
+    else if (tag === "li") parts.push("\n- ");
+    else parts.push(" ");
+    for (let i = children.length - 1; i >= 0; i--) stack.push({ node: children[i], visibility: mode });
+  }
+  const range = ranges.main || ranges.article;
+  const body = (range ? parts.slice(...range) : parts).join("");
+  const text = body.split("\n").map(l => l.replace(/[ \t\f\v\u00a0]+/g, " ").trim())
+    .filter((l, i, a) => l || a[i - 1]).join("\n").replace(/\n{3,}/g, "\n\n").trim();
   return { title, text };
 }
 function duckDuckGoResults(html) {
