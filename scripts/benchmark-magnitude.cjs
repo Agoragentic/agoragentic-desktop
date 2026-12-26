@@ -1,17 +1,16 @@
 "use strict";
-// Run only on a dedicated local Magnitude instance with this one benchmark model.
+// Start an isolated Magnitude CLI with the same installer used by Desktop.
 // Both engines use the same GGUF and the real Desktop streaming reader.
 const assert = require("node:assert/strict");
 const crypto = require("node:crypto");
 const fs = require("node:fs");
 const os = require("node:os");
-const { setTimeout: sleep } = require("node:timers/promises");
 const { createEngine } = require("../src/engine.cjs");
 const { createDesktopRuntimes } = require("../src/desktop-runtimes.cjs");
 const { isCompletionStream, readCompletionStream } = require("../src/inference-stream.cjs");
 
 const digest = "bd258782e35f7f458f8aced1adc053e6e92e89bc735ba3be89d38a06121dc517";
-const server = { id: "magnitude", label: "Magnitude", endpoint: "http://127.0.0.1:10100/inference/v1" };
+const { createMagnitudeRuntime, VERSION } = require("../src/magnitude-runtime.cjs");
 const cases = [
   ["Reply with exactly the word READY.", "READY"],
   ["Copy this text exactly, without quotes or explanation: The agent checked the calendar and found a meeting at noon.", "The agent checked the calendar and found a meeting at noon."],
@@ -41,7 +40,7 @@ async function infer(config, [prompt, expected]) {
     headers: { "content-type": "application/json", ...(config.token ? { Authorization: "Bearer " + config.token } : {}) },
     body: JSON.stringify({ model: config.model, messages: [{ role: "user", content: prompt }], temperature: 0,
       max_tokens: 512, stream: true, stream_options: { include_usage: true },
-      ...(config.backend ? { chat_template_kwargs: { enable_thinking: false } } : { reasoning_effort: "none" }) }),
+      ...(config.backend ? { chat_template_kwargs: { enable_thinking: false } } : config.noReasoning ? { reasoning_effort: "none" } : {}) }),
   });
   assert.ok(response.ok, "Chat returned HTTP " + response.status);
   assert.ok(isCompletionStream(response), "Expected a streaming response");
@@ -61,6 +60,35 @@ async function measure(config, start) {
   return { coldMs, first, warm, ...summarize(warm) };
 }
 
+// Force the Game Mode signal, not a specific backend. Measure a real agent
+// turn through the work queue and the normal CPU resource plan on this host.
+async function gamingRun(engine, modelPath, modelId) {
+  const { createResourcePlanCoordinator } = require("../src/resource-plan.cjs");
+  const { createLocalExecution } = require("../src/local-execution.cjs");
+  const { createInferenceManager } = require("../src/inference-manager.cjs");
+  const { readSnapshot } = require("../src/resource-telemetry.cjs").createResourceTelemetry();
+  const coordinator = createResourcePlanCoordinator({ readSnapshot });
+  const manager = createInferenceManager({ engine, runtime: { current: () => null },
+    gameMode: () => true, getState: () => ({ settings: { magnitudeEnabled: true } }), level: () => "normal" });
+  const library = { plan: async ({ preferCpu }) => {
+    assert.equal(preferCpu, true);
+    return { modelPath, modelId, sha256: digest, sizeMiB: fs.statSync(modelPath).size / 2**20, backend: "cpu" };
+  } };
+  const local = createLocalExecution({ engine, library, coordinator, readSnapshot, gameMode: manager.gaming, inference: manager });
+  const started = performance.now();
+  let session;
+  try {
+    session = await local.begin({ provider: "library", model: modelId, resourceFallback: false },
+      { kind: "background", deferIfWaiting: true, signal: AbortSignal.timeout(180000) });
+    const config = session.config;
+    assert.equal(config.backend, "cpu");
+    assert.equal(config.gameMode, true);
+    const measured = await measure(config, started);
+    console.log("Game Mode", summarize(measured.warm));
+    return { ...measured, backend: config.backend, forcedGameSignal: true, loadMs: config.loadMs };
+  } finally { session?.release(); local.stop(); coordinator.stop(); }
+}
+
 async function main() {
   const [resources, modelPath, backend, reportPath, device] = process.argv.slice(2);
   assert.ok(reportPath && ["metal", "vulkan", "cpu"].includes(backend), "Provide starter directory, GGUF, backend, report path and optional Vulkan device");
@@ -70,17 +98,7 @@ async function main() {
   const report = { platform: process.platform, architecture: process.arch, cpu: os.cpus()[0].model,
     memoryGiB: round(os.totalmem() / 2 ** 30), model: "Qwen3.5-0.8B-Q4_K_M", digest };
   const save = () => fs.writeFileSync(reportPath, JSON.stringify(report, null, 2) + "\n");
-  let selection;
-  const rpc = createDesktopRuntimes({ resources, loopbackEndpoints: [server], selectServer: value => { selection = value; } });
-  let found;
-  for (let i = 0; i < 60; i++) {
-    [found] = await rpc("discoverServers");
-    if (found.models.length) break;
-    await sleep(1000);
-  }
-  assert.equal(found.models.length, 1, "Expected one isolated Magnitude model");
-  const [model] = found.models;
-  assert.match(model, /qwen/i);
+  const model = report.model;
   const engine = createEngine(resources);
   try {
     const start = performance.now();
@@ -90,17 +108,44 @@ async function main() {
     console.log("Desktop", summarize(report.desktop.warm));
     save();
     await engine.unload();
+    report.gameMode = await gamingRun(engine, modelPath, model);
+    save();
+    await engine.unload();
   } finally { engine.stop(); }
 
-  await sleep(1000);
-  report.magnitude = { model, ...await measure({ endpoint: server.endpoint, model }, performance.now()) };
-  console.log("Magnitude", summarize(report.magnitude.warm));
-  save();
-  const proof = await rpc("testServer", { id: server.id, model });
-  assert.ok(proof.runnable, proof.reason);
-  await rpc("selectServer", proof);
-  assert.deepEqual(selection, { endpoint: server.endpoint, model });
-  report.discoveryTestAndSelection = true;
-  save();
+  const directory = fs.mkdtempSync(require("node:path").join(os.tmpdir(), "desktop-mag-"));
+  const runtime = createMagnitudeRuntime({ directory });
+  const signal = AbortSignal.timeout(8 * 60000);
+  try {
+    await runtime.install({ signal });
+    const launch = performance.now();
+    const config = await runtime.connect({ modelPath, sha256: digest }, { signal });
+    const server = { id: "magnitude", label: "Magnitude", endpoint: config.endpoint };
+    const startupMs = round(performance.now() - launch);
+    let selection;
+    const rpc = createDesktopRuntimes({ resources, loopbackEndpoints: [server], selectServer: value => { selection = value; } });
+    const [found] = await rpc("discoverServers");
+    assert.deepEqual(found.models, [config.model]);
+    report.magnitude = { version: VERSION, model: config.model, startupMs, ...await measure(config, performance.now()) };
+    report.magnitude.coldMs = round(report.magnitude.coldMs + startupMs);
+    console.log("Magnitude", summarize(report.magnitude.warm));
+    save();
+    const { chooseEngine } = require("../src/inference-manager.cjs");
+    const comparison = {
+      desktop: { coldMs: report.desktop.coldMs, medianTotalMs: report.desktop.medianTotalMs },
+      magnitude: { coldMs: report.magnitude.coldMs, medianTotalMs: report.magnitude.medianTotalMs },
+    };
+    const gaming = chooseEngine({ mode: "gaming", game: true, pressure: false, background: false, vision: false, warm: true, comparison });
+    assert.equal(gaming.engine, "desktop", "Game Mode must keep foreground inference on the Desktop engine");
+    const balanced = chooseEngine({ mode: "balanced", game: false, pressure: false, background: false, vision: false, warm: true, comparison });
+    report.routing = { comparison, gaming, balanced, automatic: chooseEngine({ comparison }), performance: chooseEngine({ mode: "performance", comparison }) };
+    save();
+    const proof = await rpc("testServer", { id: server.id, model: config.model });
+    assert.ok(proof.runnable, proof.reason);
+    await rpc("selectServer", proof);
+    assert.deepEqual(selection, { endpoint: server.endpoint, model: config.model });
+    report.discoveryTestAndSelection = true;
+    save();
+  } finally { await runtime.dispose(); }
 }
 main().catch(error => { console.error(error.message); process.exitCode = 1; });

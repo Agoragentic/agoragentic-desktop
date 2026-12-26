@@ -7,8 +7,23 @@ const el = (tag, cls, text) => {
 function button(text, fn) {
   const b = el("button", "btn", text);
   b.type = "button";
-  b.onclick = async () => { b.disabled = true; try { await fn(); } finally { b.disabled = false; } };
+  b.onclick = async () => { b.disabled = true; try { await fn(); } finally { if (!b.dataset.renderManaged) b.disabled = false; } };
   return b;
+}
+function managedButton(text, fn) {
+  const b = button(text, fn);
+  b.dataset.renderManaged = "true";
+  return b;
+}
+const inferenceModes = [
+  ["automatic", "Automatic · 4 turns"],
+  ["balanced", "Balanced · 2 turns"],
+  ["performance", "Performance · 10 turns"],
+  ["gaming", "Gaming · CPU"],
+];
+function inferenceAvailability(error) {
+  const reason = error?.message || "Inference Manager is unavailable in this build.";
+  return { available: false, supported: false, installed: false, enabled: false, mode: "automatic", reason };
 }
 export async function mountRuntimes(root, app, { embedded = false } = {}) {
   const page = el("div", "stack"), status = el("p", "status"), list = el("div","stack");
@@ -38,10 +53,113 @@ export async function mountRuntimes(root, app, { embedded = false } = {}) {
       builtins.append(row);
     }
     builtins.append(button("Verify bundled files",() => load("verify")));
+    const inference = section("Inference Manager");
+    const inferenceCopy = el("p", "muted", "Desktop chooses the built-in engine first. Magnitude is optional, downloads only after you opt in, and is used only after a local comparison of synthetic prompts.");
+    const inferenceReason = el("p", "muted");
+    const inferenceStatus = el("p", "muted");
+    const inferenceModel = el("p", "muted");
+    const inferenceComparison = el("p", "muted");
+    const inferenceFeedback = el("p", "status");
+    inferenceFeedback.setAttribute("role", "status");
+    const modeLabel = el("label", "row");
+    modeLabel.append(el("span", "", "Inference mode"));
+    const mode = el("select");
+    mode.setAttribute("aria-label", "Inference mode");
+    for (const [value, label] of inferenceModes) mode.append(new Option(label, value));
+    modeLabel.append(mode);
+    const modeHint = el("p", "muted");
+    const controls = el("div", "row");
+    const install = managedButton("Download Magnitude from GitHub", () => runInference("installMagnitude"));
+    const reinstall = managedButton("Reinstall Magnitude (replace corrupt archive)", () => runInference("installMagnitude"));
+    const compare = managedButton("Compare this library model", () => runInference("compareInference"));
+    const cancel = managedButton("Cancel inference test", () => runInference("cancelInferenceTest"));
+    const disable = managedButton("Disable Magnitude", () => runInference("disableMagnitude"));
+    controls.append(install, reinstall, compare, cancel, disable);
+    inference.append(inferenceCopy, inferenceReason, inferenceStatus, inferenceModel, inferenceComparison, modeLabel, modeHint, controls, inferenceFeedback);
+
+    let inferenceState = inferenceAvailability();
+    let inferenceRun = 0;
+    async function readInference() {
+      if (typeof app.desktopRuntimes !== "function") return inferenceAvailability();
+      try {
+        const value = await app.desktopRuntimes("inferenceStatus");
+        return { available: true, ...(value && typeof value === "object" ? value : {}) };
+      } catch (error) { return inferenceAvailability(error); }
+    }
+    function renderInference() {
+      const data = inferenceState;
+      const modeValue = inferenceModes.some(([value]) => value === data.mode) ? data.mode : "automatic";
+      mode.value = modeValue;
+      const descriptions = {
+        automatic: "Automatic switches engines when it expects to save over 10% across four replies.",
+        balanced: "Balanced looks for over 20% savings across two replies and releases idle Magnitude sooner.",
+        performance: "Performance chooses the faster engine over ten replies. Background jobs can start Magnitude.",
+        gaming: "Gaming runs new managed requests on the CPU so games can use the GPU.",
+      };
+      modeHint.textContent = descriptions[modeValue];
+      const gameMessage = data.game || modeValue === "gaming" ? "Game Mode takes priority. Your external server selection stays the same." : "";
+      const last = data.last?.engine ? `Last engine: ${data.last.engine}${data.last.reason ? ` — ${data.last.reason}` : "."}` : "";
+      inferenceReason.textContent = gameMessage || last || data.reason || "Compare the selected library model before automatic use.";
+      inferenceStatus.textContent = data.available === false
+        ? "Inference Manager is unavailable. You can still use local model servers."
+        : `Magnitude: ${data.supported === false ? "not supported on this computer" : data.installed ? "installed" : "not installed"}${data.enabled ? " · enabled for automatic selection" : " · opt-in"}.`;
+      inferenceModel.textContent = data.model ? `Selected library model: ${data.model}.` : "Select a downloaded library model to compare engines.";
+      inferenceComparison.textContent = data.comparison?.desktop && data.comparison?.magnitude
+        ? `Last local comparison: Desktop ${data.comparison.desktop.coldMs} ms cold / ${data.comparison.desktop.medianTotalMs} ms median. Magnitude ${data.comparison.magnitude.coldMs} ms cold / ${data.comparison.magnitude.medianTotalMs} ms median.${data.enabled ? " Exact model match saved for automatic use." : ""}`
+        : "No exact local comparison is saved for the selected library model.";
+      const unavailable = data.available === false;
+      const corrupt = data.corrupt === true || data.installStatus === "corrupt" || /corrupt|invalid archive|failed archive/i.test(String(data.reason || ""));
+      mode.disabled = unavailable || !!data.task;
+      install.hidden = corrupt;
+      install.disabled = unavailable || data.supported === false || !!data.installed || !!data.task;
+      reinstall.hidden = !corrupt && (!data.installed || data.enabled);
+      reinstall.disabled = unavailable || data.supported === false || !!data.task;
+      compare.disabled = unavailable || data.supported === false || !data.installed || !data.model || !!data.game || modeValue === "gaming" || !!data.task;
+      cancel.hidden = !["installMagnitude", "compareInference"].includes(data.task);
+      cancel.disabled = unavailable;
+      disable.disabled = unavailable || !data.enabled || !!data.task;
+    }
+    async function runInference(action, payload) {
+      inferenceFeedback.textContent = "";
+      if (typeof app.desktopRuntimes !== "function") {
+        inferenceState = inferenceAvailability();
+        inferenceFeedback.textContent = inferenceState.reason;
+        renderInference();
+        return;
+      }
+      const runId = ++inferenceRun;
+      if (action !== "cancelInferenceTest") {
+        if (action === "installMagnitude") inferenceFeedback.textContent = "Downloading and verifying Magnitude…";
+        if (action === "compareInference") inferenceFeedback.textContent = "Testing both engines with local sample questions…";
+        inferenceState = { ...inferenceState, task: action };
+        renderInference();
+      }
+      try {
+        const response = await app.desktopRuntimes(action, payload);
+        if (runId !== inferenceRun) return;
+        inferenceState = { ...inferenceState, task: undefined, corrupt: false, ...(response && typeof response === "object" ? response : {}) };
+        if (action === "installMagnitude") inferenceFeedback.textContent = "Magnitude download completed. Compare the selected library model before enabling automatic use.";
+        else if (action === "compareInference") inferenceFeedback.textContent = "Comparison completed using synthetic prompts only.";
+        else if (action === "cancelInferenceTest") inferenceFeedback.textContent = "Inference test cancelled.";
+        else if (action === "disableMagnitude") inferenceFeedback.textContent = "Magnitude disabled. The built-in engine remains available.";
+      } catch (error) {
+        if (runId !== inferenceRun) return;
+        inferenceState = { ...inferenceState, task: undefined, corrupt: /archive changed/i.test(error.message) };
+        inferenceFeedback.textContent = error?.message || "Inference action failed.";
+      }
+      renderInference();
+    }
+    mode.onchange = async () => {
+      const previous = inferenceState.mode;
+      await runInference("inferenceMode", { mode: mode.value });
+      if (inferenceFeedback.textContent && inferenceState.available === false) mode.value = previous;
+    };
+    inferenceState = await readInference();
+    renderInference();
     const local = section("Local model servers");
     local.append(el("p","muted",data.selectedServer.reason));
     const found = el("div","stack");
-    local.append(el("p","muted","Start Magnitude separately, then find and test a model here. Game Mode limits background requests. Magnitude manages its own GPU, RAM and SSD use."));
+    local.append(el("p","muted","External servers are manual choices. Find one, test its advertised model, and select it. Game Mode keeps that choice."));
     local.append(button("Find local model servers", async () => {
       found.replaceChildren(el("p","muted","Finding local model servers…"));
       try {

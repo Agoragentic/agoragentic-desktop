@@ -637,7 +637,7 @@ function createChat({
         ],
         max_tokens: 512,
         ...(state.settings.provider === "library"
-          ? { chat_template_kwargs: { enable_thinking: false } }
+          ? require("./inference-manager.cjs").requestOptions(config)
           : {}),
         temperature: 0.35,
         stream: false,
@@ -718,7 +718,7 @@ function createChat({
       }
       checkCancelled();
       const plan = localSession?.plan;
-      const localExecution = plan && !usedBackup && !tool && ["cpu", "vulkan", "metal"].includes(config.backend) ? {
+      const localExecution = plan && !usedBackup && !tool && ["cpu", "vulkan", "metal", "magnitude"].includes(config.backend) ? {
         requested: local ? "agoragentic-starter" : state.settings.model || plan.modelId,
         model: config.model, backend: config.backend, gameMode: config.gameMode === true,
         fallback: localSession.resourceFallback?.model || null,

@@ -315,16 +315,26 @@ async function start() {
   const game = require("./game-mode.cjs").createGameMode({
     binary: path.join(nativeResources, "prime", platform.isMac() ? "agoragentic-game-load" : platform.exe("agoragentic-prime-sidecar")),
     desktopFocused: () => !!mainWindow && !mainWindow.isDestroyed() && mainWindow.isFocused(),
-    ownMetalBusy: () => (resourceLeases.work > 0 && engine.current()?.backend === "metal") ||
+    ownMetalBusy: () => (resourceLeases.work > 0 && (engine.current()?.backend === "metal" || !!inference.current())) ||
       (resourceLeases.talk > 0 && talkEngine.current()?.backend === "metal"),
     onChange: () => sendModelState(),
   });
-  const gameMode = () => game.snapshot().active;
+  const { createMagnitudeRuntime, VERSION } = require("./magnitude-runtime.cjs");
+  const magnitude = createMagnitudeRuntime({ directory });
+  const inference = require("./inference-manager.cjs").createInferenceManager({
+    runtime: magnitude, engine, getState: store.getState, updateState: store.updateState,
+    gameMode: () => game.snapshot().active,
+    level: () => resourceManager?.levelFor("server") || "unknown",
+    busy: () => localExecution.snapshot().active || resourceLeases.work > 0,
+    begin: (settings, options) => localExecution.begin(settings, options),
+    shutdown: resourceShutdown.signal, version: app.getVersion() + "/" + VERSION,
+  });
+  const gameMode = inference.gaming;
   let serverExecution;
   const { createLocalExecution, hasImages, imagesToOpenAI } = require("./local-execution.cjs");
-  const localExecution = createLocalExecution({ engine, library, gameMode, coordinator: resourcePlans, readSnapshot: readPlanSnapshot,
+  const localExecution = createLocalExecution({ engine, library, inference, gameMode, coordinator: resourcePlans, readSnapshot: readPlanSnapshot,
     shutdownSignal: resourceShutdown.signal, platform: process.platform,
-    onActive: delta => { resourceLeases.work += delta; resourceManager?.touchResource("work"); },
+    onActive: delta => { resourceLeases.work += delta; inference.touch(); resourceManager?.touchResource("work"); },
   });
   const beginManagedLocal = async (settings, options = {}) => {
     if (settings.provider === "server") {
@@ -419,7 +429,8 @@ async function start() {
     backgroundAllowed() { return !(this.smart() && this.onBattery()); },
     state() {
       const main = engine.current?.(), talk = talkEngine.current?.();
-      return { loaded: [main?.model, talk?.model].filter(Boolean), gameMode: game.snapshot(), onBattery: this.onBattery(), away: this.away(), smart: this.smart(), idleMinutes: idleMinutes(), resource: resourceManager?.snapshot() || null };
+      return { loaded: [main?.model, inference.current(), talk?.model].filter(Boolean),
+        gameMode: gameMode() && !game.snapshot().active ? { ...game.snapshot(), active: true, reason: "Gaming inference mode" } : game.snapshot(), onBattery: this.onBattery(), away: this.away(), smart: this.smart(), idleMinutes: idleMinutes(), resource: resourceManager?.snapshot() || null };
     },
   };
   function idleMinutes() {
@@ -433,6 +444,7 @@ async function start() {
   // Never evict an active turn. Check both lanes after load begins, including
   // turns that were still running when the fullscreen app first appeared.
   const idleGpuTimer = setInterval(() => {
+    void inference.sweep(idleMinutes()).catch(() => {});
     if (!gameMode() || store.getState().settings?.modelIdleMinutes === 0) return;
     for (const lane of [engine, talkEngine]) {
       const live = lane.current?.();
@@ -441,7 +453,12 @@ async function start() {
     }
   }, 3000);
   idleGpuTimer.unref?.();
-  app.once("before-quit", () => { clearInterval(idleGpuTimer); game.stop(); });
+  let magnitudeClosed;
+  app.once("before-quit", () => {
+    clearInterval(idleGpuTimer);
+    game.stop();
+    magnitudeClosed = magnitude.dispose().catch(() => desktopLog.write("Private Magnitude cleanup was not confirmed."));
+  });
   {
     const idleSweep = () => {
       const mins = idleMinutes();
@@ -544,7 +561,7 @@ async function start() {
           const data = await query(activeConfig.endpoint, "/chat/completions", {
             method: "POST", headers,
             signal: signal ? AbortSignal.any([signal, AbortSignal.timeout(90000)]) : AbortSignal.timeout(90000),
-            body: JSON.stringify({model: activeConfig.model, messages: imagesToOpenAI(messages), max_tokens: 512, temperature: 0, stream: false, chat_template_kwargs: { enable_thinking: false }}),
+            body: JSON.stringify({model: activeConfig.model, messages: imagesToOpenAI(messages), max_tokens: 512, temperature: 0, stream: false, ...require("./inference-manager.cjs").requestOptions(activeConfig)}),
           }, 90000, fetch);
           usage.model({ provider: settings.provider === "server" ? "server" : "local", model: activeConfig.model, inTokens: data.usage?.prompt_tokens, outTokens: data.usage?.completion_tokens });
           return data.choices?.[0]?.message?.content?.trim() || "";
@@ -1118,6 +1135,7 @@ async function start() {
         const message = String(error?.message || error);
         try { dialog.showErrorBox("Agoragentic Desktop", "The local family supervisor did not confirm shutdown.\n\n" + message); } catch {}
       } finally {
+        await magnitudeClosed;
         familyQuitReleased = true;
         setImmediate(() => app.quit());
       }
@@ -2112,6 +2130,8 @@ async function start() {
       return {...result,approvedSources:result.approvedSources.map(mask)};
     },
     desktopRuntimes:(a,p)=>{
+      if (["inferenceStatus", "inferenceMode", "installMagnitude", "disableMagnitude", "compareInference", "cancelInferenceTest"].includes(a))
+        return inference.rpc(a,p).then(result => { if (a === "inferenceMode") sendModelState(); return result; });
       if(a==="shellProjects")return projectShell.snapshot();
       if(a==="configureShell")return projectShell.configure(p.id,p.enabled===true);
       return runtimes(a,p);
