@@ -166,7 +166,7 @@ function createInferenceManager({ runtime, engine, getState, updateState, gameMo
       x.key.startsWith([version, process.platform, process.arch, ""].join("/")) && x.key.endsWith("/" + model.sha256));
     const state = await runtime.status();
     return { mode: mode(), game: gaming(), enabled: prefs().magnitudeEnabled === true,
-      supported: state.supported, installed: state.installed, corrupt: state.corrupt, model: model?.name, last,
+      supported: state.supported, windows: state.windows, installed: state.installed, corrupt: state.corrupt, model: model?.name, last,
       comparison: validScore(score?.desktop) && validScore(score?.magnitude)
         ? { desktop: score.desktop, magnitude: score.magnitude } : null, task: operation?.action };
   }

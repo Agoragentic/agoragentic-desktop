@@ -54,7 +54,8 @@ export async function mountRuntimes(root, app, { embedded = false } = {}) {
     }
     builtins.append(button("Verify bundled files",() => load("verify")));
     const inference = section("Inference Manager");
-    const inferenceCopy = el("p", "muted", "Desktop chooses the built-in engine first. Magnitude is optional, downloads only after you opt in, and is used only after a local comparison of synthetic prompts.");
+    const inferenceCopy = el("p", "muted", "Compare the built-in engine with Magnitude using local sample questions. A successful comparison enables automatic selection. If you already run Magnitude, connect it under Local model servers.");
+    const launcherNotice = el("p", "muted", "On Windows, the official launcher uses a temporary link in a new .magnitude folder in your user profile. Existing installations stay untouched.");
     const inferenceReason = el("p", "muted");
     const inferenceStatus = el("p", "muted");
     const inferenceModel = el("p", "muted");
@@ -75,7 +76,7 @@ export async function mountRuntimes(root, app, { embedded = false } = {}) {
     const cancel = managedButton("Cancel inference test", () => runInference("cancelInferenceTest"));
     const disable = managedButton("Disable Magnitude", () => runInference("disableMagnitude"));
     controls.append(install, reinstall, compare, cancel, disable);
-    inference.append(inferenceCopy, inferenceReason, inferenceStatus, inferenceModel, inferenceComparison, modeLabel, modeHint, controls, inferenceFeedback);
+    inference.append(inferenceCopy, launcherNotice, inferenceReason, inferenceStatus, inferenceModel, inferenceComparison, modeLabel, modeHint, controls, inferenceFeedback);
 
     let inferenceState = inferenceAvailability();
     let inferenceRun = 0;
@@ -88,6 +89,7 @@ export async function mountRuntimes(root, app, { embedded = false } = {}) {
     }
     function renderInference() {
       const data = inferenceState;
+      launcherNotice.hidden = !data.windows;
       const modeValue = inferenceModes.some(([value]) => value === data.mode) ? data.mode : "automatic";
       mode.value = modeValue;
       const descriptions = {

@@ -17,6 +17,8 @@ Desktop asks both engines four fixed questions locally. A wrong answer, an inter
 
 The manager reuses a warm model when beneficial. Automatic and Balanced avoid cold Magnitude launches for background jobs. Existing low-memory fallback, scheduling, cancellation and model-selection controls still apply. Vision and Talk stay on the built-in engine. Desktop never replays an already-submitted prompt to try another engine.
 
+On Windows the official launcher manages the process tree. It needs a temporary CLI link in a new `%USERPROFILE%\.magnitude` folder. Desktop removes the link after startup. If that profile or the separate Magnitude app is already present, use the independent server option below. Desktop leaves existing installations alone.
+
 The managed process uses a separate loopback port, an empty profile and a temporary hard link to the verified file. This requires a writable library with hard-link support. Unsupported models stay on the built-in engine. Desktop releases the private runtime when idle under memory pressure or Game Mode and lets active requests finish. It does not impose hard limits on Magnitude's allocator. A successful comparison tests short text responses, not tool calling or gaming frame rates.
 
 ## Connect an independently managed server
@@ -41,6 +43,6 @@ Magnitude supports a custom absolute `modelsDirectory` and discovery of existing
 
 ## Reproduce the native comparison
 
-The [native benchmark](../.github/workflows/magnitude-benchmark.yml) uses disposable Windows x64 and Apple silicon runners, the same [pinned Qwen 3.5 0.8B Q4_K_M file](https://huggingface.co/unsloth/Qwen3.5-0.8B-GGUF/tree/6ab461498e2023f6e3c1baea90a8f0fe38ab64d0) and the managed CLI installer. This longer streaming test reports startup with first reply, median first text, median total response time, exact answers and routing decisions. It also exercises discovery and a short non-streaming request. The test is separate from the four-question comparison on a user's machine.
+The [native benchmark](../.github/workflows/magnitude-benchmark.yml) uses disposable Windows x64 and Apple silicon runners, the same [pinned Qwen 3.5 0.8B Q4_K_M file](https://huggingface.co/unsloth/Qwen3.5-0.8B-GGUF/tree/6ab461498e2023f6e3c1baea90a8f0fe38ab64d0) and the managed CLI installer. This longer streaming test reports startup with first reply, median first text, median total response time, exact answers and routing decisions. It exercises discovery and a short non-streaming request. The Game Mode trial forces the gaming signal and uses the real background work queue, CPU settings and resource checks. It does not run a game. The test is separate from the four-question comparison on a user's machine.
 
 The [isolated CLI profile](https://github.com/magnitudedev/magnitude/blob/c35c9379845cf78a8e6803353f0b670d116206e4/packages/daemon-management/src/desktop-native/application-bootstrap.ts) is tied to the pinned release. Repeat the native test before updating it. Desktop does not redistribute Magnitude or the benchmark weights.

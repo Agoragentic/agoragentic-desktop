@@ -20,7 +20,7 @@ function fixture(t) {
   const f = { directory, data, pin, launches: 0, imports: 0, empty: [],
     plan: { modelPath, sha256: digest("synthetic GGUF") }, signal: new AbortController().signal };
   const runtime = f.runtime = createMagnitudeRuntime({
-    directory, platform: process.platform, pin, stopMs: 20, closed: async port => port === 51111 && !f.lingering, getPort: async () => 51111,
+    directory, platform: process.platform, folders: { home:directory, local:directory }, pin, stopMs: 20, closed: async port => port === 51111 && !f.lingering, getPort: async () => 51111,
     request: async (url, opts) => {
       if (url === pin.url) return new Response(f.data);
       assert.equal(url, "http://127.0.0.1:51111/inference/v1/models");
@@ -30,6 +30,7 @@ function fixture(t) {
     },
     run: async (exe, args, opts) => {
       if (args[0] === "-xzf") {
+        fs.writeFileSync(path.join(args[3], "magnitude-launcher.exe"), "synthetic launcher");
         fs.writeFileSync(path.join(args[3], process.platform === "win32" ? "magnitude.exe" : "magnitude"), "synthetic executable");
         return;
       }
@@ -43,10 +44,14 @@ function fixture(t) {
     launch: (file, args, opts) => {
       f.launches++;
       assert.ok(file.startsWith(directory));
+      if (process.platform === "win32") {
+        assert.equal(path.basename(file), "magnitude-launcher.exe");
+        assert.equal(fs.readFileSync(path.join(directory, ".magnitude", "cli", "current"), "utf8"), "0.3.29");
+      }
       assert.deepEqual(args, ["serve"]);
       const env = f.env = opts.env;
       assert.equal(env.MAGNITUDE_DEV_PORT, "51111");
-      assert.ok(env.MAGNITUDE_DEV_DATA_DIR.startsWith(directory));
+      assert.ok(env.MAGNITUDE_DEV_DATA_DIR.startsWith(process.platform === "darwin" ? "/private/tmp/ag-mag-" : directory));
       assert.equal(env.GITHUB_TOKEN, undefined);
       assert.equal(env.NODE_OPTIONS, undefined);
       const config = JSON.parse(fs.readFileSync(path.join(env.MAGNITUDE_DEV_DATA_DIR, "config.json")));
@@ -125,6 +130,18 @@ test("isolated install, startup, single verified file, warm reuse and cleanup", 
   assert.equal(fs.existsSync(f.shared), false);
   assert.equal(fs.existsSync(f.env.HOME), false);
   assert.equal(fs.readFileSync(f.plan.modelPath, "utf8"), "synthetic GGUF");
+});
+
+test("an existing Windows CLI profile stays untouched", { skip: process.platform !== "win32" }, async t => {
+  const f = fixture(t);
+  const other = path.join(f.directory, ".magnitude");
+  fs.mkdirSync(other);
+  fs.writeFileSync(path.join(other, "existing"), "keep");
+  await f.runtime.install(f);
+  await assert.rejects(f.runtime.connect(f.plan, f), /existing|already has/);
+  assert.equal(f.launches, 0);
+  assert.deepEqual(fs.readdirSync(other), ["existing"]);
+  assert.equal(fs.readFileSync(path.join(other, "existing"), "utf8"), "keep");
 });
 
 test("a lingering service blocks a clean stop until the private listener is gone", async t => {

@@ -114,7 +114,12 @@ async function main() {
   } finally { engine.stop(); }
 
   const directory = fs.mkdtempSync(require("node:path").join(os.tmpdir(), "desktop-mag-"));
-  const runtime = createMagnitudeRuntime({ directory });
+  const runtime = createMagnitudeRuntime({ directory, onDiagnostic: data => {
+    // Synthetic clean runner only. Print bounded categories, never raw logs.
+    const line = String(data);
+    const words = line.match(/\b(?:socket|installation|argument|address|unsupported|launcher|application|permission|denied|directory|state|control|service|already|data|long|invalid|path|failed|lock|port|version|installed|missing|error|exited|runtime|resolve|connect|available|refused|owner|loopback|require|running|profile|timeout|server|startup|standalone|folder|incomplete|ENOENT|EACCES)\b/ig);
+    if (words) console.log("CLI status", words.slice(0, 20).join(" "));
+  } });
   const signal = AbortSignal.timeout(8 * 60000);
   try {
     await runtime.install({ signal });

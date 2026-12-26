@@ -76,8 +76,42 @@ function environment(home, port) {
     MAGNITUDE_DESKTOP_STATE_DIR: path.join(home, "state") };
 }
 
+// Upstream's Windows foreground launcher contains the whole service tree in
+// a Job Object. It resolves the CLI through the real user's Known Folder,
+// even with an isolated HOME. Make a temporary pointer only in a NEW folder.
+// Never adopt, replace or remove an existing installation, link or profile.
+async function prepareWindowsLauncher(file, { home, local }) {
+  const conflict = () => Error("Magnitude already has a user profile or installation. Use Find local model servers instead.");
+  const existing = path.join(local, "Programs", "Magnitude", "resources", "magnitude.exe");
+  const absent = err => { if (err.code !== "ENOENT") throw err; };
+  if (await fsp.lstat(existing).catch(absent)) throw conflict();
+  const payload = path.dirname(file);
+  const cliRoot = path.dirname(payload);
+  const launcher = path.join(payload, "magnitude-launcher.exe");
+  if (!(await fsp.lstat(launcher)).isFile()) throw Error("Magnitude launcher is missing.");
+  const profile = path.join(home, ".magnitude");
+  try { await fsp.mkdir(profile, { mode: 0o700 }); }
+  catch (error) { if (error.code === "EEXIST") throw conflict(); throw error; }
+  const pointer = path.join(profile, "cli");
+  try {
+    await fsp.symlink(cliRoot, pointer, "junction");
+  } catch (error) {
+    await fsp.rmdir(profile).catch(() => {});
+    throw error;
+  }
+  return { launcher, async release() {
+    const info = await fsp.lstat(pointer).catch(absent);
+    if (!info) return;
+    if (!info.isSymbolicLink() || await fsp.realpath(pointer) !== await fsp.realpath(cliRoot))
+      throw Error("Magnitude launcher path changed. Close Desktop and check the CLI installation.");
+    await fsp.unlink(pointer);
+    await fsp.rmdir(profile).catch(error => { if (error.code !== "ENOTEMPTY") throw error; });
+  } };
+}
+
 function createMagnitudeRuntime({ directory, platform = process.platform, arch = process.arch,
-  request = fetch, run = promisify(execFile), launch = spawn, getPort = privatePort, pin = artifact(platform, arch), stopMs = 4000, closed = portClosed } = {}) {
+  request = fetch, run = promisify(execFile), launch = spawn, getPort = privatePort, pin = artifact(platform, arch), stopMs = 4000, closed = portClosed,
+  folders = { home: require("node:os").homedir(), local: process.env.LOCALAPPDATA }, onDiagnostic } = {}) {
   const root = path.join(directory, "inference", "magnitude");
   const archive = path.join(root, VERSION + "-" + platform + "-" + arch + ".tgz");
   let session, binary, extracting, stopping, starting, closing;
@@ -85,7 +119,7 @@ function createMagnitudeRuntime({ directory, platform = process.platform, arch =
   const status = async () => {
     const file = pin && await fsp.lstat(archive).catch(() => null);
     const corrupt = invalid || !!file && (!file.isFile() || file.size !== pin.bytes);
-    return { supported: !!pin, installed: !!file && !corrupt, corrupt };
+    return { supported: !!pin, installed: !!file && !corrupt, corrupt, windows: platform === "win32" };
   };
   async function install({ signal }) {
     if (!pin) throw Error("Magnitude requires Windows x64 or Apple silicon.");
@@ -115,6 +149,9 @@ function createMagnitudeRuntime({ directory, platform = process.platform, arch =
     await run(tar, ["-xzf", archive, "-C", dir], { windowsHide: true, timeout: 120000, signal });
     const file = path.join(dir, platform === "win32" ? "magnitude.exe" : "magnitude");
     if (!(await fsp.lstat(file)).isFile()) throw Error("Missing Magnitude executable.");
+    const currentPath = path.join(extracting, "cli", "current");
+    if (platform === "win32") await fsp.writeFile(currentPath, VERSION, { flag: "wx" });
+    else await fsp.symlink(VERSION, currentPath);
     return binary = file;
   }
   const current = () => session?.ready && session.child?.exitCode === null && !session.child.signalCode ? session.config : null;
@@ -146,6 +183,7 @@ function createMagnitudeRuntime({ directory, platform = process.platform, arch =
         await sleep(100);
       }
     }
+    await item.command?.release();
     // Only the new directories made for this invocation. The model itself is
     // never copied, modified, moved or removed from the library.
     const absent = error => { if (error.code !== "ENOENT") throw error; };
@@ -179,7 +217,9 @@ function createMagnitudeRuntime({ directory, platform = process.platform, arch =
     signal.throwIfAborted();
     const item = session = { sha256: plan.sha256, port };
     try {
-      item.home = await fsp.mkdtemp(path.join(root, "profile-"));
+      // Darwin control sockets must fit the system's short Unix path limit.
+      const prefix = platform === "darwin" ? "/private/tmp/ag-mag-" : path.join(root, "profile-");
+      item.home = await fsp.mkdtemp(prefix);
       const env = environment(item.home, port);
       await fsp.mkdir(env.MAGNITUDE_DEV_DATA_DIR, { mode: 0o700 });
       await fsp.writeFile(path.join(env.MAGNITUDE_DEV_DATA_DIR, "config.json"), JSON.stringify({
@@ -194,7 +234,12 @@ function createMagnitudeRuntime({ directory, platform = process.platform, arch =
       item.link = link;
       signal.throwIfAborted();
       const options = { env, cwd: item.home, windowsHide: true };
-      const proc = item.child = launch(file, ["serve"], { ...options, stdio: "ignore" });
+      if (platform === "win32") item.command = await prepareWindowsLauncher(file, folders);
+      signal.throwIfAborted();
+      const proc = item.child = launch(item.command?.launcher || file, ["serve"], {
+        ...options, stdio: onDiagnostic ? ["ignore","ignore","pipe"] : "ignore",
+      });
+      if (onDiagnostic) proc.stderr.on("data", onDiagnostic);
       item.exited = new Promise(resolve => { proc.once("exit", resolve); proc.once("error", resolve); });
       const endpoint = "http://127.0.0.1:" + port + "/inference/v1";
       async function listing() {
@@ -214,6 +259,8 @@ function createMagnitudeRuntime({ directory, platform = process.platform, arch =
         }
       }
       if ((await listing()).data.length) throw Error("Expected a clean Magnitude profile.");
+      await item.command?.release();
+      item.command = null;
       signal.throwIfAborted();
       await run(file, ["models", "folders", "add", item.shared, "--json"], { ...options, signal, timeout: 30000 });
       let result;
@@ -233,6 +280,7 @@ function createMagnitudeRuntime({ directory, platform = process.platform, arch =
     } catch (error) {
       await stop();
       if (signal.aborted) signal.throwIfAborted();
+      if (error.message.startsWith("Magnitude already has")) throw error;
       throw Error("Could not start an isolated Magnitude session. " +
         (error.code === "EXDEV" || error.code === "EPERM" ? "Choose a writable library with hard link support." :
           error.message?.startsWith("Magnitude ") ? error.message : "Check that the model is supported."));
