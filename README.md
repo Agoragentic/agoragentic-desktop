@@ -95,6 +95,12 @@ Under **Settings → Desktop → Game Mode**, Automatic keeps one active portrai
 
 On Mac, Desktop checks the foreground window's bounds and any GPU utilization reported by the driver. It skips aggregate GPU readings during its own active Metal turns while Desktop has focus. If the GPU counter is unavailable, fullscreen and CPU detection still work. Window titles and pixels aren't used. All measurements stay on the computer.
 
+### Read public pages that need JavaScript
+
+In **Connections → Web search**, choose **Download and enable** to install the optional [Obscura](https://github.com/h4ckf0r0day/obscura/releases/tag/v0.2.9) reader for Windows x64 or macOS (Apple silicon and Intel). After setup, agents and scheduled scans use the direct reader first. For eligible pages that only show a loading screen, Desktop can retry locally in a fresh Obscura process. A retry visits the site again and lets its scripts load resources. Signed-in browsing and interactive actions stay in the agent's Chromium profile.
+
+Game Mode limits new automatic reads to one at a time. Critical memory pressure blocks new Obscura reads. Turn it off at any time to stop active Obscura reads and keep using the direct reader. [Selection rules and benchmark](docs/OBSCURA.md)
+
 ### Give GPU memory back between jobs
 
 Desktop checks its built-in Talk and Work model engines once a minute. By default, after 15 minutes since an engine’s last use, Desktop stops that engine and frees the GPU memory (VRAM) and system RAM it was using. The model file stays on the drive you chose. The next chat, agent turn or background job that needs the model loads it again. The top bar shows **Model loaded** or **Model resting**.

@@ -109,7 +109,7 @@ function createAssistantTools(deps) {
       if (!deps.webSearch) throw Error("Web search is unavailable.");
       return name === "web.search"
         ? deps.webSearch.search({ query: input.query, recency: input.recency, site: input.site, limit: input.limit })
-        : deps.webSearch.open({ url: input.url }).catch((e) => {
+        : deps.webSearch.open({ url: input.url, signal: input.signal }).catch((e) => {
           // Pages on this computer can't be read with web.open; an agent with its own browser can open them there.
           if (e?.code === "blocked") throw Error(e.message + " If you have the Browser tools, open it with browser_open instead.");
           throw e;

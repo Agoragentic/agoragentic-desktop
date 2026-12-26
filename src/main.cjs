@@ -1563,7 +1563,11 @@ async function start() {
   }
   const goalTimer=setInterval(()=>void checkGoalRoutines().catch(()=>{}),60000);goalTimer.unref();
   app.once("before-quit",()=>{clearInterval(goalTimer);goalRoutines.close();primeGoals.close();});
-  const webSearch=require("./web-search.cjs").createWebSearch({...store,encrypt,decrypt});
+  const obscura = require("./obscura.cjs").createObscura({
+    root: path.join(directory, "browser-engines", "obscura"),
+    gameMode, memoryLevel: () => resourceManager.levelFor("ram"), shutdown: resourceShutdown.signal,
+  });
+  const webSearch=require("./web-search.cjs").createWebSearch({...store,encrypt,decrypt,obscura});
   // Getting to know you (Linger's AnotherMe setup cards in Prime's chat), then automatic profile and wiki learning.
   const LEARN_APPS=new Set(["outlook","github","notion"]);
   const learnableApps=async()=>(await managed.snapshot()).providers.filter(x=>x.connected&&x.canRead!==false&&LEARN_APPS.has(x.id)).map(x=>({id:x.id,label:x.label}));
@@ -1576,7 +1580,7 @@ async function start() {
     openPrime:async()=>{const snap=await personalAgents.rpc("snapshot");const prime=snap.agents.find(a=>a.primary);return {id:prime.id,name:prime.name,conversationId:await personalAgents.rpc("open",{id:prime.id})};},
     connectedApps:setupConnectedApps,
     readApp:(id)=>managed.read(id,true),
-    fetchPage:(url)=>webSearch.open({url}),
+    fetchPage:(url)=>webSearch.open({url, backend:"direct"}),
     userProfile,
     notify:(id)=>{if(mainWindow&&!mainWindow.isDestroyed())mainWindow.webContents.send("desk:brief-ready",id);},
   });

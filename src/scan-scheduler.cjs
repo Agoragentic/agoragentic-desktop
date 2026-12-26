@@ -166,7 +166,7 @@ function createScanScheduler({ getState, readState, updateState, search, open, c
     if (active.size >= 2) throw Error("Two scans are already running. Try again when one finishes.");
     if (!conversation(s.conversationId)) throw Error("That scan's chat was removed.");
     const runId = randomUUID(), began = iso();
-    const token = { runId, requestId: requestId || randomUUID(), revision, cancelled: false, stopRequested: false, removed: false, conversationId: s.conversationId };
+    const token = { controller: new AbortController(), runId, requestId: requestId || randomUUID(), revision, cancelled: false, stopRequested: false, removed: false, conversationId: s.conversationId };
     active.set(id, token);
     const receipt = { scanId: id, runId, requestId: token.requestId, revision, status: "checking", startedAt: began, completedAt: null, sources: [], changes: [], manual, destination: { kind: "chat", conversationId: s.conversationId }, model: null };
     if (!manual && s.next && now()-s.next >= s.intervalMinutes*60000)
@@ -187,7 +187,7 @@ function createScanScheduler({ getState, readState, updateState, search, open, c
           // Recheck permissions at each operation, including after an agent is edited.
           const tool = source.kind === "url" ? "web.open" : "web.search";
           if (!canRead(s.conversationId, tool)) throw Error("This agent's web tool permission was removed.");
-          const value = source.kind === "url" ? await open({ url: source.url }) : await search({ query: source.query, limit: 8, recency: "day" });
+          const value = source.kind === "url" ? await open({ url: source.url, signal: token.controller.signal }) : await search({ query: source.query, limit: 8, recency: "day" });
           if (isCancelled()) break;
           let items;
           if (source.kind === "url") {
@@ -205,6 +205,7 @@ function createScanScheduler({ getState, readState, updateState, search, open, c
           row.status = "checked"; row.baseline = !previous; row.backend = clean(value.backend, 80);
           row.results = items.map(({ fingerprint, ...item }) => item);
         } catch {
+          if (isCancelled()) break;
           // Provider errors may contain query strings or credentials. Keep the public receipt bounded.
           row.error = "Could not check this source. Check the agent's web permissions, network and Web search connection, then retry.";
           row.status = "failed";
@@ -275,7 +276,7 @@ function createScanScheduler({ getState, readState, updateState, search, open, c
     const stop = /^(?:stop|pause) (?:the |my |all )?(?:scans?|monitoring|watching)\b/i.test(t);
     if (status || stop) {
       const owned = read().filter((s) => s.conversationId === id);
-      if (stop) for (const s of owned) { if (active.has(s.id)) active.get(s.id).cancelled = true; patch(s.id, (x) => { x.enabled = false; }); }
+      if (stop) for (const s of owned) { cancel(active.get(s.id)); patch(s.id, (x) => { x.enabled = false; }); }
       const message = stop ? `Paused ${owned.length} scan(s).` : !owned.length ? "There is no saved scan in this chat. I am not monitoring sources in the background. Tell me what to monitor, then choose sources and confirm a schedule." : owned.map((s) => {
         const v = view(s);
         return `${s.prompt}: ${v.heartbeat.status}. Last completed check: ${s.lastSuccessAt || "none"}. Latest attempt: ${s.lastRun?.status || "not run"}. Next: ${v.nextAt || "paused"}. Sources: ${s.sources.map((r) => r.url || r.query).join("; ")}.`;
@@ -311,20 +312,20 @@ function createScanScheduler({ getState, readState, updateState, search, open, c
     }
     if (action === "stopRun") {
       const token = active.get(String(p.id || ""));
-      if (token && (!p.runId || p.runId === token.runId)) { token.stopRequested = true; token.cancelled = true; }
+      if (token && (!p.runId || p.runId === token.runId)) { token.stopRequested = true; cancel(token); }
       return snapshot();
     }
     if (action === "setEnabled") {
       if (!find(p.id)) throw Error("That scan was removed.");
       if (p.enabled === true && (find(p.id)?.endReason || find(p.id)?.lastRun?.status === "expired" || Date.parse(find(p.id)?.expiresAt)<=now())) throw Error("This watch ended. Create a new watch to start again.");
-      if (active.has(p.id)) active.get(p.id).cancelled = true;
+      cancel(active.get(p.id));
       patch(p.id, (x) => { x.enabled = p.enabled === true; x.revision = (Number.isInteger(x.revision) ? x.revision : 1) + 1; if (x.enabled) x.next = now() + x.intervalMinutes * 60000; });
       return snapshot();
     }
     if (action === "remove") {
       const token = active.get(p.id);
       if (token) {
-        token.cancelled = true;
+        cancel(token);
         token.removed = true;
         const receipt = token.receipt;
         receipt.status = "cancelled";
@@ -338,6 +339,7 @@ function createScanScheduler({ getState, readState, updateState, search, open, c
     }
     throw Error("Unknown scan scheduler action.");
   }
-  return { rpc, tick, handleMessage, snapshot, runtime:()=>({lastTickAt,status:closed?"stopped":!lastTickAt||now()-Date.parse(lastTickAt)>90000?"stale":"running"}), close: () => { closed = true; for (const token of active.values()) token.cancelled = true; } };
+  function cancel(token) { if (token) { token.cancelled = true; token.controller.abort(); } }
+  return { rpc, tick, handleMessage, snapshot, runtime:()=>({lastTickAt,status:closed?"stopped":!lastTickAt||now()-Date.parse(lastTickAt)>90000?"stale":"running"}), close: () => { closed = true; for (const token of active.values()) cancel(token); } };
 }
 module.exports = { createScanScheduler, scanIntent, normalizeSources, MIN_INTERVAL, MAX_INTERVAL };
