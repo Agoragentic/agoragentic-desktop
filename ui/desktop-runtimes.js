@@ -55,7 +55,9 @@ export async function mountRuntimes(root, app, { embedded = false } = {}) {
     builtins.append(button("Verify bundled files",() => load("verify")));
     const inference = section("Inference Manager");
     const inferenceCopy = el("p", "muted", "Compare the built-in engine with Magnitude using local sample questions. A successful comparison enables automatic selection. If you already run Magnitude, connect it under Local model servers.");
-    const launcherNotice = el("p", "muted", "On Windows, the official launcher uses a temporary link in a new .magnitude folder in your user profile. Existing installations stay untouched.");
+    const launcherNotice = el("p", "muted", "The official launcher uses a temporary link in a new .magnitude folder in your user profile. Existing installations stay untouched.");
+    launcherNotice.hidden = true;
+    const comparisonNotice = el("p", "muted");
     const inferenceReason = el("p", "muted");
     const inferenceStatus = el("p", "muted");
     const inferenceModel = el("p", "muted");
@@ -76,7 +78,7 @@ export async function mountRuntimes(root, app, { embedded = false } = {}) {
     const cancel = managedButton("Cancel inference test", () => runInference("cancelInferenceTest"));
     const disable = managedButton("Disable Magnitude", () => runInference("disableMagnitude"));
     controls.append(install, reinstall, compare, cancel, disable);
-    inference.append(inferenceCopy, launcherNotice, inferenceReason, inferenceStatus, inferenceModel, inferenceComparison, modeLabel, modeHint, controls, inferenceFeedback);
+    inference.append(inferenceCopy, comparisonNotice, launcherNotice, inferenceReason, inferenceStatus, inferenceModel, inferenceComparison, modeLabel, modeHint, controls, inferenceFeedback);
 
     let inferenceState = inferenceAvailability();
     let inferenceRun = 0;
@@ -90,6 +92,9 @@ export async function mountRuntimes(root, app, { embedded = false } = {}) {
     function renderInference() {
       const data = inferenceState;
       launcherNotice.hidden = !data.windows;
+      comparisonNotice.hidden = !data.supported;
+      comparisonNotice.textContent = (data.installed ? "" : "Download size is about " + (data.windows ? "274" : "183") + " MB. ") +
+        "The first comparison can take several minutes. You can cancel it at any time.";
       const modeValue = inferenceModes.some(([value]) => value === data.mode) ? data.mode : "automatic";
       mode.value = modeValue;
       const descriptions = {

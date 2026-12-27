@@ -62,6 +62,17 @@ test("Inference Manager renders before local servers and uses the bounded RPCs",
   assert.match(await page.getByText(/Magnitude: installed/).textContent(), /enabled for automatic selection/);
 });
 
+test("setup explains download size and shows launcher details only on the applicable platform", async t => {
+  const { page } = await pageWithRuntimeApp(t, { supported: true, windows: false },
+    () => ({ supported: true, windows: true, mode: "balanced" }));
+  const launcher = page.getByText(/The official launcher/);
+  assert.equal(await launcher.isVisible(), false);
+  assert.equal(await page.getByText(/183 MB/).isVisible(), true);
+  await page.getByRole("combobox", { name: "Inference mode" }).selectOption("balanced");
+  await page.getByText(/274 MB/).waitFor();
+  assert.equal(await launcher.isVisible(), true);
+});
+
 test("Inference Manager keeps optional RPC failure informative and local servers usable", async t => {
   const { page } = await pageWithRuntimeApp(t, () => { throw new Error("Unknown desktop runtime action."); }, () => ({}));
   await page.getByText("Inference Manager is unavailable. You can still use local model servers.", { exact: true }).waitFor();

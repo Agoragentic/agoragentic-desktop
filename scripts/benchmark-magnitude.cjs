@@ -90,6 +90,55 @@ async function gamingRun(engine, modelPath, modelId) {
   } finally { session?.release(); local.stop(); coordinator.stop(); }
 }
 
+// Reopen the installed archives in a second session and exercise the Settings
+// comparison itself. Only preference storage and the library index are fixtures.
+async function compareInManager({ resources, directory, modelPath, model, backend, device }) {
+  const { createResourcePlanCoordinator } = require("../src/resource-plan.cjs");
+  const { createLocalExecution } = require("../src/local-execution.cjs");
+  const { createInferenceManager } = require("../src/inference-manager.cjs");
+  const { readSnapshot } = require("../src/resource-telemetry.cjs").createResourceTelemetry();
+  const coordinator = createResourcePlanCoordinator({ readSnapshot });
+  const engine = createEngine(resources);
+  const runtime = createMagnitudeRuntime({ directory });
+  const settings = { provider: "library", model, resourceFallback: false };
+  const state = { settings, modelLibrary: { selected: model, models: { [model]: { name: model, sha256: digest } } } };
+  const library = { plan: async ({ id, preferCpu }) => {
+    assert.equal(id, model);
+    return { modelPath, modelId: id, sha256: digest, sizeMiB: fs.statSync(modelPath).size / 2**20,
+      backend: preferCpu ? "cpu" : backend, device: preferCpu ? undefined : device };
+  } };
+  const manager = createInferenceManager({ runtime, engine, getState: () => state, updateState: fn => fn(state),
+    version: "benchmark/" + VERSION, level: () => "normal", gameMode: () => false,
+    begin: (...args) => local.begin(...args), busy: () => local.snapshot().active });
+  const local = createLocalExecution({ engine, library, coordinator, readSnapshot, gameMode: manager.gaming, inference: manager });
+  try {
+    const initial = await manager.rpc("inferenceStatus");
+    assert.ok(initial.installed && !initial.enabled);
+    console.log("Comparing engines from Settings");
+    const compared = await manager.rpc("compareInference");
+    assert.equal(compared.enabled, true);
+    assert.equal(state.settings.inferenceScores.length, 1);
+    assert.ok(compared.comparison.desktop.coldMs && compared.comparison.magnitude.coldMs);
+    assert.ok(runtime.current());
+    console.log("Settings comparison passed", compared.comparison);
+    await manager.rpc("inferenceMode", { mode: "gaming" });
+    assert.equal(runtime.current(), null);
+    const turn = await local.begin(settings, { kind: "background", deferIfWaiting: true, signal: AbortSignal.timeout(180000) });
+    try {
+      assert.equal(turn.config.backend, "cpu");
+      assert.equal(turn.config.gameMode, true);
+      const reply = await infer(turn.config, cases[0]);
+      assert.equal(reply.exact, true);
+      return { ...compared.comparison, answersPerEngine: 4, gameSwitch: true, afterSwitch: reply };
+    } finally { turn.release(); }
+  } finally {
+    local.stop();
+    coordinator.stop();
+    engine.stop();
+    await runtime.dispose();
+  }
+}
+
 async function main() {
   const [resources, modelPath, backend, reportPath, device] = process.argv.slice(2);
   assert.ok(reportPath && ["metal", "vulkan", "cpu"].includes(backend), "Provide starter directory, GGUF, backend, report path and optional Vulkan device");
@@ -164,5 +213,7 @@ async function main() {
     console.error("Magnitude phase failed", phase, error.name);
     throw error;
   } finally { await runtime.dispose(); }
+  report.manager = await compareInManager({ resources, directory, modelPath, model, backend, device });
+  save();
 }
 main().catch(error => { console.error(error.message); process.exitCode = 1; });
