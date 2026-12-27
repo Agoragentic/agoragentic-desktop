@@ -34,7 +34,7 @@ function isResourceError(error) {
   return error?.code === "RESOURCE_WAIT" || error?.name === "ResourceWaitError";
 }
 
-function createLocalExecution({ engine, library, coordinator, readSnapshot, shutdownSignal, onActive, onState, gameMode = () => false, now = () => Date.now(), platform = process.platform } = {}) {
+function createLocalExecution({ engine, library, inference, coordinator, readSnapshot, shutdownSignal, onActive, onState, gameMode = () => false, now = () => Date.now(), platform = process.platform } = {}) {
   if (!engine || typeof engine.connect !== "function") throw new TypeError("engine is required");
   if (!coordinator || typeof coordinator.acquire !== "function") throw new TypeError("coordinator is required");
   if (!readSnapshot || typeof readSnapshot !== "function") throw new TypeError("readSnapshot is required");
@@ -115,7 +115,7 @@ function createLocalExecution({ engine, library, coordinator, readSnapshot, shut
     if (stopped || signal?.aborted) throw cancelled();
     if (options.vision === true && (settings.provider || "starter") === "starter") throw Error("Vision requires a vision-capable library model.");
     let candidate = settings;
-    let conserving;
+    let conserving, engineFallback;
     let resourceFallback = null;
     const useResourceFallback = (error) => {
       if (options.vision !== true && settings.resourceFallback === false) return false;
@@ -170,7 +170,12 @@ function createLocalExecution({ engine, library, coordinator, readSnapshot, shut
         }
         releaseEngine = await acquireEngine(kind, signal);
         state({ status: "waiting", kind, at: now() });
-        const resident = residentEvidence(plan);
+        // Select only inside the existing Work slot, after foreground priority
+        // and model verification. Talk and external servers keep their own lanes.
+        if (inference) plan = await inference.prepare(plan, {
+          kind, signal, preferCpu: candidate.preferCpu, benchmark: options.benchmark, engineFallback,
+        });
+        const resident = plan.magnitude ? inference.resident(plan) : residentEvidence(plan);
         lease = await coordinator.acquire(coordinator.plan ? coordinator.plan(plan) : plan, {
           kind, signal, residentEvidence: resident, tryOnce: true,
           onWait,
@@ -184,11 +189,28 @@ function createLocalExecution({ engine, library, coordinator, readSnapshot, shut
           releaseEngine();
           continue;
         }
-        const config = await engine.connect(plan);
+        if (options.benchmark) options.onBenchmarkStart?.();
+        let config;
+        if (plan.magnitude) {
+          try {
+            config = await inference.connect(plan, signal);
+            if (conserving !== gameMode() || !inference.allowed()) throw Error("Resource conditions changed.");
+          } catch (failure) {
+            await inference.unload();
+            if (signal?.aborted || stopped) throw cancelled();
+            if (options.benchmark) throw failure;
+            // No prompt has been sent. Re-plan once on the same local model.
+            engineFallback = "Magnitude could not start safely. Using the built-in engine.";
+            lease.release(); releaseEngine();
+            continue;
+          }
+        } else config = await engine.connect(plan);
         if (signal?.aborted || stopped) throw cancelled();
         lease.commit?.();
         // Persist leaving the resumable wait before any inference can start.
         await options.onReady?.({ config, plan, resourceFallback });
+        if (signal?.aborted || stopped) throw cancelled();
+        if (!options.benchmark) inference?.record(plan);
         activeChange(1);
         state({ status: "ready", kind, model: config?.model || plan.modelId, at: now() });
         let released = false;
@@ -196,6 +218,10 @@ function createLocalExecution({ engine, library, coordinator, readSnapshot, shut
       } catch (error) {
         releaseEngine?.();
         lease?.release?.();
+        if (plan.magnitude && !options.benchmark && isResourceError(error)) {
+          engineFallback = "The Magnitude memory reservation did not fit.";
+          continue;
+        }
         if (kind === "foreground" && isResourceError(error) && useResourceFallback(error)) continue;
         if (kind === "background" && isResourceError(error)) {
           const reason = String(error.message).slice(0, 200);

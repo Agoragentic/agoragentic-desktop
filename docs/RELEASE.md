@@ -1,12 +1,10 @@
-# Agoragentic Desktop 0.19.38
+# Agoragentic Desktop 0.19.39
 
-## More accurate web reads
+## Choose how local models run
 
-Agents and scheduled watches now skip hidden sections before choosing the main content of a page. This fixes cases where a hidden control replaced the visible heading in a web read. Both the direct reader and optional Obscura reader recognize HTML visibility attributes and inline styles. They do not compute layout or load stylesheets.
+Open **Settings → Computers → Inference Manager** to choose Automatic, Balanced, Performance or Gaming. On Windows x64 and Apple silicon you can optionally download Magnitude, compare it with the built-in engine on a downloaded model, and see the timings and last routing decision. The comparison uses synthetic prompts.
 
-## Review public discussions with 1F916 Emissary
-
-Research public discussions on demand and review drafts locally. Optional suggestions use an installed local model. Emissary cannot post, vote or start automated outreach.
+Game Mode takes priority over performance preferences. Active replies can finish while new managed work uses the built-in CPU path. Vision stays on the built-in engine. Manually selected servers keep their existing settings.
 
 ## Windows installation
 

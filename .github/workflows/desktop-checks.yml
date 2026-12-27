@@ -73,7 +73,7 @@ jobs:
           node --check ui/assistant-tools.js
           node --test tests/ptc-v2.test.cjs
       - name: Check optional local model servers
-        run: node --test tests/desktop-runtimes.test.cjs tests/local-server-models.test.cjs tests/magnitude-integration.test.cjs tests/setup-managed-resources.test.cjs tests/prime-agent.test.cjs tests/pi-runtime.test.cjs tests/model-lanes.test.cjs
+        run: node --test tests/desktop-runtimes.test.cjs tests/local-server-models.test.cjs tests/magnitude-integration.test.cjs tests/inference-manager.test.cjs tests/magnitude-runtime.test.cjs tests/magnitude-benchmark-config.test.cjs tests/desktop-runtimes-ui.test.cjs tests/setup-managed-resources.test.cjs tests/prime-agent.test.cjs tests/pi-runtime.test.cjs tests/model-lanes.test.cjs
       - name: Check bundled portraits and bounded playback
         shell: bash
         run: |

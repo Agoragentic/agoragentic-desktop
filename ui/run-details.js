@@ -21,7 +21,7 @@ export function runModelLabel(run) {
   if (!model || !used || used.model !== model || typeof used.requested !== "string" ||
       !used.requested.trim() || typeof used.gameMode !== "boolean") return model;
   const backend = used.backend === "cpu" ? "CPU" : used.backend === "metal" ? "Metal" :
-    used.backend === "vulkan" ? "Vulkan" : null;
+    used.backend === "vulkan" ? "Vulkan" : used.backend === "magnitude" ? "Magnitude" : null;
   if (!backend) return model;
   const details = [model, backend, used.gameMode ? "Game Mode on" : "Game Mode off"];
   if (used.fallback === "starter") details.push("Starter fallback from " + used.requested);

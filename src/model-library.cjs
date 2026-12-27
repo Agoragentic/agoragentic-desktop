@@ -524,7 +524,7 @@ function createModelLibrary({
     const h = await hardware();
     const gpu = withGpuReserve(h, reserveMiB);
     const sized = vision ? resourceItem(item) : { ...item, sizeMiB: item.bytes / MiB }, fitsGPU = !preferCpu && gpu && (resourcePlanning || recommendModel(gpu, [sized]));
-    const base = { modelPath: item.path, modelId: item.id, sizeMiB: sized.sizeMiB, ...(vision ? { projectorPath: item.projectorPath, vision: true } : {}) };
+    const base = { modelPath: item.path, modelId: item.id, sha256: item.sha256, sizeMiB: sized.sizeMiB, ...(vision ? { projectorPath: item.projectorPath, vision: true } : {}) };
     if (fitsGPU) return { ...base, backend: h.backend, device: deviceFor(h) };
     if (!resourcePlanning && !recommendModel({ ...h, backend: "cpu" }, [sized])) throw Error("Available memory is below the estimated model requirement. Choose a smaller model.");
     return { ...base, backend: "cpu" };

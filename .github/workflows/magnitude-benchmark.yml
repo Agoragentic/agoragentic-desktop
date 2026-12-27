@@ -6,13 +6,15 @@ on:
     paths:
       - .github/workflows/magnitude-benchmark.yml
       - scripts/benchmark-magnitude*
+      - src/inference-manager.cjs
+      - src/magnitude-runtime.cjs
 permissions:
   contents: read
 concurrency:
   group: magnitude-benchmark-${{ github.event.pull_request.number || github.ref }}
   cancel-in-progress: true
 jobs:
-  compare:
+  compare-mac:
     if: github.event_name == 'workflow_dispatch' || github.event.pull_request.head.repo.full_name == github.repository
     runs-on: macos-15
     timeout-minutes: 16
@@ -30,5 +32,26 @@ jobs:
         with:
           name: magnitude-mac
           path: ${{ runner.temp }}/magnitude-mac.json
+          if-no-files-found: error
+          retention-days: 14
+  compare-windows:
+    if: github.event_name == 'workflow_dispatch' || github.event.pull_request.head.repo.full_name == github.repository
+    runs-on: windows-2022
+    timeout-minutes: 16
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version-file: .nvmrc
+      - run: npm ci --ignore-scripts --no-audit --no-fund
+      - shell: pwsh
+        run: ./scripts/benchmark-magnitude-windows.ps1
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: magnitude-windows
+          path: ${{ runner.temp }}/magnitude-windows.json
           if-no-files-found: error
           retention-days: 14
