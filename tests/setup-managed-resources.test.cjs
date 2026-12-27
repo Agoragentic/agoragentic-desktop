@@ -129,6 +129,48 @@ test("actual setup.verify retains selected library provenance and server verific
   assert.equal(server.acquireAttempts, 0);
 });
 
+test("a managed Magnitude retest uses the advertised ID only on the wire and activates the library ID", async () => {
+  let body, timeout;
+  const f = harness({query: async (_, route, options, ms) => {
+    assert.equal(route, "/chat/completions");
+    body = JSON.parse(options.body);
+    timeout = ms;
+    return {choices:[{message:{content:"Ready"}}]};
+  }});
+  const state = f.context.store.getState();
+  state.settings = { model:"previous" };
+  f.context.engine.connect = async () => ({
+    backend:"magnitude", model:"local/advertised", endpoint:"http://127.0.0.1:51001/inference/v1", noReasoning:true,
+  });
+  const selected = {provider:"library",id:"selected"};
+  const proof = await f.setup("verify", selected);
+  assert.equal(body.model, "local/advertised");
+  assert.equal(proof.model, selected.id);
+  assert.equal(proof.libraryId, selected.id);
+  assert.equal(body.reasoning_effort, "none");
+  assert.equal(body.chat_template_kwargs, undefined);
+  assert.equal(timeout, 300000);
+  await assert.rejects(f.setup("finish", {...selected, model:body.model}), /Verify the selected model/);
+  assert.equal(state.settings.model, "previous");
+  await f.setup("finish", {...selected, model:proof.model});
+  assert.equal(state.settings.model, selected.id);
+  assert.equal(state.workRouting.model.model, selected.id);
+  assert.ok(state.modelLibrary.models[state.settings.model]);
+  assert.equal(f.active, 0);
+});
+
+test("setup rejects a library plan from another model before sending the probe", async () => {
+  const f = harness();
+  let released = false;
+  f.context.beginManagedLocal = async () => ({
+    plan:{ modelId:"other" }, config:{ backend:"magnitude", model:"local/advertised" }, release() { released = true; },
+  });
+  await assert.rejects(f.setup("verify", {provider:"library",id:"selected"}), /model changed/);
+  assert.equal(f.queryCalls, 0);
+  assert.equal(f.context.verified, null);
+  assert.equal(released, true);
+});
+
 test("Magnitude setup uses a short visible reply and releases the foreground lease", async () => {
   const f = harness({query: async (_endpoint, route, options, _timeout, _fetch, status) => {
     assert.equal(status.active, 1);

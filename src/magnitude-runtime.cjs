@@ -125,7 +125,7 @@ function createMagnitudeRuntime({ directory, platform = process.platform, arch =
   const payloads = pin ? [[pin, archive]] : [];
   if (pin?.engine) payloads.push([pin.manifest, archive + ".json"], [pin.engine, archive + ".icn"]);
   const tar = platform === "win32" ? path.join(process.env.SystemRoot, "System32", "tar.exe") : "/usr/bin/tar";
-  let session, binary, extracting, stopping, starting, closing;
+  let session, binary, extracting, extractingIdentity, stopping, starting, closing;
   let invalid = false;
   const status = async () => {
     const files = await Promise.all(payloads.map(([, file]) => fsp.lstat(file).catch(() => null)));
@@ -170,20 +170,53 @@ function createMagnitudeRuntime({ directory, platform = process.platform, arch =
   // Never search PATH for a CLI.
   async function extract(signal) {
     if (binary) return binary;
+    if (extracting) {
+      try {
+        await cleanupExtraction(extracting, extractingIdentity);
+        extracting = extractingIdentity = null;
+      } catch (error) {
+        throw Error("Magnitude extraction cleanup is still pending. Close Desktop and retry.", { cause: error });
+      }
+    }
     const state = await status();
     if (state.corrupt) throw Error("Reinstall Magnitude. Its archive changed.");
     if (!state.installed) throw Error("Install Magnitude first.");
     await verify(pin, archive, signal);
-    extracting = await fsp.mkdtemp(path.join(root, "run-"));
-    const dir = path.join(extracting, "cli", VERSION);
-    await fsp.mkdir(dir, { recursive: true, mode: 0o700 });
-    await run(tar, ["-xzf", archive, "-C", dir], { windowsHide: true, timeout: 120000, signal });
-    const file = path.join(dir, platform === "win32" ? "magnitude.exe" : "magnitude");
-    if (!(await fsp.lstat(file)).isFile()) throw Error("Missing Magnitude executable.");
-    const currentPath = path.join(extracting, "cli", "current");
-    if (platform === "win32") await fsp.writeFile(currentPath, VERSION, { flag: "wx" });
-    else await fsp.symlink(VERSION, currentPath);
-    return binary = file;
+    const candidate = await fsp.mkdtemp(path.join(root, "run-"));
+    extracting = candidate;
+    try {
+      extractingIdentity = await fsp.lstat(candidate, { bigint: true });
+      const dir = path.join(candidate, "cli", VERSION);
+      await fsp.mkdir(dir, { recursive: true, mode: 0o700 });
+      await run(tar, ["-xzf", archive, "-C", dir], { windowsHide: true, timeout: 120000, signal });
+      const file = path.join(dir, platform === "win32" ? "magnitude.exe" : "magnitude");
+      if (!(await fsp.lstat(file)).isFile()) throw Error("Missing Magnitude executable.");
+      const currentPath = path.join(candidate, "cli", "current");
+      if (platform === "win32") await fsp.writeFile(currentPath, VERSION, { flag: "wx" });
+      else await fsp.symlink(VERSION, currentPath);
+      binary = file;
+      return file;
+    } catch (error) {
+      try {
+        await cleanupExtraction(candidate, extractingIdentity);
+        extracting = extractingIdentity = null;
+      } catch (cleanupError) {
+        // Retain the owned path so a later attempt cannot orphan or overwrite it.
+        extracting = candidate;
+        throw Error("Magnitude extraction failed and its cleanup is pending.", { cause: cleanupError });
+      }
+      throw error;
+    }
+  }
+  async function cleanupExtraction(candidate, identity) {
+    const info = await fsp.lstat(candidate, { bigint: true }).catch(error => {
+      if (error.code === "ENOENT") return null;
+      throw error;
+    });
+    if (!info) return;
+    if (!info.isDirectory() || !identity || info.dev !== identity.dev || info.ino !== identity.ino)
+      throw Error("Magnitude extraction path changed. Cleanup paused.");
+    await fsp.rm(candidate, { recursive: true, force: true, maxRetries: 3 });
   }
   const current = () => session?.ready && session.child?.exitCode === null && !session.child.signalCode ? session.config : null;
   function stop() {
@@ -236,8 +269,8 @@ function createMagnitudeRuntime({ directory, platform = process.platform, arch =
     closing = true;
     if (starting) await starting.catch(() => {});
     await stop();
-    if (extracting) await fsp.rm(extracting, { recursive: true, force: true, maxRetries: 2 });
-    extracting = binary = null;
+    if (extracting) await cleanupExtraction(extracting, extractingIdentity);
+    extracting = extractingIdentity = binary = null;
   }
   function connect(plan, options = {}) {
     if (starting || closing) return Promise.reject(Error("Magnitude is busy or closing."));

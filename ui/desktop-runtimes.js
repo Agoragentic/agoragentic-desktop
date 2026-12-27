@@ -31,7 +31,11 @@ export async function mountRuntimes(root, app, { embedded = false } = {}) {
   page.append(embedded ? el("h3", "", "Runtimes on this PC") : el("h1", "", "Runtimes"), status, list);
   root.replaceChildren(page);
   const section = title => { const s = el("section","panel stack"); s.append(el("h2","",title)); list.append(s); return s; };
+  let panelCleanup = () => {};
+  let mountDisposed = false;
   async function load(action = "inventory") {
+    if (mountDisposed) return;
+    panelCleanup();
     const response = await app.desktopRuntimes(action);
     const data = response.inventory || response;
     list.replaceChildren();
@@ -82,6 +86,18 @@ export async function mountRuntimes(root, app, { embedded = false } = {}) {
 
     let inferenceState = inferenceAvailability();
     let inferenceRun = 0;
+    let modelRevision = 0;
+    let liveGame;
+    let disposed = false;
+    let unsubscribeModelState = null;
+    const cleanup = () => {
+      if (disposed) return;
+      disposed = true;
+      inferenceRun++;
+      unsubscribeModelState?.();
+      unsubscribeModelState = null;
+    };
+    panelCleanup = cleanup;
     async function readInference() {
       if (typeof app.desktopRuntimes !== "function") return inferenceAvailability();
       try {
@@ -135,6 +151,7 @@ export async function mountRuntimes(root, app, { embedded = false } = {}) {
         return;
       }
       const runId = ++inferenceRun;
+      const actionRevision = modelRevision;
       if (action !== "cancelInferenceTest") {
         if (action === "installMagnitude") inferenceFeedback.textContent = "Downloading and verifying Magnitude…";
         if (action === "compareInference") inferenceFeedback.textContent = "Testing both engines with local sample questions…";
@@ -145,6 +162,7 @@ export async function mountRuntimes(root, app, { embedded = false } = {}) {
         const response = await app.desktopRuntimes(action, payload);
         if (runId !== inferenceRun) return;
         inferenceState = { ...inferenceState, task: undefined, corrupt: false, ...(response && typeof response === "object" ? response : {}) };
+        if (modelRevision !== actionRevision && liveGame !== undefined) inferenceState.game = liveGame;
         if (action === "installMagnitude") inferenceFeedback.textContent = "Magnitude download completed. Compare the selected library model before enabling automatic use.";
         else if (action === "compareInference") inferenceFeedback.textContent = "Comparison completed using synthetic prompts only.";
         else if (action === "cancelInferenceTest") inferenceFeedback.textContent = "Inference test cancelled.";
@@ -152,6 +170,7 @@ export async function mountRuntimes(root, app, { embedded = false } = {}) {
       } catch (error) {
         if (runId !== inferenceRun) return;
         inferenceState = { ...inferenceState, task: undefined, corrupt: /archive changed/i.test(error.message) };
+        if (modelRevision !== actionRevision && liveGame !== undefined) inferenceState.game = liveGame;
         inferenceFeedback.textContent = error?.message || "Inference action failed.";
       }
       renderInference();
@@ -161,7 +180,21 @@ export async function mountRuntimes(root, app, { embedded = false } = {}) {
       await runInference("inferenceMode", { mode: mode.value });
       if (inferenceFeedback.textContent && inferenceState.available === false) mode.value = previous;
     };
-    inferenceState = await readInference();
+    if (typeof app.onModelState === "function") {
+      unsubscribeModelState = app.onModelState((state) => {
+        if (disposed) return;
+        if (!inference.isConnected) { cleanup(); return; }
+        modelRevision++;
+        liveGame = Boolean(state?.gameMode?.active);
+        inferenceState = { ...inferenceState, game: liveGame };
+        renderInference();
+      }) || null;
+    }
+    const readAtRevision = modelRevision;
+    const readState = await readInference();
+    if (disposed) return;
+    inferenceState = { ...inferenceState, ...readState };
+    if (readAtRevision !== modelRevision || liveGame !== undefined) inferenceState.game = liveGame;
     renderInference();
     const local = section("Local model servers");
     local.append(el("p","muted",data.selectedServer.reason));
@@ -216,5 +249,6 @@ export async function mountRuntimes(root, app, { embedded = false } = {}) {
     for (const x of data.external) cli.append(el("div","runtime-row",x.label+" · "+(x.detected?x.location:"Not found")));
   }
   await load();
+  return () => { mountDisposed = true; panelCleanup(); };
 }
 

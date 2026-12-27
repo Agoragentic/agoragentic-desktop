@@ -35,6 +35,10 @@ function fixture(t, complete = false) {
       return Response.json({ data: f.imports ? [{ id:"test", reasoning:{ supported_efforts:["none"] } }] : f.empty });
     },
     run: async (exe, args, opts) => {
+      if (f.failExtraction && args[0] === "-xzf" && !args[1].endsWith(".icn")) {
+        f.failExtraction = false;
+        throw Error("synthetic extraction failure");
+      }
       if (args[0] === "-xzf" && args[1].endsWith(".icn")) {
         assert.equal(path.basename(args[3]), pin.engine.sha256);
         const catalog = path.join(args[3], "catalog");
@@ -119,6 +123,42 @@ test("wrong download rejected, same-size altered cache refused and reinstalled o
   assert.equal((await f.runtime.status()).corrupt, false);
   assert.deepEqual(fs.readFileSync(archive), f.data);
   assert.equal(fs.readdirSync(root).length, 1);
+});
+
+test("failed extraction cleans its owned run and a later attempt can recover", async t => {
+  const f = fixture(t);
+  const directory = f.directory;
+  await f.runtime.install(f);
+  f.failExtraction = true;
+  await assert.rejects(f.runtime.connect(f.plan, f), /synthetic extraction failure/);
+  const root = path.join(directory, "inference", "magnitude");
+  assert.deepEqual(fs.readdirSync(root).filter(name => name.startsWith("run-")), []);
+  await f.runtime.connect(f.plan, f);
+  assert.equal(f.launches, 1);
+  assert.equal(fs.readdirSync(root).filter(name => name.startsWith("run-")).length, 1);
+  await f.runtime.stop();
+  await f.runtime.dispose();
+  assert.deepEqual(fs.readdirSync(root).filter(name => name.startsWith("run-")), []);
+});
+
+test("disposal keeps a replacement directory and retries only after the original returns", async t => {
+  const f = fixture(t);
+  await f.runtime.install(f);
+  await f.runtime.connect(f.plan, f);
+  await f.runtime.stop();
+  const root = path.join(f.directory, "inference", "magnitude");
+  const dir = path.join(root, fs.readdirSync(root).find(name => name.startsWith("run-")));
+  fs.renameSync(dir, dir + "-original");
+  fs.mkdirSync(dir);
+  try {
+    await assert.rejects(f.runtime.dispose(), /extraction path changed/);
+    assert.ok(fs.existsSync(dir));
+  } finally {
+    if (fs.existsSync(dir)) fs.rmdirSync(dir);
+    fs.renameSync(dir + "-original", dir);
+  }
+  await f.runtime.dispose();
+  assert.equal(fs.existsSync(dir), false);
 });
 
 test("cancel during a live start ends only the owned child and releases its link", async t => {

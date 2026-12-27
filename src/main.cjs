@@ -875,6 +875,12 @@ async function start() {
       try {
         const config = session.config;
         if (!config.model) throw new Error("Choose a model first.");
+        // The model server can advertise an alias. Keep that on the wire and
+        // bind the setup receipt to the verified library entry instead.
+        const libraryModel = input.provider === "library";
+        const selectedId = libraryModel ? session.plan?.modelId : config.model;
+        if (libraryModel && (!selectedId || selectedId !== input.id))
+          throw new Error("The model changed during setup. Test the selected model again.");
       const headers = { "Content-Type": "application/json" };
       if (config.token) headers.Authorization = "Bearer " + config.token;
       let probe = {};
@@ -895,16 +901,14 @@ async function start() {
             messages: [
               { role: "user", content: "Reply with only the word Ready." },
             ],
-            ...(input.provider === "library"
-              ? { chat_template_kwargs: { enable_thinking: false } }
-              : {}),
+            ...(libraryModel ? require("./inference-manager.cjs").requestOptions(config) : {}),
             ...probe,
             max_tokens: 64,
             temperature: 0,
             stream: false,
           }),
         },
-        90000,
+        config.backend === "magnitude" ? 300000 : 90000,
         fetch,
       );
       const reply = data.choices?.[0]?.message?.content?.trim();
@@ -915,7 +919,7 @@ async function start() {
         provider: input.provider,
         ...(input.provider === "library" ? { libraryId: input.id } : {}),
         endpoint: input.provider === "server" ? config.endpoint : null,
-        model: config.model,
+        model: selectedId,
         verifiedAt: new Date().toISOString(),
         replyMs: Date.now() - askedAt,
         backend: config.backend || input.provider,

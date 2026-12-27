@@ -32,8 +32,15 @@ async function pageWithRuntimeApp(t, inferenceStatus, inferenceRpc) {
     if (action === "inferenceStatus") return typeof inferenceStatus === "function" ? inferenceStatus() : inferenceStatus;
     return typeof inferenceRpc === "function" ? inferenceRpc(action, payload) : inferenceStatus;
   });
+  await page.evaluate(() => { window.modelStateListener = null; window.modelStateUnsubscribed = 0; });
   await page.evaluate(async () => {
-    await window.mountRuntimes(document.querySelector("#root"), { desktopRuntimes: (action, payload) => window.runtimeRpc(action, payload) });
+    window.runtimeCleanup = await window.mountRuntimes(document.querySelector("#root"), {
+      desktopRuntimes: (action, payload) => window.runtimeRpc(action, payload),
+      onModelState(listener) {
+        window.modelStateListener = listener;
+        return () => { window.modelStateUnsubscribed++; window.modelStateListener = null; };
+      },
+    });
   });
   return { page, calls };
 }
@@ -97,4 +104,17 @@ test("Inference Manager exposes cancel during a pending comparison and ignores t
   await page.getByText("Inference test cancelled.", { exact: true }).waitFor();
   assert.equal(calls.filter(x => x.action === "cancelInferenceTest").length, 1);
   assert.equal(await page.getByRole("button", { name: "Compare this library model" }).isEnabled(), true);
+});
+
+test("Inference Manager follows live Game Mode transitions and cleans its listener", async t => {
+  const state = { mode: "automatic", supported: true, installed: true, enabled: false, model: "Library Mini", game: true };
+  const { page } = await pageWithRuntimeApp(t, () => state, () => state);
+  const compare = page.getByRole("button", { name: "Compare this library model" });
+  assert.equal(await compare.isDisabled(), true, "Game Mode disables managed comparison while active");
+  await page.evaluate(() => window.modelStateListener({ gameMode: { active: false } }));
+  assert.equal(await compare.isEnabled(), true, "ending Game Mode re-enables comparison from the live event");
+  await page.evaluate(() => window.modelStateListener({ gameMode: { active: true } }));
+  assert.equal(await compare.isDisabled(), true, "starting Game Mode disables comparison again");
+  await page.evaluate(() => { const listener = window.modelStateListener; document.querySelector("#root").remove(); listener?.({ gameMode: { active: false } }); });
+  assert.equal(await page.evaluate(() => window.modelStateUnsubscribed), 1, "unmount removes the model-state listener");
 });
