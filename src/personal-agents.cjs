@@ -19,6 +19,7 @@ const BUILTIN = Object.freeze({
   "browser.use": "Use its own browser (asks you before anything that changes something)",
   "wallet.pay": "Pay for web requests from your connected wallet (x402, USDC on Base; within your limits, and you approve each payment in your wallet)",
   "market.use": "Find and buy work on the Agoragentic marketplace (within your budget; asks before paying unless you asked)",
+  "project.history": "Include indexed local commit titles during project investigations (requires project context)",
   "project.context": "Ask about your projects from their ECF-compiled context, with file citations",
 });
 const DEFAULT_TOOLS = ["knowledge.search", "knowledge.latest_brief", "workspace.snapshot", "web.search", "web.open"];
@@ -36,7 +37,7 @@ function primaryAgent() {
   return { id: crypto.randomUUID(), name: "Prime", role: "Your primary agent", emoji: "✦", primary: true, avatarSeed: pickSeed(),
     instructions: "Keep track of everything the user's other agents are doing, answer questions about the workspace, and check in once a day.",
     // Its own browser and buying on the marketplace are opt-in, like the project shell.
-    memory: [], tools: Object.keys(BUILTIN).filter((t) => !["project.shell", "browser.use", "market.use", "wallet.pay"].includes(t)), connectors: [], task: null, created: new Date().toISOString() };
+    memory: [], tools: Object.keys(BUILTIN).filter((t) => !["project.shell", "browser.use", "market.use", "wallet.pay", "project.history"].includes(t)), connectors: [], task: null, created: new Date().toISOString() };
 }
 
 // One list of agents: every personal agent (Prime included) is also a room agent with the same id, name, look, goal
@@ -182,11 +183,23 @@ function createPersonalAgents({ getState, updateState, runner = () => null, send
     const usesWallet = !hosted && (agent.tools || []).includes("wallet.pay");
     if (usesMarket) lines.push("You can find and buy work on the Agoragentic marketplace: market_find shows providers and prices (free); market_buy runs a task with a max_cost_usd and returns the result and a receipt. Buy only what the user's request needs, at the lowest price that does it; mention the cost and receipt in your reply.");
     const usesContext = !hosted && (agent.tools || []).includes("project.context");
-    const extraCandidates = hosted ? [] : [...(usesBrowser ? browserTools(who) : []), ...(usesMarket ? commerceTools(who) : []), ...(usesWallet ? walletTools(who) : []), ...(usesContext ? contextTools(who) : []), ...mcpTools(agent.connectors || [], who)];
-    const builtin = hosted ? [] : (agent.tools || []).filter((t) => !["browser.use", "market.use", "wallet.pay", "project.context"].includes(t)).slice(0, MAX_TOOLS);
+    const ownThread = current => Boolean(conversation.id && !conversation.roomId && current?.conversationId === conversation.id);
+    const historyEnabled = usesContext && !preview && ownThread(agent) && agent.tools.includes("project.history");
+    const memorySources = [...(privateMemory ? ["github"] : []), ...(historyEnabled ? ["history"] : [])];
+    if (historyEnabled) privateMemory = true;
+    const projectAccess = {
+      historyEnabled,
+      allowed: (history) => {
+        const current = read().agents.find(a => a.id === agent.id);
+        return Boolean(current?.tools?.includes("project.context") &&
+          (!history || (historyEnabled && ownThread(current) && current.tools.includes("project.history"))));
+      },
+    };
+    const extraCandidates = hosted ? [] : [...(usesBrowser ? browserTools(who) : []), ...(usesMarket ? commerceTools(who) : []), ...(usesWallet ? walletTools(who) : []), ...(usesContext ? contextTools(who, projectAccess) : []), ...mcpTools(agent.connectors || [], who)];
+    const builtin = hosted ? [] : (agent.tools || []).filter((t) => !["browser.use", "market.use", "wallet.pay", "project.context", "project.history"].includes(t)).slice(0, MAX_TOOLS);
     const latestUser = [...(conversation.messages || [])].reverse().find((message) => message?.role === "user")?.content || "";
     const discovery = createToolDiscovery(extraCandidates, Math.max(0, MAX_TOOLS - builtin.length), { requestText: latestUser });
-    return { agent: { id: agent.id, name: agent.name }, system: lines.join("\n"), privateMemory, builtin, extra: discovery.tools,
+    return { agent: { id: agent.id, name: agent.name }, system: lines.join("\n"), privateMemory, memorySources, builtin, extra: discovery.tools,
       toolDiscovery: { enabled: discovery.discovered, eligible: discovery.eligible, direct: discovery.direct, discoverable: discovery.discoverable, maxDescriptors: MAX_TOOLS } };
   }
 

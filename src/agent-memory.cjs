@@ -123,6 +123,36 @@ function createAgentMemory(directory, options = {}) {
       database: "Agoragentic Memory/agoragentic-memory.sqlite",
     };
   }
+  // Only a host-approved local project may consult its previously ingested
+  // Git observations. No broad workspace, account or GitHub fallback.
+  function projectHistory(project, query, alternatives) {
+    const { repositoryIdentity, runGit } = require("./official-memory/src/git/ingest.cjs");
+    const { hybridSearch } = require("./official-memory/src/retrieval/hybrid.cjs");
+    const local = { project_id: scope.project_id, repo_id: "project/" + digest(project.path).slice(0, 24) };
+    const ledger = open().ledger;
+    const registration = ledger.listRepositories({ project_id: local.project_id })
+      .find(row => row.scope.repo_id === local.repo_id);
+    if (!registration) return { status: "unindexed", items: [] };
+    const identity = repositoryIdentity(project.path);
+    if (registration.metadata.identity_digest !== identity.identity_digest ||
+        identity.root !== fs.realpathSync.native(project.path)) throw Error("Project registration changed.");
+    const search = hybridSearch(ledger, local, { query, alternatives, types: ["commit"] });
+    // Paths alone are not repository identities. A checkout may have been
+    // replaced or rewritten since ingestion. Bind this read to reachable HEAD.
+    const head = () => runGit(identity.root, ["--no-replace-objects", "rev-parse", "--verify", "HEAD"]).trim();
+    const tip = head();
+    const candidates = search.items.filter(m => m.type === "commit" && /^(?:[0-9a-f]{40}|[0-9a-f]{64})$/.test(m.metadata?.sha) &&
+      m.evidence.some(e => e.kind === "git_commit")).slice(0, 6);
+    const reachable = candidates.filter(m => runGit(identity.root, ["--no-replace-objects", "merge-base", "--is-ancestor",
+      m.metadata.sha, tip], { allowFailure: true, timeoutMs: 1500 }) !== null);
+    if (tip !== head()) throw Error("Project revision changed.");
+    const items = reachable.slice(0, 3).map(m => ({
+        memory_id: m.id, title: m.title, commit: m.metadata.sha,
+        evidence_ids: m.evidence.filter(e => e.kind === "git_commit").map(e => e.evidence_id),
+      }));
+    return { status: items.length ? reachable[0].retrieval.status : "missing", items,
+      source_truncated: search.source_truncated || search.items.length > 6 || reachable.length > 3, proves_merge_or_deployment: false };
+  }
   function repoChoice(repo, account) {
     if (!repo || !Number.isSafeInteger(Number(repo.id)) || !/^[^/]+\/[^/]+$/.test(String(repo.fullName || ""))) throw Error("Choose a valid GitHub repository from the offered list.");
     return { id: Number(repo.id), fullName: String(repo.fullName), private: repo.private === true, account: { id: Number(account.id), login: String(account.login || "") } };
@@ -209,6 +239,7 @@ function createAgentMemory(directory, options = {}) {
   return {
     root,
     recall,
+    projectHistory,
     checkpoint,
     memoryRpc,
     githubBriefing,

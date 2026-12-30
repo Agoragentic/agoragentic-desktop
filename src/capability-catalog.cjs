@@ -41,6 +41,7 @@ const toolBindings = {
   "browser.use": ["reviewed-write", "Agent tool permission and exact action review", "agent-browser", "agent-browser"],
   "wallet.pay": ["reviewed-spend", "Agent permission, connected wallet, budget and payment approval", "x402-pay", "x402-pay"],
   "market.use": ["reviewed-spend", "Agent permission, Marketplace credentials, budget and user authorization", "agent-commerce", "agent-commerce"],
+  "project.history": ["read", "Private agent conversation, project context and opt-in local history", "agent-memory", "project-investigation"],
   "project.context": ["read", "Registered project and allowed source context", "project-context", "project-context"],
 };
 

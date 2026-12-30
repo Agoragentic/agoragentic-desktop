@@ -184,3 +184,88 @@ test("an unavailable match explains that no action ran without leaking disabled 
   assert.match(result.message,/No available tool matched.*No action ran/);
   assert.doesNotMatch(JSON.stringify(result),/unlisted|hidden/i);
 });
+
+const { createAgentCommerce } = require("../src/agent-commerce.cjs");
+const { evaluate } = require("../scripts/evaluate-tool-discovery.cjs");
+
+function commerceTools(calls = []) {
+  return createAgentCommerce({
+    market: async (action, args) => { calls.push({ action, args }); return { ok: true }; },
+    getState: () => ({ settings: {}, usage: { events: [] } }),
+    allowed: () => false,
+  }).tools({ agentId: "fixture" });
+}
+
+test("real marketplace descriptors rank receipt lookup above incidental purchase text", async () => {
+  const calls = [];
+  const commerce = commerceTools(calls);
+  assert.equal(prioritizeDirectTools([{ wire: "market" }, ...commerce], "market_receipt", 1)[0].wire, "market_receipt");
+  const pool = [...fixture(150), ...commerce];
+  const { tools } = createToolDiscovery(pool, 3, { requestText: "Proof of purchase" });
+  const search = tools.find(t => t.wire === "tools_search");
+  const call = tools.find(t => t.wire === "tools_call");
+  assert.equal(tools[0].wire, "market_receipt");
+  for (const query of ["market_receipt", "receipt", "Proof of purchase", "Find my marketplace receipt", "payment receipt"]) {
+    const page = await search.execute({ query, limit: 1 });
+    assert.equal(page.tools[0].tool, "market_receipt", query);
+    assert.equal(search.directFor(query, 1)[0].wire, "market_receipt", query);
+    assert.equal(createToolDiscovery(commerce, 3, { requestText: query }).tools[0].wire, "market_receipt", query);
+  }
+  assert.equal((await search.execute({ query: "market_buy", alternatives: ["receipt"] })).tools[0].tool, "market_buy");
+  assert.equal((await search.execute({ query: "receipt", alternatives: ["market_buy"] })).tools[0].tool, "market_receipt");
+  assert.deepEqual(calls, []);
+  const args = { receipt_id: "synthetic" };
+  await call.execute({ tool: "market_receipt", arguments: args });
+  assert.deepEqual(calls, [{ action: "receipt", args }]);
+  await assert.rejects(call.execute({ tool: "market_buy", arguments: { task: "sample", max_cost_usd: 1 } }), /buy|permission/i);
+  assert.equal(calls.length, 1, "owner's disabled buy permission still blocks execution");
+});
+
+test("synonyms do not promote a purchase when the lookup is unavailable or change app scope", async () => {
+  const pool = [...fixture(3), ...commerceTools()];
+  const search = createToolDiscovery(pool, 2).tools[0];
+  for (const query of ["Stripe proof of purchase", "楽天 proof of purchase", "delete purchase record", "how much did I spend"]) {
+    assert.deepEqual((await search.execute({ query })).tools, [], query);
+  }
+  const disabled = pool.map(t => t.wire === "market_receipt" ? { ...t, policy: "off" } : t);
+  const [filtered, call] = createToolDiscovery(disabled, 2).tools;
+  for (const query of ["receipt", "market_receipt", "proof of purchase"]) {
+    const page = await filtered.execute({ query, alternatives: ["market_receipt"] });
+    assert.deepEqual(page.tools, []);
+    assert.doesNotMatch(JSON.stringify(page), /market_receipt|market_buy/);
+  }
+  await assert.rejects(call.execute({ tool: "market_receipt" }), /unavailable/);
+});
+
+test("query variants merge before paging and rank named actions above description matches", async () => {
+  const pool = [
+    { wire: "app.archive", description: "Export GitHub issues list" },
+    { wire: "github.issues.list", label: "GitHub list issues" },
+    { wire: "tracker.list", description: "Show tickets" },
+    { wire: "hidden", policy: "off", description: "Show tickets" },
+    { wire: "fourth", description: "Outside the two-alternative limit" },
+  ];
+  const options = { query: "List GitHub issues", alternatives: ["tracker.list", "show tickets", "fourth"] };
+  for (const tools of [pool, [...pool].reverse()]) {
+    const [search] = createToolDiscovery(tools, 2).tools;
+    const seen = [];
+    for (let offset = 0; offset !== null;) {
+      const page = await search.execute({ ...options, offset, limit: 1 });
+      assert.equal(page.total, 3);
+      seen.push(page.tools[0].tool);
+      offset = page.nextOffset;
+    }
+    assert.deepEqual(seen, ["github.issues.list", "tracker.list", "app.archive"]);
+    assert.deepEqual((await search.execute({ query: "missing", alternatives: [{}, null] })).tools, []);
+    assert.deepEqual((await search.execute({ query: "", alternatives: ["tracker.list"] })), await search.execute({ query: "" }));
+  }
+});
+
+test("the marketplace evaluation checks both top hits and abstention", async () => {
+  const report = await evaluate();
+  assert.deepEqual(report.results.filter(r => !r.pass), []);
+  const heldOut = await evaluate([{ query: "market_buy", expected: "market_receipt" }, { query: "receipt", expected: null }]);
+  assert.equal(heldOut.top1, 0);
+  assert.equal(heldOut.correctNoMatch, 0);
+  await assert.rejects(evaluate([{ query: "read receipt", expected: "unknown" }]), /invalid/i);
+});

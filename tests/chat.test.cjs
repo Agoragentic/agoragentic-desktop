@@ -313,3 +313,29 @@ test("failed sends preserve history and the store rolls back unsuccessful transa
   );
   assert.equal(openStore(dir).getState().conversations.length, 1);
 });
+
+test("private project and GitHub evidence require the original source permissions for replay", async t => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), "agora-scope-chat-"));
+  t.after(() => fs.rmSync(dir, { recursive: true, force: true }));
+  const store = openStore(dir);
+  store.updateState(s => s.conversations.push({ id: "agent-chat", title: "Private", agentId: "reader", messages: [
+    { role: "assistant", privateMemory: true, content: "Legacy GitHub claim" },
+    { role: "assistant", privateMemory: true, memorySources: ["github","history"], content: "Combined evidence" },
+  ] }));
+  const bodies = [];
+  let memorySources = ["history"];
+  const chat = createChat({ ...store,
+    engine: { connect: async () => ({ endpoint: "http://127.0.0.1:12800/v1", model: "fixture" }) },
+    fetchImpl: async (_url, options) => {
+      bodies.push(JSON.parse(options.body));
+      return Response.json({ choices: [{ message: { content: "Local commit content" } }] });
+    },
+    agentContext: () => ({ agent: { id: "reader", name: "Reader" }, privateMemory: true, memorySources, system: "Reader", builtin: [], extra: [] }),
+  });
+  await chat("send", { id: "agent-chat", text: "Local history" });
+  assert.doesNotMatch(JSON.stringify(bodies[0]), /Legacy GitHub claim|Combined evidence/);
+  memorySources = ["github"];
+  await chat("send", { id: "agent-chat", text: "Recently opened issues" });
+  assert.match(JSON.stringify(bodies[1]), /Legacy GitHub claim/);
+  assert.doesNotMatch(JSON.stringify(bodies[1]), /Local commit content|Combined evidence/);
+});

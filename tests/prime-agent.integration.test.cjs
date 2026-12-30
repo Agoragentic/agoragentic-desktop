@@ -165,3 +165,71 @@ test("native Prime finds tool 150 beside the browser, requests approval, and res
   assert.equal(denied.status,"failed");
   assert.equal(opened,0);
 });
+
+test("native Prime discovers the receipt reader and follows cited evidence using the local host", async t => {
+  const { createPrimeTurn } = require("../src/prime-turn.cjs");
+  const { createAgentCommerce } = require("../src/agent-commerce.cjs");
+  const { createProjectContext } = require("../src/project-context.cjs");
+  const { createToolDiscovery } = require("../src/tool-discovery.cjs");
+  const root = await fs.mkdtemp(path.join(os.tmpdir(), "prime-retrieval-"));
+  t.after(() => fs.rm(root, { recursive: true, force: true, maxRetries: 8, retryDelay: 100 }));
+  await fs.mkdir(path.join(root, "prime-agent"));
+  await fs.copyFile(binary, path.join(root, "prime-agent", path.basename(binary)));
+  const repo = path.join(root, "project");
+  await fs.mkdir(repo);
+  await fs.writeFile(path.join(repo, "job.md"), "Review [evidenced by](receipt.md)");
+  await fs.writeFile(path.join(repo, "receipt.md"), "The fee was USD 8.");
+  const state = { workspace: { projects: [{ id: "test", path: repo, name: "Demo" }] } };
+  const pc = createProjectContext({ dataDir: root, getState: () => state, updateState: f => f(state) });
+  let actions = 0;
+  const market = createAgentCommerce({ market: () => { actions++; throw Error("No commerce permitted"); } });
+  const pool = [...market.tools({}), ...pc.tools()];
+  const tools = createToolDiscovery(pool, 2).tools;
+  const responses = [];
+  let failure;
+  const server = http.createServer(async (req, res) => {
+    try {
+      let body = "";
+      for await (const chunk of req) body += chunk;
+      const input = JSON.parse(body);
+      const prior = input.messages.filter(m => m.role === "tool");
+      const call = (name, args) => ({ role: "assistant", content: null, tool_calls: [
+        { id: "step-" + prior.length, type: "function", function: { name, arguments: JSON.stringify(args) } },
+      ] });
+      let message;
+      if (!prior.length) message = call("tools_search", { query: "proof of purchase" });
+      else {
+        const last = JSON.parse(prior.at(-1).content);
+        responses.push(last);
+        if (prior.length === 1) {
+          assert.equal(last.tools[0].tool, "market_receipt");
+          message = call("tools_search", { query: "project_context" });
+        } else if (prior.length === 2) {
+          assert.equal(last.tools[0].tool, "project_context");
+          message = call("tools_call", { tool: last.tools[0].tool, arguments: {
+            project: "Demo", query: "job.md", investigate: true, follow: ["evidenced_by"], requirements: ["USD 8"],
+          } });
+        } else {
+          assert.equal(last.verified_quotes, 1);
+          assert.equal(last.status, "matched");
+          const leaf = last.results.at(-1);
+          message = { role: "assistant", content: leaf.quotes[0].quote + " (" + leaf.path + ")", tool_calls: [] };
+        }
+      }
+      res.writeHead(200, { "content-type": "application/json" });
+      res.end(JSON.stringify({ id: "test-" + prior.length, choices: [{ message, finish_reason: message.content ? "stop" : "tool_calls" }] }));
+    } catch (err) { failure = err; res.writeHead(500); res.end(); }
+  });
+  await new Promise(resolve => server.listen(0, "127.0.0.1", resolve));
+  t.after(() => new Promise(resolve => server.close(resolve)));
+  const turn = createPrimeTurn(root);
+  const result = await turn({ endpoint: "http://127.0.0.1:" + server.address().port + "/v1", model: "scripted",
+    messages: [{ role: "user", content: "Find proof of purchase and check the recorded fee." }],
+    assistantTools: { catalog: () => [] }, agentTools: { builtin: [], extra: tools } })
+    .catch(err => { throw failure || err; });
+  assert.equal(result.text, "USD 8 (receipt.md)");
+  assert.equal(responses.length, 3);
+  assert.equal(actions, 0);
+  assert.equal(result.progress.receipts.length, 3);
+  assert(result.progress.receipts.every(row => row.state === "completed" && row.resultDigest));
+});

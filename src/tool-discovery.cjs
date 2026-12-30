@@ -45,12 +45,27 @@ function toolCounts(tools, directSlots = 0) {
   return { eligible, direct, discoverable: Math.max(0, eligible - direct), off, unavailable };
 }
 
-function requestMatch(tool, requestText) {
+// Expand only complete lookup phrases. Keep qualifiers (such as a different
+// provider's name) and never infer permission to buy from "purchase".
+function lookupVariant(text) {
+  // Keep non-English qualifiers instead of dropping them during expansion.
+  const topic = String(text).toLowerCase().replace(/[^\p{L}\p{N}]+/gu, " ").trim()
+    .replace(/^(?:please )?(?:show me|show|get|read|look up|retrieve|fetch|view|check|find) /, "")
+    .replace(/^(?:a|the|my) /, "")
+    .replace(/^(?:marketplace|market) /, "");
+  if (/^(?:(?:purchase |payment |transaction )?receipt|receipt for (?:my |the )?purchase|proof of (?:my |the )?purchase|purchase record|settlement(?: details)?)$/.test(topic)) return "market_receipt";
+  if (/^(?:providers?|provider prices|provider pricing|compare providers|compare provider prices)$/.test(topic)) return "market_find";
+  return null;
+}
+
+function requestMatch(tool, requestText, variant) {
   const request = normalize(requestText);
   if (!request) return 0;
   const rawRequest = String(requestText).toLowerCase();
   const rawWire = String(tool.wire || "").toLowerCase();
+  if (rawWire === rawRequest.trim()) return 1100;
   if (rawWire && new RegExp(`(^|[^a-z0-9])${rawWire.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")}(?=$|[^a-z0-9])`).test(rawRequest)) return 1000;
+  if (variant === tool.wire) return 980;
   const wire = normalize(tool.wire);
   const appAction = wire.split(" ").filter((part) => part.length > 1);
   const label = normalize(tool.label || "").split(" ").filter((part) => part.length > 1);
@@ -68,13 +83,49 @@ function prioritizeDirectTools(tools, requestText = "", directSlots = 0) {
   const ordered = stableTools(tools);
   const count = Math.min(ordered.length, Math.max(0, Number.isSafeInteger(directSlots) ? directSlots : 0));
   if (!count || !normalize(requestText)) return ordered.slice(0, count);
-  const ranked = ordered.map((tool, index) => ({ tool, index, score: requestMatch(tool, requestText) }))
+  const variant = lookupVariant(requestText);
+  const ranked = ordered.map((tool) => ({ tool, score: requestMatch(tool, requestText, variant) }))
     .filter((entry) => entry.score > 0)
     .sort((a, b) => b.score - a.score || a.tool.wire.localeCompare(b.tool.wire));
   if (!ranked.length) return ordered.slice(0, count);
   const selected = [ranked[0].tool];
   for (const tool of ordered) if (selected.length < count && tool !== ranked[0].tool) selected.push(tool);
   return selected;
+}
+
+// Score the original and any alternate phrasings against the same eligible
+// pool. One entry per tool keeps the merged result stable across pages.
+function rankSearch(ordered, query, alternatives) {
+  if (!query) return ordered;
+  const extra = Array.isArray(alternatives) ? alternatives.slice(0, 2).filter(q => typeof q === "string") : [];
+  const queries = [...new Set([query, ...extra.map(q => clean(q, 200).toLowerCase()).filter(Boolean)])]
+    .map(raw => ({ raw, tokens: normalize(raw).split(" ").filter(Boolean), variant: lookupVariant(raw) }));
+  const missingLookup = queries[0].variant && !ordered.some(tool => tool.wire === queries[0].variant);
+  const ranked = [];
+  for (const tool of ordered) {
+    // Never substitute buying for an unavailable marketplace lookup.
+    if (missingLookup && tool.wire === "market_buy") continue;
+    const wire = tool.wire.toLowerCase();
+    const names = [wire, tool.label].join(" ").toLowerCase();
+    const nameTokens = new Set(normalize(names).split(" "));
+    const text = [names, tool.description].join(" ").toLowerCase();
+    const normalized = normalize(text);
+    let best = 0;
+    for (const [index, { raw, tokens, variant }] of queries.entries()) {
+      // Primary exact IDs, explicit lookup intent and named actions take
+      // precedence over alternate matches and incidental description text.
+      let score = 0;
+      if (wire === raw) score = 6;
+      else if (variant === tool.wire) score = 5;
+      else if (tokens.length && tokens.every(word => nameTokens.has(word))) score = 4;
+      else if (text.includes(raw) || (tokens.length && tokens.every(word => normalized.includes(word)))) score = 1;
+      if (index > 0) score /= 2;
+      best = Math.max(best, score);
+    }
+    if (best) ranked.push({ tool, score: best });
+  }
+  // Stable sort retains the wire order for ties.
+  return ranked.sort((a, b) => b.score - a.score).map(entry => entry.tool);
 }
 
 function createToolDiscovery(tools, slots = 0, options = {}) {
@@ -132,6 +183,7 @@ function createToolDiscovery(tools, slots = 0, options = {}) {
     description: "Find an eligible browser, project, connector or other agent tool by name or purpose. Search before calling an unfamiliar tool.",
     parameters: { type: "object", properties: {
       query: { type: "string", description: "Tool name, app, or purpose; empty lists tools in stable order." },
+      alternatives: { type: "array", maxItems: 2, items: { type: "string", maxLength: 200 }, description: "Optional equivalent phrasings of the same query. Use the same terms on subsequent pages." },
       offset: { type: "integer", minimum: 0 },
       limit: { type: "integer", minimum: 1, maximum: MAX_SEARCH_RESULTS },
     }, additionalProperties: false },
@@ -141,11 +193,7 @@ function createToolDiscovery(tools, slots = 0, options = {}) {
       const query = clean(args.query, 200).toLowerCase();
       const offset = Number.isSafeInteger(args.offset) && args.offset >= 0 ? args.offset : 0;
       const limit = Number.isSafeInteger(args.limit) ? Math.min(MAX_SEARCH_RESULTS, Math.max(1, args.limit)) : MAX_SEARCH_RESULTS;
-      const tokens=normalize(query).split(" ").filter(Boolean);
-      const matches = ordered.filter((tool) => {
-        const values=[tool.wire, tool.label, tool.description].join(" ").toLowerCase();
-        return !query || values.includes(query) || (tokens.length>0 && tokens.every(word=>normalize(values).includes(word)));
-      });
+      const matches = rankSearch(ordered, query, args.alternatives);
       if (!matches.length) return {
         tools: [], total: 0, offset, nextOffset: null,
         message: "No available tool matched. Check the app name or search with fewer words. No action ran.",

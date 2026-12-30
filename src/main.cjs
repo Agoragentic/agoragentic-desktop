@@ -1413,7 +1413,7 @@ async function start() {
     onChange:(st)=>{if(mainWindow&&!mainWindow.isDestroyed())mainWindow.webContents.send("desk:agent-browser",st);}});
   app.once("before-quit",()=>agentBrowser.close());
   // ECF context packs for your projects (agoragentic-ecf-core), compiled into Desktop's data folder.
-  const projectContext=require("./project-context.cjs").createProjectContext({...store,dataDir:directory});
+  const projectContext=require("./project-context.cjs").createProjectContext({...store,dataDir:directory,projectHistory:agentMemory.projectHistory});
   // Agentic commerce: agents find and buy on the Agoragentic marketplace within your budget (agent-commerce.cjs).
   const agentCommerce=require("./agent-commerce.cjs").createAgentCommerce({...store,riskFork,market:(a,p,options)=>market(a,p,options),
     runAuthorized:(request,worker)=>mcpConnectors.runAuthorized(request,worker),
@@ -1461,7 +1461,7 @@ async function start() {
     browserTools:(who)=>agentBrowser.tools(who),
     commerceTools:(who)=>agentCommerce.tools(who),
     walletTools:(who)=>x402.tools(who),
-    contextTools:()=>projectContext.tools(),
+    contextTools:(_who,access)=>projectContext.tools(access),
     memoryAgentContext:({agent,conversation})=>{
       const bound=store.getState().memoryAgent||{};
       if(!agentMemory||!bound.enabled||bound.agentId!==agent.id||bound.conversationId!==conversation.id)return "";
