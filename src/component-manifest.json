@@ -5080,7 +5080,7 @@
         },
         {
           "path": "src/official-memory/src/lib/redaction.cjs",
-          "sha256Utf8Lf": "f8969b076c198593a1bfa4a2163cd70c450a44f991bf322dcd062d13bc7dbf36"
+          "sha256Utf8Lf": "466adea7a9acf66c37ee7d832d29deb4a9e6f2dafb7fe24d3f763db7ecf9d470"
         },
         {
           "path": "src/official-memory/src/lib/validation.cjs",
