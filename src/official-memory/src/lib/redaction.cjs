@@ -101,12 +101,143 @@ function redactAzureSasSignatures(input) {
   });
 }
 
+// Return the index just past a quoted shell argument, or -1 when there is no
+// closing quote before the line ends. Quotes and escapes are handled in one
+// pass so arbitrary input is linear, never a backtracking regex.
+function quotedArgumentEnd(source, start) {
+  const quote = source[start];
+  let index = start + 1;
+  while (index < source.length) {
+    const character = source[index];
+    if (character === '\\') {
+      const escaped = source[index + 1];
+      if (escaped === undefined || escaped === '\r' || escaped === '\n') {
+        return -1;
+      }
+      index += 2;
+      continue;
+    }
+    if (quote === '"' && character === '`') {
+      if (index + 1 >= source.length) return -1;
+      index += 2;
+      continue;
+    }
+    if (character === quote) {
+      if (quote === "'" && source[index + 1] === "'") {
+        index += 2;
+        continue;
+      }
+      return index + 1;
+    }
+    if (character === '\r' || character === '\n') return -1;
+    index += 1;
+  }
+  return -1;
+}
+
+// End of a shell argument value: a quoted value or an unquoted token (comma
+// and the shell command separators end an unquoted credential value).
+function curlCredentialValueEnd(source, start) {
+  if (start >= source.length) return -1;
+  if (source[start] === '"' || source[start] === "'") {
+    const quotedEnd = quotedArgumentEnd(source, start);
+    if (quotedEnd !== -1) return quotedEnd;
+  }
+  let index = start;
+  while (index < source.length && !/[ \t\r\n,;|&]/.test(source[index])) {
+    index += 1;
+  }
+  return index > start ? index : -1;
+}
+
+// Find the first top-level `-u`/`--user` value in one curl invocation. The
+// previous regex repeated ambiguous quoted alternatives and backtracked
+// exponentially on runs of quotes; walking the command keeps every branch
+// strictly forward.
+function findCurlUserCredential(source, start) {
+  for (let index = start; index < source.length;) {
+    const character = source[index];
+    if (
+      character === '\r'
+      || character === '\n'
+      || character === ';'
+      || character === '|'
+      || character === '&'
+    ) {
+      return null;
+    }
+    if (character === '"' || character === "'") {
+      const end = quotedArgumentEnd(source, index);
+      if (end !== -1) {
+        index = end;
+        continue;
+      }
+      index += 1;
+      continue;
+    }
+    if (
+      character === '-'
+      && index > start
+      && (source[index - 1] === ' ' || source[index - 1] === '\t')
+    ) {
+      const candidate = source.slice(index, index + 6).toLowerCase();
+      const flagLength = candidate.startsWith('--user')
+        ? 6
+        : candidate.startsWith('-u') ? 2 : 0;
+      if (flagLength) {
+        const afterFlag = index + flagLength;
+        let valueIndex = afterFlag;
+        while (
+          valueIndex < source.length
+          && (source[valueIndex] === ' ' || source[valueIndex] === '\t')
+        ) {
+          valueIndex += 1;
+        }
+        const whitespaceBeforeValue = valueIndex > afterFlag;
+        const firstValueIndex = valueIndex;
+        const hasEquals = source[valueIndex] === '=';
+        if (hasEquals) {
+          valueIndex += 1;
+          while (
+            valueIndex < source.length
+            && (source[valueIndex] === ' ' || source[valueIndex] === '\t')
+          ) {
+            valueIndex += 1;
+          }
+        }
+        if (hasEquals || whitespaceBeforeValue) {
+          const end = curlCredentialValueEnd(source, valueIndex);
+          if (end !== -1) return { start: valueIndex, end };
+          // Preserve the old matcher's fallback for `-u = <empty>`: the
+          // whitespace can be the separator and `=` the unquoted value.
+          if (hasEquals && whitespaceBeforeValue) {
+            const equalsEnd = curlCredentialValueEnd(source, firstValueIndex);
+            if (equalsEnd !== -1) return { start: firstValueIndex, end: equalsEnd };
+          }
+        }
+      }
+    }
+    index += 1;
+  }
+  return null;
+}
+
+const CURL_COMMAND = /\bcurl(?:\.exe)?\b/gi;
+
 function redactCurlUserCredentials(input) {
-  return input.replace(
-    /(\bcurl(?:\.exe)?\b(?:"(?:`[\s\S]|\\.|[^"`\r\n])*"|'(?:''|\\.|[^'\r\n])*'|[^\r\n;|&])*?)([ \t]+)(-u|--user)([ \t]*=[ \t]*|[ \t]+)("(?:`[\s\S]|\\.|[^"`\r\n])*"|'(?:''|\\.|[^'\r\n])*'|[^\s,;\r\n|&]+)/gimu,
-    (match, prefix, whitespace, flag, separator) =>
-      `${prefix}${whitespace}${flag}${separator}${REDACTED}`,
-  );
+  const source = String(input);
+  let output = '';
+  let copied = 0;
+  CURL_COMMAND.lastIndex = 0;
+  let match;
+  while ((match = CURL_COMMAND.exec(source))) {
+    const credential = findCurlUserCredential(source, CURL_COMMAND.lastIndex);
+    if (!credential) continue;
+    output += source.slice(copied, credential.start) + REDACTED;
+    copied = credential.end;
+    CURL_COMMAND.lastIndex = credential.end;
+  }
+  return copied === 0 ? source : output + source.slice(copied);
 }
 
 function transformPowerShellCommandSegments(input, transform) {
